@@ -6,6 +6,7 @@ import { TARGET } from "./config.js";
 import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { sounds } from "./audio.js";
 import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
+import { flashWhite, smokeState } from "./sim/grenade.js";
 import { createWeapon } from "./sim/weapon.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
@@ -95,6 +96,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         stats: { ...game.stats },
         // 반동으로 시점이 어긋난 각도(도, yaw 는 왼쪽이 +)와 이번 연사에서 튄 발 수
         recoil: { yaw: deg(game.recoil.yaw), pitch: deg(game.recoil.pitch), shots: game.recoil.shots },
+        // 날아가거나 놓인 수류탄, 피어오른 연기(지금 반지름과 짙기), 섬광으로 하얀 정도(0 ~ 1)
+        grenades: game.grenades.map((g) => ({ id: g.id, type: g.type, x: g.x, y: g.y, z: g.z, resting: g.resting, burstTick: g.burstTick })),
+        smokes: game.smokes.map((sm) => ({ id: sm.id, at: sm.at, ...smokeState(sm, game.tick) })),
+        white: flashWhite(game.blind, game.tick),
         targets: game.targets.map((t) => ({
           id: t.id,
           x: t.x,
@@ -156,6 +161,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       input.aimQueued = false;
       input.slotQueued = null;
       input.wheelQueued = 0;
+      input.cycleGrenadeQueued = false;
     },
 
     // 방아쇠를 한 번 당긴다. 다음 틱에 쏠 수 있으면 한 발 나간다.
@@ -165,8 +171,13 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 
     // 숫자키 1, 2, 3 을 한 번 누른다. 다음 틱에 무기를 바꾼다.
     selectSlot(n) {
-      if (![1, 2, 3].includes(n)) throw new Error(`없는 숫자키: ${n}`);
+      if (![1, 2, 3, 4].includes(n)) throw new Error(`없는 숫자키: ${n}`);
       input.slotQueued = n;
+    },
+
+    // G 를 한 번 누른다. 수류탄을 들고 있으면 다음 틱에 다음 수류탄으로 바꾼다.
+    cycleGrenade() {
+      input.cycleGrenadeQueued = true;
     },
 
     // 휠을 한 칸 굴린다. 1 이면 다음 무기(아래로), -1 이면 앞 무기(위로).
@@ -242,6 +253,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       for (const [id, w] of Object.entries(game.inventory)) Object.assign(w, createWeapon(id));
       game.weapon = game.inventory[DEFAULT_WEAPON];
       Object.assign(game.recoil, { yaw: 0, pitch: 0, shots: 0 });
+      // 던진 수류탄, 연기, 섬광도 걷는다
+      game.grenades.length = 0;
+      game.smokes.length = 0;
+      game.blind = null;
       Object.assign(prev, { recoilYaw: 0, recoilPitch: 0 });
     },
   };
@@ -262,6 +277,10 @@ function compact(ev, tick) {
     out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist, point: ev.hit.point } : null;
   }
   if (ev.type === "draw") out.weapon = ev.weapon;
+  if (["throw", "bounce", "burst"].includes(ev.type)) Object.assign(out, { weapon: ev.weapon, grenadeId: ev.grenadeId, at: ev.at });
+  if (ev.type === "bounce") Object.assign(out, { speed: ev.speed, floor: ev.floor });
+  if (ev.type === "flash") Object.assign(out, { grenadeId: ev.grenadeId, strength: ev.strength });
+  if (ev.type === "smoke" || ev.type === "smokeEnd") out.smokeId = ev.smokeId;
   if (ev.type === "scope") out.scoped = ev.scoped;
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;

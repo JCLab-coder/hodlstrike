@@ -94,6 +94,34 @@ export const sounds = {
     if (hitKind === "world") click(0.05, 2400, 0.5);
     if (hitKind === "target") thump({ at: 0.05, from: 220, to: 90, gain: 0.5, decay: 0.08 });
   },
+  // 수류탄 던지기: 팔을 휘두르는 '휙'과 안전핀 빠지는 '팅'
+  throw() {
+    if (!ctx) return;
+    click(0, 3400, 0.3);
+    burst({ at: 0.05, type: "bandpass", freq: 600, sweepTo: 1800, q: 1.2, gain: 0.2, attack: 0.05, decay: 0.15 });
+  },
+  // 수류탄이 벽이나 바닥에 부딪침: 세게 부딪칠수록 크게
+  bounce(speed) {
+    if (!ctx) return;
+    const gain = Math.min(0.6, 0.06 + speed * 0.04);
+    click(0, 1900 + Math.random() * 600, gain);
+  },
+  // 수류탄이 터짐. 폭발: 낮고 긴 '쾅', 섬광: 날카롭게 찢는 '빵'과 높은 울림, 연막: 길게 새는 '쉬익'
+  burst(type) {
+    if (!ctx) return;
+    if (type === "frag") {
+      thump({ from: 110, to: 30, gain: 1.2, decay: 0.6 });
+      burst({ type: "lowpass", freq: 2400, sweepTo: 150, gain: 1.0, attack: 0.003, decay: 0.7 });
+      burst({ at: 0.06, type: "bandpass", freq: 500, q: 0.6, gain: 0.25, attack: 0.03, decay: 1.0 });
+    } else if (type === "flash") {
+      burst({ type: "highpass", freq: 3000, gain: 1.0, attack: 0.001, decay: 0.12 });
+      thump({ from: 220, to: 80, gain: 0.6, decay: 0.15 });
+      tone({ at: 0.05, freq: 3800, gain: 0.08, decay: 1.6 });
+    } else {
+      click(0, 1500, 0.3);
+      burst({ at: 0.05, type: "bandpass", freq: 3500, q: 0.8, gain: 0.18, attack: 0.3, decay: 2.5 });
+    }
+  },
   // 무기 꺼내기: 짧은 쇳소리 둘
   draw() {
     if (!ctx) return;

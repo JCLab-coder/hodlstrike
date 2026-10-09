@@ -69,9 +69,10 @@ test("휠은 수치표 차례로 넘기고 끝에서 처음으로 돈다. 반대
     once(g, { wheel: 1 });
     seen.push(g.weapon.id);
   }
-  assert.deepEqual(seen, ["sniper", "pistol", "knife", "rifle"]);
+  assert.deepEqual(seen, [...WEAPON_ORDER.slice(1), "rifle"]);
+  assert.deepEqual(WEAPON_ORDER.slice(0, 4), ["rifle", "sniper", "pistol", "knife"]);
   once(g, { wheel: -1 });
-  assert.equal(g.weapon.id, "knife");
+  assert.equal(g.weapon.id, WEAPON_ORDER.at(-1));
 });
 
 test("꺼내는 동안(drawTicks)은 쏘지 못하고, 꺼낸 틱에 바로 쏜다", () => {

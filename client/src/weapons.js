@@ -14,6 +14,10 @@
 //   spread      퍼짐 { base, perShot, max, recoverPerTick: 쏠수록 쌓이는 퍼짐,
 //                     posture: 자세마다 { scale, add }. 쏠 때 퍼짐 = 쌓인 퍼짐 × scale + add }
 //               자세는 stand 서기, walk 걷기(Shift), run 달리기, jump 공중, crouch 앉기 (config.js 의 POSTURE)
+//   throw       수류탄 { speed: 던지는 빠르기(m/s), fuseTicks: 손을 떠나 터지기까지 } (kind "grenade")
+//   blast       폭발 { damage: 터진 자리 피해, radius: 이 거리에서 0 이 된다 (그사이는 거리에 비례해 준다) }
+//   flash       섬광 { radius, holdTicks: 정면으로 보면 하얗게 머무는 시간, fadeTicks: 옅어지는 시간 }
+//   smoke       연막 { radius: 연기 공 반지름, growTicks: 다 퍼지기까지, durationTicks: 터진 뒤 남는 시간, fadeTicks: 끝에 옅어지는 시간 }
 //   recoil      반동 { pattern: 연사 n 번째 발 뒤에 시점이 튀는 [오른쪽, 위] 각도 목록 (다 쓰면 마지막 칸을 되풀이),
 //                     recoverPerTick: 쏘지 않는 틱마다 원래 자리로 돌아오는 각도 }. sim/recoil.js 가 쓴다.
 
@@ -169,6 +173,55 @@ export const WEAPONS = {
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
 };
+
+// 수류탄은 탄창, 재장전, 퍼짐, 반동이 없다. 라운드가 생기기(4단계) 전까지는 개수 제한 없이 던진다.
+const GRENADE_COMMON = {
+  kind: "grenade",
+  slot: 4,
+  partMultiplier: { head: 1, body: 1, arms: 1, legs: 1 }, // 폭발은 부위를 가리지 않는다 (방탄복은 몸통으로 친다)
+  fireIntervalTicks: ticks(1.0), // 던지고 다음에 던지기까지
+  magSize: null,
+  reloadTicks: null,
+  drawTicks: ticks(0.5),
+  semiAuto: true,
+  scope: null,
+  range: 0,
+  falloff: 1,
+  spread: { base: 0, perShot: 0, max: 0, recoverPerTick: 0, posture: NO_POSTURE },
+  recoil: NO_RECOIL,
+  moveSpeedMultiplier: 1, // (아직 안 씀)
+};
+
+// 수류탄 셋 (4 로 고르고 G 로 바꾼다). 이름은 날씨에서 지었다.
+Object.assign(WEAPONS, {
+  // 폭발 수류탄: 거리에 따라 줄어드는 범위 피해, 벽 뒤는 막힌다
+  frag: {
+    ...GRENADE_COMMON,
+    name: "천둥",
+    damage: 0,
+    armorPenetration: 0.6,
+    throw: { speed: 14, fuseTicks: ticks(1.6) },
+    blast: { damage: 140, radius: 6 }, // 1m 옆 115(쓰러짐), 3m 70, 6m 0
+  },
+  // 섬광탄: 보고 있으면 화면이 하얗게, 등지면 약하게
+  flash: {
+    ...GRENADE_COMMON,
+    name: "번개",
+    damage: 0,
+    armorPenetration: 0,
+    throw: { speed: 14, fuseTicks: ticks(1.4) },
+    flash: { radius: 25, holdTicks: ticks(1.6), fadeTicks: ticks(2.0) },
+  },
+  // 연막탄: 몇 초 동안 연기로 시야를 가린다. 탄은 그대로 지나간다.
+  smoke: {
+    ...GRENADE_COMMON,
+    name: "안개",
+    damage: 0,
+    armorPenetration: 0,
+    throw: { speed: 12, fuseTicks: ticks(1.6) },
+    smoke: { radius: 3, growTicks: ticks(1.0), durationTicks: ticks(12), fadeTicks: ticks(2.0) },
+  },
+});
 
 // 시작할 때 드는 무기
 export const DEFAULT_WEAPON = "rifle";

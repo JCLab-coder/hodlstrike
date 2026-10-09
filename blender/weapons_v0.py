@@ -1,7 +1,9 @@
-"""임시 권총, 저격총, 칼 v0 을 직접 만들어 assets/<이름>_v0.glb 로 내보낸다.
+"""임시 권총, 저격총, 칼, 수류탄 셋 v0 을 직접 만들어 assets/<이름>_v0.glb 로 내보낸다.
 
 어느 실제 무기나 게임 속 무기도 본뜨지 않은 단순한 상자, 원통, 옆모습 덩어리 조립이다.
-게임 이름: 권총 "물총새"(pistol), 저격총 "수리"(sniper), 칼 "부리"(knife). client/src/weapons.js 의 id 와 같다.
+게임 이름: 권총 "물총새"(pistol), 저격총 "수리"(sniper), 칼 "부리"(knife),
+폭발 수류탄 "천둥"(frag), 섬광탄 "번개"(flash), 연막탄 "안개"(smoke). client/src/weapons.js 의 id 와 같다.
+수류탄은 1인칭 손에 들린 모양과 던져서 날아가는 모양을 같은 파일로 쓴다.
 
 실행 (어느 쪽이든 같은 결과가 나온다):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/weapons_v0.py
@@ -11,10 +13,12 @@
 - 단위는 m. 원점은 손잡이를 쥔 손의 가운데.
 - 앞(총구, 칼끝)은 Blender 의 +y, three.js 의 -z. 위는 Blender 의 +z, three.js 의 +y.
 - 총은 총구 끝에 "muzzle" 빈 물체, 재장전 동작용 "magazine" 물체를 둔다. 칼은 칼끝에 "tip" 빈 물체를 둔다.
+- 수류탄은 원점이 수류탄 몸의 가운데다 (날아갈 때 그 자리에서 돈다).
 - 맨 위 물체(<id>_v0)의 extras 에 1인칭 화면에서 놓을 자리(viewOffset)를 적는다.
 
 내보내는 것:
-- assets/pistol_v0.glb, assets/sniper_v0.glb, assets/knife_v0.glb (무기마다 장면 weapons_v0_<id> 하나씩)
+- assets/pistol_v0.glb, sniper_v0.glb, knife_v0.glb, frag_v0.glb, flash_v0.glb, smoke_v0.glb
+  (무기마다 장면 weapons_v0_<id> 하나씩)
 - assets/weapons_v0.blend (세 장면을 함께)
 
 지키는 것:
@@ -47,7 +51,7 @@ BLEND_OUT = project_path("assets", "weapons_v0.blend")
 OWNER = "weapons_v0"
 PREFIX = "wv_"
 SEGMENTS = 12  # 원통의 둘레 칸 수
-WEAPON_IDS = ("pistol", "sniper", "knife")
+WEAPON_IDS = ("pistol", "sniper", "knife", "frag", "flash", "smoke")
 
 
 def scene_name(weapon_id):
@@ -64,6 +68,9 @@ VIEW_OFFSET = {
     "pistol": (0.17, -0.21, -0.38),  # 한 손으로 앞으로 내민다
     "sniper": (0.2, -0.25, -0.64),  # 소총과 비슷한 높이, 개머리가 화면을 가리지 않게 더 앞
     "knife": (0.15, -0.18, -0.34),  # 칼날이 화면 안에 다 들어오게 조금 위, 가운데 쪽
+    "frag": (0.2, -0.2, -0.38),  # 수류탄은 셋 다 같은 자리에 오른손으로 든다
+    "flash": (0.2, -0.2, -0.38),
+    "smoke": (0.2, -0.2, -0.38),
 }
 
 
@@ -182,6 +189,21 @@ class Part:
         bmesh.ops.create_cone(part, cap_ends=True, segments=SEGMENTS, radius1=radius, radius2=radius, depth=y1 - y0)
         m = Matrix.Translation((0.0, (y0 + y1) / 2, z)) @ Matrix.Rotation(math.radians(-90), 4, "X")
         bmesh.ops.transform(part, matrix=m, verts=part.verts)
+        self._merge(part, mat, tile)
+
+    def ball(self, center, radius, mat, stretch_z=1.0, tile=0.3):
+        """가운데 center, 반지름 radius 인 공. stretch_z 로 위아래를 늘린다."""
+        part = bmesh.new()
+        bmesh.ops.create_uvsphere(part, u_segments=SEGMENTS, v_segments=8, radius=radius)
+        bmesh.ops.scale(part, vec=(1.0, 1.0, stretch_z), verts=part.verts)
+        bmesh.ops.translate(part, vec=center, verts=part.verts)
+        self._merge(part, mat, tile)
+
+    def post(self, z0, z1, radius, mat, x=0.0, y=0.0, tile=0.3):
+        """z0 에서 z1 까지 위로 선 원통. 축은 (x, y)."""
+        part = bmesh.new()
+        bmesh.ops.create_cone(part, cap_ends=True, segments=SEGMENTS, radius1=radius, radius2=radius, depth=z1 - z0)
+        bmesh.ops.translate(part, vec=(x, y, (z0 + z1) / 2), verts=part.verts)
         self._merge(part, mat, tile)
 
     def hull(self, side_profile, width, mat, tile=0.6):
@@ -345,7 +367,65 @@ def build_knife(coll, m):
     return root, [root], tip
 
 
-BUILDERS = {"pistol": build_pistol, "sniper": build_sniper, "knife": build_knife}
+# ---------------------------------------------------------------- 수류탄 셋
+# 모두 위에 같은 뇌관 뭉치(뭉툭한 머리, 옆으로 내린 손잡이 쇠, 안전핀 고리)를 얹고, 몸 모양과 색으로 가른다.
+
+
+def fuse_top(body, m, top):
+    """몸 윗면 top 위에 뇌관 머리, 옆으로 내린 손잡이 쇠, 안전핀 고리"""
+    body.post(top, top + 0.018, 0.011, m["steel"])
+    body.box((0.0, -0.016, top - 0.012), (0.012, 0.006, 0.05), m["steel"], rot_x=-8)  # 손잡이 쇠 (뒤쪽으로 내려온다)
+    body.box((0.0, -0.013, top + 0.016), (0.012, 0.014, 0.004), m["steel"])
+    # 안전핀 고리: 옆(+x)에 납작한 네모 고리
+    for (cx, cz, sx, sz) in ((0.022, top + 0.004, 0.003, 0.02), (0.034, top + 0.004, 0.003, 0.02), (0.028, top + 0.013, 0.015, 0.003), (0.028, top - 0.005, 0.015, 0.003)):
+        body.box((cx, 0.0, cz), (sx, 0.003, sz), m["blade"])
+
+
+def build_frag(coll, m):
+    # 국방색 달걀 몸, 가운데에 홈 띠
+    body = Part()
+    body.ball((0.0, 0.0, 0.0), 0.03, m["olive"], stretch_z=1.2)
+    body.post(-0.004, 0.004, 0.0305, m["black"])
+    fuse_top(body, m, 0.034)
+    root = body.finish("frag_v0", coll)
+    mark_root(root, "frag")
+    return root, [root], empty("fuse_frag", coll, root, (0.0, 0.0, 0.05))
+
+
+def build_flash(coll, m):
+    # 밝은 쇠빛 원통, 옆에 검은 구멍 넷
+    body = Part()
+    body.post(-0.05, 0.034, 0.021, m["light"])
+    body.post(-0.054, -0.05, 0.022, m["black"])
+    for i in range(4):
+        a = math.radians(90 * i + 45)
+        body.box((0.0211 * math.cos(a), 0.0211 * math.sin(a), -0.01), (0.006, 0.006, 0.03), m["black"])
+    fuse_top(body, m, 0.034)
+    root = body.finish("flash_v0", coll)
+    mark_root(root, "flash")
+    return root, [root], empty("fuse_flash", coll, root, (0.0, 0.0, 0.05))
+
+
+def build_smoke(coll, m):
+    # 굵은 회녹색 원통, 노란 띠 둘
+    body = Part()
+    body.post(-0.055, 0.034, 0.026, m["grey_green"])
+    body.post(0.012, 0.02, 0.0265, m["yellow"])
+    body.post(-0.035, -0.027, 0.0265, m["yellow"])
+    fuse_top(body, m, 0.034)
+    root = body.finish("smoke_v0", coll)
+    mark_root(root, "smoke")
+    return root, [root], empty("fuse_smoke", coll, root, (0.0, 0.0, 0.05))
+
+
+BUILDERS = {
+    "pistol": build_pistol,
+    "sniper": build_sniper,
+    "knife": build_knife,
+    "frag": build_frag,
+    "flash": build_flash,
+    "smoke": build_smoke,
+}
 
 
 # ---------------------------------------------------------------- 내보내기
@@ -400,6 +480,9 @@ def build():
                 "black": solid_material("black", (0.02, 0.02, 0.022), metallic=0.3, roughness=0.5),
                 "olive": solid_material("olive", (0.13, 0.15, 0.08), metallic=0.0, roughness=0.75),
                 "blade": solid_material("blade", (0.55, 0.57, 0.6), metallic=1.0, roughness=0.25),
+                "light": solid_material("light", (0.62, 0.64, 0.66), metallic=0.6, roughness=0.4),
+                "grey_green": solid_material("grey_green", (0.22, 0.27, 0.22), metallic=0.0, roughness=0.7),
+                "yellow": solid_material("yellow", (0.8, 0.62, 0.08), metallic=0.0, roughness=0.6),
                 "wood": wood_material(),
             }
         root, meshes, marker = BUILDERS[weapon_id](coll, materials)

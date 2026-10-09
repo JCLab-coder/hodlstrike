@@ -47,10 +47,11 @@ export function shotSpread(def, spread, stance, scoped) {
 // stance 는 쏘는 사람의 자세 (sim/player.js 의 posture).
 // 이번 틱에 일어난 일 목록을 돌려준다.
 // 일: { type: "shot", spread } | { type: "swing" } | { type: "dry" } | { type: "reloadStart" } | { type: "reloadEnd" }
-//     | { type: "scope", scoped }
+//     | { type: "scope", scoped } | { type: "throw" }
 export function stepWeapon(w, input, tick, stance = "stand") {
   const def = weaponDef(w.id);
   const gun = def.kind === "gun";
+  const grenade = def.kind === "grenade";
   const events = [];
   const drawing = tick < w.drawEndTick;
 
@@ -81,7 +82,11 @@ export function stepWeapon(w, input, tick, stance = "stand") {
   const pulled = input.fire && !(def.semiAuto && w.triggerHeld);
   let fired = false;
   if (pulled && !drawing && w.reloadEndTick === null && tick >= w.nextFireTick) {
-    if (!gun) {
+    if (grenade) {
+      events.push({ type: "throw" });
+      w.nextFireTick = tick + def.fireIntervalTicks;
+      fired = true;
+    } else if (!gun) {
       events.push({ type: "swing" });
       w.nextFireTick = tick + def.fireIntervalTicks;
       fired = true;

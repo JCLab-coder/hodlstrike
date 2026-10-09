@@ -8,6 +8,7 @@ const FLASH_TICKS = 2; // 총구 불꽃이 보이는 틱 수
 const KICK_TICKS = 5; // 반동으로 밀린 총이 돌아오는 틱 수
 const MAX_DECALS = 120;
 const SWING_TICKS = 15; // 칼을 휘두르는 동작 길이 (틱)
+const THROW_TICKS = 30; // 수류탄을 던지는 동작 길이 (틱). 앞 40% 는 팔을 뻗고, 그 뒤는 새 수류탄을 꺼내 올린다.
 
 // 캔버스에 그려 텍스처를 만든다 (그림 파일을 받지 않는다)
 function canvasTexture(size, draw) {
@@ -91,6 +92,7 @@ export function createEffects(scene, guns) {
 
   let lastShotTick = -Infinity;
   let lastSwingTick = -Infinity;
+  let lastThrowTick = -Infinity;
 
   return {
     // sim 이 낸 'shot' 일. point, normal 은 평면도 좌표.
@@ -114,6 +116,11 @@ export function createEffects(scene, guns) {
       lastSwingTick = tick;
     },
 
+    // sim 이 낸 'throw' 일 (수류탄)
+    onThrow(ev, tick) {
+      lastThrowTick = tick;
+    },
+
     // 매 화면마다. tick 은 소수점이 있는 게임 시계, weapon 은 sim 의 지금 무기 상태.
     // 조준경으로 확대하면 무기를 감춘다 (화면에는 조준경 그림이 덮인다).
     update(tick, weapon) {
@@ -128,13 +135,23 @@ export function createEffects(scene, guns) {
       // 반동: 뒤로 밀리고 총구가 들린다
       const kick = Math.max(0, 1 - since / KICK_TICKS);
       // 꺼내기: 화면 아래에서 올라온다
-      let raise = 0;
+      let raise = 0; // 1 이면 화면 아래로 내려가 있다 (꺼내기), 음수면 위로 뻗는다 (던지기)
       if (weapon.drawStartTick !== null && tick < weapon.drawEndTick) {
         raise = 1 - easeOut(Math.min(1, Math.max(0, (tick - weapon.drawStartTick) / def.drawTicks)));
       }
       // 칼 휘두르기: 앞으로 찌르며 비스듬히 벤다
       const swingP = (tick - lastSwingTick) / Math.min(def.fireIntervalTicks, SWING_TICKS);
       const swing = def.kind === "melee" && swingP >= 0 && swingP < 1 ? Math.sin(swingP * Math.PI) : 0;
+      // 수류탄 던지기: 앞으로 뻗었다가(손을 떠나면 안 보임) 새 수류탄을 아래에서 꺼내 올린다
+      const throwP = (tick - lastThrowTick) / THROW_TICKS;
+      if (def.kind === "grenade" && throwP >= 0 && throwP < 1) {
+        if (throwP < 0.4) {
+          raise = -0.6 * Math.sin((throwP / 0.4) * Math.PI); // 위로 뻗는다 (아래 raise 식에서 위쪽)
+        } else {
+          raise = Math.max(raise, 1 - easeOut((throwP - 0.4) / 0.6));
+        }
+        v.root.visible = v.root.visible && !(throwP > 0.3 && throwP < 0.5);
+      }
       // 재장전: 총을 내려 기울이고, 탄창을 뺐다 끼운다
       let dip = 0;
       let magDrop = 0;

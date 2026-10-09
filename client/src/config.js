@@ -26,6 +26,18 @@ export const MOVE = {
   crouchSpeed: 1.6, // 앉아서 움직일 때 (m/s)
 };
 
+// 던진 수류탄의 움직임 (sim/grenade.js). 종류마다 다른 숫자(던지는 빠르기, 터지는 시간, 효과)는 무기 수치표에 있다.
+export const GRENADE = {
+  radius: 0.05, // 수류탄 공 반지름 (벽, 바닥과 부딪칠 때)
+  gravity: 20, // 플레이어와 같은 중력 (m/s²)
+  restitution: 0.4, // 튕길 때 면에 수직인 속도가 남는 비율
+  friction: 0.75, // 튕길 때 면을 따라가는 속도가 남는 비율
+  restSpeed: 0.3, // 바닥에서 이보다 느려지면 멈춘다 (m/s)
+  maxStep: 0.04, // 한 조각에 움직이는 최대 거리 (m). 얇은 벽(0.1m)을 뚫고 지나가지 않게 틱을 쪼갠다.
+  throwUp: 0.12, // 조준보다 이만큼(rad) 위로 던진다
+  handOffset: 0.3, // 눈에서 이만큼 앞에서 손을 떠난다 (m)
+};
+
 // 자세: 쏠 때 퍼짐을 정한다 (무기 수치표의 spread.posture). sim/player.js 의 posture() 가 몸의 상태로 고른다.
 //   jump: 발이 땅에 닿아 있지 않음, crouch: 반 넘게 앉음, 그 밖에는 땅 위 속도로 stand, walk, run
 export const POSTURE = {

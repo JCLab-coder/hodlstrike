@@ -12,6 +12,9 @@ const MODELS = {
   sniper: ["sniper_v0.glb", "sniper_v0"],
   pistol: ["pistol_v0.glb", "pistol_v0"],
   knife: ["knife_v0.glb", "knife_v0"],
+  frag: ["frag_v0.glb", "frag_v0"],
+  flash: ["flash_v0.glb", "flash_v0"],
+  smoke: ["smoke_v0.glb", "smoke_v0"],
 };
 
 function glbJson(file) {
@@ -37,7 +40,7 @@ test("모양 파일의 맨 위 물체 이름이 장면 이름과 겹치지 않�
   }
 });
 
-test("총에는 총구와 탄창 노드가 있고, 칼에는 없다", () => {
+test("총에는 총구와 탄창 노드가 있고, 칼과 수류탄에는 없다", () => {
   for (const [id, [file]] of Object.entries(MODELS)) {
     const names = glbJson(file).nodes.map((n) => n.name);
     const gun = WEAPONS[id].kind === "gun";

@@ -53,6 +53,15 @@ body {
     radial-gradient(circle at center, transparent 0, transparent 44vh, #000 calc(44vh + 1px));
 }
 
+/* 섬광에 눈이 멀었을 때: 화면 전체가 하얗다. 짙기는 main.js 가 게임 시계로 정한다. HUD 위까지 덮는다. */
+#blind {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: #fff;
+  z-index: 10;
+}
+
 #weapon {
   font-size: 1.2rem;
   font-weight: 700;

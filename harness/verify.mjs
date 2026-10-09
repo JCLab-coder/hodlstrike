@@ -26,7 +26,7 @@ const HEAD_MIN_DELTA_E = 40;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 // 시작할 때 드는 총. 숫자는 무기 수치표에서 읽는다.
 const RIFLE = WEAPONS.rifle;
-const { sniper: SNIPER, pistol: PISTOL, knife: KNIFE } = WEAPONS;
+const { sniper: SNIPER, pistol: PISTOL, knife: KNIFE, frag: FRAG, flash: FLASH, smoke: SMOKE } = WEAPONS;
 // 맞은 일의 피해가 수치표대로인지: 방어구 없는 과녁에 맞은 거리의 거리 감소까지 곱한 값과 같아야 한다
 const tableDamage = (e) => rawDamage(RIFLE, e.part, e.dist);
 const nearDmg = (a, b) => Math.abs(a - b) < 1e-9;
@@ -546,6 +546,149 @@ async function run(plainPage) {
     await snap("앉음");
     check("C 를 떼면 다시 선다", near(r.after.eyeZ, PLAYER.eyeHeight) && r.after.crouch === 0, `${f2(r.after.eyeZ)}m`);
     await H(() => window.__harness.releaseAll());
+  });
+
+  // 수류탄을 4 로 들고 G 로 cycles 번 바꾼 뒤, 꺼내기를 기다려 aim 쪽으로 던진다
+  const throwGrenade = (f, aim, cycles) =>
+    H(
+      ({ f, aim, cycles }) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.placePlayer(f);
+        h.selectSlot(4);
+        h.step(1);
+        for (let i = 0; i < cycles; i++) {
+          h.cycleGrenade();
+          h.step(1);
+        }
+        h.step(Math.max(0, h.state().weapon.drawEndTick - h.state().tick));
+        h.aimAt(aim);
+        h.shoot();
+        return { weapon: h.state().weapon, thrown: h.step(1).find((e) => e.type === "throw") };
+      },
+      { f, aim, cycles },
+    );
+  const stepEvents = (n) => H((n) => window.__harness.step(n), n);
+
+  await stage("수류탄 고르기와 폭발 (target_03)", async (check, snap) => {
+    // 4 로 들고 G 로 차례대로 바꾼다
+    const names = [];
+    await H(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.selectSlot(4);
+      h.step(1);
+    });
+    names.push((await readHud()).weapon);
+    for (let i = 0; i < 3; i++) {
+      await H(() => {
+        window.__harness.cycleGrenade();
+        window.__harness.step(1);
+      });
+      names.push((await readHud()).weapon);
+    }
+    check("4 로 폭발 수류탄, G 로 섬광탄, 연막탄, 다시 폭발 수류탄", names.join(",") === [FRAG.name, FLASH.name, SMOKE.name, FRAG.name].join(","), names.join(","));
+
+    // 과녁 2m 앞에서 과녁 1m 앞 바닥으로 던진다
+    const r = await throwGrenade(front, [target.at[0] - 0.8, target.at[1], 0], 0);
+    check("던졌다", !!r.thrown && r.thrown.weapon === "frag", JSON.stringify(r.thrown?.at));
+    const evs = await stepEvents(FRAG.throw.fuseTicks + 2);
+    const b = evs.find((e) => e.type === "burst");
+    check(`던지고 정확히 ${FRAG.throw.fuseTicks}틱 뒤에 터진다`, b && b.tick === r.thrown.tick + FRAG.throw.fuseTicks, `던짐 ${r.thrown?.tick}, 터짐 ${b?.tick}`);
+    check("바닥이나 벽에 튕겼다", evs.some((e) => e.type === "bounce"), `${evs.filter((e) => e.type === "bounce").length}번`);
+    const hit = evs.find((e) => e.type === "hit" && e.targetId === target.id);
+    const t = (await state()).targets.find((x) => x.id === target.id);
+    check("과녁이 폭발 피해를 받았다 (체력이 피해만큼 줄거나 쓰러짐)", hit && hit.damage > 0 && (t.down || near(t.hp, TARGET.hp - hit.damage)), hit ? `피해 ${f2(hit.damage)}, 거리 ${f2(hit.dist)}m, 체력 ${f2(t.hp)}${t.down ? " 쓰러짐" : ""}` : "없음");
+    await snap("폭발");
+
+    // 샛골목 담(x 14) 서쪽, 문 구멍(y 8.55 ~ 9.45) 남쪽의 좁은 띠에서 담 밑 바닥으로 던진다.
+    // 담에 바짝 붙어 터지고, 과녁까지 4m 남짓으로 반지름 안이지만 시선이 문 구멍이 아닌 담을 지난다.
+    await throwGrenade({ x: 13.4, y: 8.35, yaw: 270 }, [13.6, 8.3, 0], 0);
+    const evs2 = await stepEvents(FRAG.throw.fuseTicks + 2);
+    const b2 = evs2.find((e) => e.type === "burst");
+    const t2 = (await state()).targets.find((x) => x.id === target.id);
+    const d2 = b2 ? Math.hypot(b2.at[0] - target.at[0], b2.at[1] - target.at[1]) : NaN;
+    check("담 이쪽에서 터졌고 과녁까지는 반지름 안이다", b2 && b2.at[0] < 13.85 && d2 < FRAG.blast.radius, `터진 자리 (${f2(b2?.at[0])}, ${f2(b2?.at[1])}), 과녁까지 ${f2(d2)}m`);
+    check("담 뒤 과녁은 멀쩡하다", !evs2.some((e) => e.type === "hit" && e.targetId === target.id) && t2.hp === TARGET.hp, `체력 ${t2.hp}`);
+  });
+
+  await stage("섬광탄 방향", async (check, snap) => {
+    // 남쪽 담 앞에서 남쪽으로 던진다
+    const spot = { x: 6.5, y: 10.05, yaw: 180 };
+    const ahead = [6.5, 5.0, 1.0];
+    await throwGrenade(spot, ahead, 1);
+    await stepEvents(FLASH.throw.fuseTicks + 1);
+    await H(() => window.__harness.frame());
+    const facing = await state();
+    const dom = await page.evaluate(() => ({ hidden: document.querySelector("#blind").hidden, opacity: Number(document.querySelector("#blind").style.opacity) }));
+    const s = await snap("섬광-봄");
+    const [center] = await averageColors(s.png, [{ x: 640, y: 360, size: 101 }]);
+    check("그쪽을 보고 있으면 화면이 하얗다 (하얀 정도 0.9 넘음)", facing.white > 0.9 && !dom.hidden && dom.opacity > 0.9, `하얀 정도 ${f2(facing.white)}, 화면 덮개 ${f2(dom.opacity)}`);
+    check("사진 가운데가 거의 흰색이다", center.every((c) => c > 235), hex(center));
+    await stepEvents(FLASH.flash.holdTicks + FLASH.flash.fadeTicks + 1);
+    await H(() => window.__harness.frame());
+    const gone = await page.evaluate(() => document.querySelector("#blind").hidden);
+    check(`${FLASH.flash.holdTicks + FLASH.flash.fadeTicks}틱 뒤에는 다 걷힌다`, gone && (await state()).white === 0, `덮개 숨김 ${gone}`);
+
+    // 같은 데로 던지고 바로 돌아서서(북쪽) 등진 채 터진다
+    await throwGrenade(spot, ahead, 1);
+    await H(() => window.__harness.look(0, 0));
+    await stepEvents(FLASH.throw.fuseTicks + 1);
+    const back = await state();
+    await snap("섬광-등짐");
+    check("등지고 있으면 약하다 (0.25 이하, 0 보다 큼)", back.white > 0 && back.white <= 0.25, `하얀 정도 ${f2(back.white)}`);
+  });
+
+  await stage(`연막탄 시야 (${target.id})`, async (check, snap) => {
+    // 과녁 2.5m 앞에서 바로 앞 바닥으로 연막탄을 던진다. 튕겨 과녁 뒤쪽에 멈추지만 연기 공이 과녁 앞까지 덮는다.
+    const spot = { x: target.at[0] - 2.5, y: target.at[1], yaw: 270 };
+    const headAt = [target.at[0], target.at[1], PART_Z.head];
+    const headColor = async (label) => {
+      await H(({ p, body }) => {
+        const h = window.__harness;
+        h.placePlayer(p);
+        h.aimAt(body);
+      }, { p: spot, body: [target.at[0], target.at[1], PART_Z.body] });
+      const s = await snap(label);
+      const head = project(s, headAt);
+      const size = Math.max(3, Math.floor(((TARGET.parts.head.width * 0.5) / head.depth) * head.focal) | 1);
+      return (await averageColors(s.png, [{ x: head.px, y: head.py, size }]))[0];
+    };
+    await H(() => {
+      window.__harness.reviveTargets();
+      window.__harness.resetWeapon();
+    });
+    const before = await headColor("연기-전");
+
+    await throwGrenade(spot, [target.at[0] - 2.1, target.at[1], 0], 2);
+    const evs = await stepEvents(SMOKE.throw.fuseTicks + SMOKE.smoke.growTicks + 5);
+    const smokeEv = evs.find((e) => e.type === "smoke");
+    const s1 = await state();
+    check(`연기가 피어 다 퍼졌다 (반지름 ${SMOKE.smoke.radius}m)`, smokeEv && s1.smokes.length === 1 && near(s1.smokes[0].radius, SMOKE.smoke.radius), JSON.stringify(s1.smokes[0] ?? null));
+    const during = await headColor("연기-중");
+    check("연기 너머 과녁 머리가 화면에서 안 보인다 (머리 자리 색이 크게 바뀜, ΔE 25 넘음)", deltaE(before, during) > 25, `ΔE ${f2(deltaE(before, during))} (${hex(before)} → ${hex(during)})`);
+
+    // 소총으로 바꿔 연기 너머 머리를 쏘면 맞는다
+    const shot = await H((p) => {
+      const h = window.__harness;
+      h.selectSlot(1);
+      h.step(1);
+      h.step(Math.max(0, h.state().weapon.drawEndTick - h.state().tick));
+      h.aimAt(p);
+      h.shoot();
+      return h.step(1).find((e) => e.type === "hit");
+    }, headAt);
+    check("연기 너머로 쏘면 맞기는 한다", shot?.part === "head", shot?.part ?? "안 맞음");
+
+    // 연기가 터진 뒤 durationTicks 가 지나면 걷힌다
+    const left = smokeEv.tick + SMOKE.smoke.durationTicks - (await state()).tick + 1;
+    const evs2 = await stepEvents(left);
+    const end = evs2.find((e) => e.type === "smokeEnd");
+    check(`터지고 ${SMOKE.smoke.durationTicks}틱 뒤에 걷힌다`, end && end.tick === smokeEv.tick + SMOKE.smoke.durationTicks && (await state()).smokes.length === 0, `연기 ${smokeEv.tick} → 걷힘 ${end?.tick}`);
+    await H(() => window.__harness.reviveTargets());
+    const after = await headColor("연기-뒤");
+    check("걷히면 다시 보인다 (머리 색이 처음과 거의 같음, ΔE 10 미만)", deltaE(before, after) < 10, `ΔE ${f2(deltaE(before, after))}`);
   });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {

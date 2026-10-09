@@ -12,6 +12,9 @@ import rifleUrl from "../../assets/gun_v0.glb?url";
 import sniperUrl from "../../assets/sniper_v0.glb?url";
 import pistolUrl from "../../assets/pistol_v0.glb?url";
 import knifeUrl from "../../assets/knife_v0.glb?url";
+import fragUrl from "../../assets/frag_v0.glb?url";
+import flashUrl from "../../assets/flash_v0.glb?url";
+import smokeUrl from "../../assets/smoke_v0.glb?url";
 
 import { TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
@@ -19,6 +22,8 @@ import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
 import { createGame, stepGame } from "./sim/game.js";
+import { flashWhite } from "./sim/grenade.js";
+import { createGrenadeViews } from "./view/grenades.js";
 import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createTargetViews } from "./view/targets.js";
@@ -35,6 +40,9 @@ const WEAPON_MODELS = {
   sniper: { url: sniperUrl, root: "sniper_v0" },
   pistol: { url: pistolUrl, root: "pistol_v0" },
   knife: { url: knifeUrl, root: "knife_v0" },
+  frag: { url: fragUrl, root: "frag_v0" },
+  flash: { url: flashUrl, root: "flash_v0" },
+  smoke: { url: smokeUrl, root: "smoke_v0" },
 };
 
 const canvas = document.querySelector("#game");
@@ -49,6 +57,7 @@ const hud = {
   headshot: document.querySelector("#headshot"),
   weapon: document.querySelector("#weapon"),
   scope: document.querySelector("#scope"),
+  blind: document.querySelector("#blind"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 
@@ -130,6 +139,7 @@ const input = createInput(canvas, player.yaw, (locked) => {
 });
 
 let effects = null;
+let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
 // ------------------------------------------------------------ 재료 불러오기
@@ -149,14 +159,17 @@ async function loadAssets() {
 
   // 무기 원점은 쥔 손의 가운데. 카메라 기준 자리는 무기 파일에 적힌 viewOffset 을 쓴다.
   const views = {};
+  const thrown = {}; // 던진 수류탄 모양 (맵 장면에 복제해 쓴다)
   WEAPON_ORDER.forEach((id, i) => {
     const root = guns[i].scene.getObjectByName(WEAPON_MODELS[id].root);
     if (!root) throw new Error(`${id} 모양 파일에 ${WEAPON_MODELS[id].root} 가 없다`);
     guns[i].scene.position.fromArray(root.userData.viewOffset);
     viewScene.add(guns[i].scene);
     views[id] = guns[i].scene;
+    if (weaponDef(id).kind === "grenade") thrown[id] = root;
   });
   effects = createEffects(scene, views);
+  grenadeViews = createGrenadeViews(scene, thrown);
 }
 
 // sim 이 낸 일을 그림과 소리로 바꾼다
@@ -172,6 +185,17 @@ function handleEvent(ev, tick) {
       break;
     case "draw":
       sounds.draw();
+      break;
+    case "throw":
+      effects.onThrow(ev, tick);
+      sounds.throw();
+      break;
+    case "bounce":
+      sounds.bounce(ev.speed);
+      break;
+    case "burst":
+      grenadeViews.onBurst(ev, tick);
+      sounds.burst(ev.weapon);
       break;
     case "scope":
       sounds.scope(ev.scoped);
@@ -209,6 +233,10 @@ function updateHud(tick) {
   hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
   hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
   hud.scope.hidden = !w.scoped;
+  // 섬광: 게임 시계로 하얗게 머물다 옅어진다 (sim/grenade.js 의 flashWhite)
+  const white = flashWhite(game.blind, tick);
+  hud.blind.style.opacity = white;
+  hud.blind.hidden = white <= 0;
   crosshair.hidden = w.scoped;
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
@@ -261,12 +289,14 @@ function runTick() {
     aim: input.aimQueued,
     slot: input.slotQueued,
     wheel: Math.sign(input.wheelQueued),
+    cycleGrenade: input.cycleGrenadeQueued,
   });
   // 한 번 누른 것은 한 틱에만 넘긴다
   input.fireQueued = false;
   input.aimQueued = false;
   input.slotQueued = null;
   input.wheelQueued = 0;
+  input.cycleGrenadeQueued = false;
   for (const ev of events) handleEvent(ev, tick);
   control.afterTick?.(events, tick);
 }
@@ -299,6 +329,7 @@ function frame(nowMs) {
   viewSun.position.copy(sunDir).applyQuaternion(inv).multiplyScalar(5);
 
   updateTargets(tickNow);
+  grenadeViews.update(tickNow, game);
   effects.update(tickNow, game.weapon);
   updateHud(tickNow);
 

@@ -1,4 +1,4 @@
-"""weapons_v0.py 가 만든 무기 장면(weapons_v0_pistol, weapons_v0_sniper, weapons_v0_knife)을 3D 뷰에 띄운다. 결과를 눈으로 확인할 때 쓴다.
+"""weapons_v0.py 가 만든 무기 장면(weapons_v0_<id>: pistol, sniper, knife, frag, flash, smoke)을 3D 뷰에 띄운다. 결과를 눈으로 확인할 때 쓴다.
 
 화면이 있는 Blender 에서 MCP 로 실행한다. 장면의 데이터는 바꾸지 않고 시점과 표시 방식만 바꾼다.
   runpy.run_path("<프로젝트>/blender/view_weapons_v0.py", run_name="not_main")["view"]("pistol", "side")
@@ -18,6 +18,9 @@ SIDE = {
     "pistol": dict(target=Vector((0.0, 0.07, 0.03)), dist=0.45),
     "sniper": dict(target=Vector((0.0, 0.27, 0.06)), dist=1.5),
     "knife": dict(target=Vector((0.0, 0.1, 0.0)), dist=0.5),
+    "frag": dict(target=Vector((0.0, 0.0, 0.01)), dist=0.18),
+    "flash": dict(target=Vector((0.0, 0.0, 0.0)), dist=0.18),
+    "smoke": dict(target=Vector((0.0, 0.0, 0.0)), dist=0.18),
 }
 
 

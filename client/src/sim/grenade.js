@@ -1,0 +1,200 @@
+// 던진 수류탄: 포물선으로 날아가 벽, 상자, 바닥에서 튕기고, 정해진 틱에 터진다. 그리고 세 가지 효과.
+//   폭발: 터진 자리에서 멀수록 피해가 준다. 터진 자리에서 과녁이 안 보이면(벽 뒤) 피해가 없다.
+//   섬광: 터질 때 그쪽을 보고 있을수록, 가까울수록 화면이 하얗다. 벽 뒤면 없다.
+//   연막: 정해진 시간 동안 연기 공이 시야를 가린다. 판정(탄)은 그대로 지나간다.
+// 화면과 상관없는 순수한 계산이다. 시간은 게임 시계의 틱으로만 잰다. 좌표는 평면도와 같다 (x 동쪽, y 북쪽, z 위).
+
+import { GRENADE, TARGET, TICK_SECONDS } from "../config.js";
+import { pointAt, rayBox } from "./raycast.js";
+
+// ------------------------------------------------------------ 날아가기
+
+export function createGrenade(id, type, pos, vel, tick, fuseTicks) {
+  return { id, type, x: pos[0], y: pos[1], z: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], thrownTick: tick, burstTick: tick + fuseTicks, resting: false };
+}
+
+// 공(가운데 p, 반지름 r)이 상자와 겹치면 밀어낼 바깥 방향(단위 벡터)과 깊이. 안 겹치면 null.
+function sphereBox(p, r, b) {
+  const c = Math.cos(b.yaw);
+  const s = Math.sin(b.yaw);
+  const lx = c * (p[0] - b.cx) + s * (p[1] - b.cy);
+  const ly = -s * (p[0] - b.cx) + c * (p[1] - b.cy);
+  const lz = p[2] - (b.zMin + b.zMax) / 2;
+  const h = [b.hx, b.hy, (b.zMax - b.zMin) / 2];
+  const l = [lx, ly, lz];
+  const q = l.map((v, i) => Math.max(-h[i], Math.min(h[i], v)));
+  const d = l.map((v, i) => v - q[i]);
+  const dist = Math.hypot(...d);
+  if (dist >= r) return null;
+  let n;
+  let depth;
+  if (dist > 1e-9) {
+    n = d.map((v) => v / dist);
+    depth = r - dist;
+  } else {
+    // 가운데가 상자 안: 가장 얕은 면 쪽으로
+    const pen = [0, 1, 2].map((i) => h[i] - Math.abs(l[i]));
+    const axis = pen.indexOf(Math.min(...pen));
+    n = [0, 0, 0];
+    n[axis] = l[axis] >= 0 ? 1 : -1;
+    depth = pen[axis] + r;
+  }
+  // 상자 기준 방향을 평면도로
+  return { n: [c * n[0] - s * n[1], s * n[0] + c * n[1], n[2]], depth };
+}
+
+// 면에 부딪쳤다: 밀어내고, 면에 수직인 속도는 restitution 만큼 뒤집고, 면을 따라가는 속도는 friction 만큼 남긴다
+function bounce(gr, n, depth) {
+  gr.x += n[0] * depth;
+  gr.y += n[1] * depth;
+  gr.z += n[2] * depth;
+  const vn = gr.vx * n[0] + gr.vy * n[1] + gr.vz * n[2];
+  if (vn >= 0) return 0; // 이미 멀어지는 중
+  const tx = gr.vx - vn * n[0];
+  const ty = gr.vy - vn * n[1];
+  const tz = gr.vz - vn * n[2];
+  gr.vx = tx * GRENADE.friction - vn * GRENADE.restitution * n[0];
+  gr.vy = ty * GRENADE.friction - vn * GRENADE.restitution * n[1];
+  gr.vz = tz * GRENADE.friction - vn * GRENADE.restitution * n[2];
+  return -vn;
+}
+
+// 한 틱 날아간다. 한 조각에 maxStep 이하로 움직이게 틱을 쪼개고, 조각마다 정확한 포물선으로 옮긴다.
+// 튕긴 일 목록을 돌려준다: [{ speed: 부딪친 빠르기, floor: 바닥인지 }]
+export function stepGrenade(gr, boxes) {
+  if (gr.resting) return [];
+  const bounces = [];
+  const speed = Math.hypot(gr.vx, gr.vy, gr.vz) + GRENADE.gravity * TICK_SECONDS;
+  const n = Math.max(1, Math.ceil((speed * TICK_SECONDS) / GRENADE.maxStep));
+  const dt = TICK_SECONDS / n;
+  const r = GRENADE.radius;
+  for (let i = 0; i < n; i++) {
+    gr.x += gr.vx * dt;
+    gr.y += gr.vy * dt;
+    gr.z += gr.vz * dt - 0.5 * GRENADE.gravity * dt * dt;
+    gr.vz -= GRENADE.gravity * dt;
+    for (const b of boxes) {
+      const hit = sphereBox([gr.x, gr.y, gr.z], r, b);
+      if (!hit) continue;
+      const v = bounce(gr, hit.n, hit.depth);
+      if (v > 0) bounces.push({ speed: v, floor: hit.n[2] > 0.7 });
+    }
+    if (gr.z < r) {
+      const v = bounce(gr, [0, 0, 1], r - gr.z);
+      if (v > 0) bounces.push({ speed: v, floor: true });
+    }
+  }
+  // 바닥(또는 상자 윗면)에 붙어 느려지면 멈춘다
+  const onGround = gr.z <= r + 1e-6 || boxes.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * GRENADE.maxStep], r, b));
+  if (onGround && Math.hypot(gr.vx, gr.vy, gr.vz) < GRENADE.restSpeed) {
+    gr.vx = gr.vy = gr.vz = 0;
+    gr.resting = true;
+  }
+  return bounces;
+}
+
+// ------------------------------------------------------------ 보이는지
+
+// a 에서 b 까지 벽이나 상자에 막히지 않는지 (과녁은 막지 않는다)
+export function clearLine(boxes, a, b) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len = Math.hypot(...d);
+  if (len < 1e-9) return true;
+  const dir = d.map((v) => v / len);
+  return !boxes.some((box) => {
+    const hit = rayBox(a, dir, box, len);
+    return hit && hit.dist < len - 1e-6;
+  });
+}
+
+// 터진 자리 바로 위에서 본다. 바닥에 붙어 터져도 바닥 높이의 낮은 턱에 다 가리지 않게.
+function burstEye(at) {
+  return [at[0], at[1], Math.max(at[2], GRENADE.radius) + 0.05];
+}
+
+// ------------------------------------------------------------ 폭발
+
+// 터진 자리에서 거리 d 의 피해: damage × (1 - d / radius), radius 밖은 0
+export function blastDamage(blast, d) {
+  return d >= blast.radius ? 0 : blast.damage * (1 - d / blast.radius);
+}
+
+// 과녁의 다리, 몸통, 머리 가운데. 터진 자리에서 이 가운데 하나라도 막힘 없이 보이면 피해를 받고,
+// 거리는 보이는 점 가운데 가장 가까운 점까지로 잰다.
+function targetPoints(t) {
+  return ["legs", "body", "head"].map((k) => {
+    const z = TARGET.parts[k].z;
+    return [t.x, t.y, (z[0] + z[1]) / 2];
+  });
+}
+
+// 폭발이 과녁마다 주는 피해 (방어구 전). 서 있는 과녁만. [{ target, dist, raw }]
+export function blastHits(boxes, targets, at, blast) {
+  const eye = burstEye(at);
+  const out = [];
+  for (const t of targets) {
+    if (!t.up) continue;
+    const seen = targetPoints(t).filter((p) => clearLine(boxes, eye, p));
+    if (seen.length === 0) continue;
+    const dist = Math.min(...seen.map((p) => Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2])));
+    const raw = blastDamage(blast, dist);
+    if (raw > 0) out.push({ target: t, dist, raw });
+  }
+  return out;
+}
+
+// ------------------------------------------------------------ 섬광
+
+// 섬광 세기 0 ~ 1. eye: 눈 위치, view: 보는 방향(단위 벡터), at: 터진 자리.
+// 보는 방향과 터진 쪽 사이 각도가 60도 안이면 1, 120도 밖(등짐)이면 0.2, 그사이는 고르게.
+// 거리는 반지름의 반까지 1, 그 너머 반지름에서 0 이 되도록 고르게. 벽에 막히면 0.
+export function flashStrength(boxes, eye, view, at, flash) {
+  const d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
+  const dist = Math.hypot(...d);
+  if (dist >= flash.radius) return 0;
+  if (!clearLine(boxes, eye, burstEye(at))) return 0;
+  const cos = dist < 1e-9 ? 1 : (d[0] * view[0] + d[1] * view[1] + d[2] * view[2]) / dist;
+  const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+  const facing = angle <= 60 ? 1 : angle >= 120 ? 0.2 : 1 - ((angle - 60) / 60) * 0.8;
+  const near = dist <= flash.radius / 2 ? 1 : 1 - (dist - flash.radius / 2) / (flash.radius / 2);
+  return facing * near;
+}
+
+// 섬광을 맞은 지 tick 이 지난 뒤 화면의 하얀 정도 0 ~ 1.
+// 세기만큼 하얗게 holdTicks × 세기 동안 머문 뒤, fadeTicks × 세기 동안 고르게 옅어진다.
+export function flashWhite(blind, tick) {
+  if (!blind) return 0;
+  const age = tick - blind.tick;
+  if (age < 0) return 0;
+  if (age < blind.hold) return blind.strength;
+  if (blind.fade <= 0) return 0;
+  return Math.max(0, blind.strength * (1 - (age - blind.hold) / blind.fade));
+}
+
+// ------------------------------------------------------------ 연막
+
+// 연기 공의 지금 반지름과 짙기(0 ~ 1). 터진 뒤 growTicks 동안 커지고, 끝나기 전 fadeTicks 동안 옅어진다.
+export function smokeState(sm, tick) {
+  const age = tick - sm.tick;
+  const { radius, growTicks, durationTicks, fadeTicks } = sm.smoke;
+  if (age < 0 || age >= durationTicks) return { radius: 0, density: 0 };
+  const grow = Math.min(1, (age + 1) / growTicks);
+  const fade = Math.min(1, (durationTicks - age) / fadeTicks);
+  return { radius: radius * grow, density: fade };
+}
+
+// a 에서 b 까지의 시선이 짙은(0.5 넘게) 연기 공을 지나는지. 화면에서 가려 보이지 않는다는 뜻이다. 판정(탄)과는 상관없다.
+export function smokeBlocks(smokes, tick, a, b) {
+  for (const sm of smokes) {
+    const { radius, density } = smokeState(sm, tick);
+    if (radius <= 0 || density <= 0.5) continue;
+    // 선분과 공 가운데의 가장 가까운 거리
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const w = [sm.at[0] - a[0], sm.at[1] - a[1], sm.at[2] - a[2]];
+    const t = len2 > 0 ? Math.max(0, Math.min(1, (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len2)) : 0;
+    const p = pointAt(a, d, t);
+    if (Math.hypot(p[0] - sm.at[0], p[1] - sm.at[1], p[2] - sm.at[2]) < radius) return true;
+  }
+  return false;
+}
