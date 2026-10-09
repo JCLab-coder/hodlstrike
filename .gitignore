@@ -1,3 +1,4 @@
 node_modules/
 dist/
 harness-output/
+.claude/settings.local.json

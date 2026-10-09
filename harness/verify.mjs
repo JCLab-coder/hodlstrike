@@ -6,62 +6,29 @@
 // 이미 떠 있는 개발 서버를 쓰려면 HARNESS_URL=http://localhost:5173/ 처럼 준다.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium } from "playwright-core";
 
 import { PLAYER, TARGET, VIEW, WEAPON } from "../client/src/config.js";
+import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
-const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const CLIENT = join(ROOT, "client");
-const VITE = join(CLIENT, "node_modules", "vite", "bin", "vite.js");
 const PORT = 5199;
-const plan = JSON.parse(readFileSync(join(ROOT, "maps", "map_block.json"), "utf8"));
-
-const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-const OUT = join(ROOT, "harness-output", `verify-${stamp}`);
-mkdirSync(OUT, { recursive: true });
+const OUT = makeOutDir("verify");
 
 // 부위별 판정 상자의 가운데 높이
 const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
 // 머리와 바로 뒤 벽의 색 차이(CIELAB 의 ΔE, 1976 식)가 이보다 커야 머리가 벽 앞에서 보인다고 친다.
 // 2 쯤이면 나란히 놓고 겨우 구별하고, 50 이 넘으면 다른 색으로 보인다.
 const HEAD_MIN_DELTA_E = 40;
-const VIEWPORT = { width: 1280, height: 720 };
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
-const f2 = (v) => (typeof v === "number" ? v.toFixed(2) : String(v));
-
-// ------------------------------------------------------------ 개발 서버
-
-async function startServer() {
-  if (process.env.HARNESS_URL) return { url: process.env.HARNESS_URL, stop() {} };
-  const proc = spawn(process.execPath, [VITE, "--port", String(PORT), "--strictPort", "--host", "127.0.0.1"], {
-    cwd: CLIENT,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let output = "";
-  proc.stdout.on("data", (d) => (output += d));
-  proc.stderr.on("data", (d) => (output += d));
-  const url = `http://127.0.0.1:${PORT}/`;
-  for (let i = 0; i < 100; i++) {
-    if (proc.exitCode !== null) throw new Error(`개발 서버가 꺼졌다:\n${output}`);
-    try {
-      if ((await fetch(url)).ok) return { url, stop: () => proc.kill() };
-    } catch {}
-    await new Promise((r) => setTimeout(r, 200));
-  }
-  proc.kill();
-  throw new Error(`개발 서버가 20초 안에 뜨지 않았다:\n${output}`);
-}
 
 // ------------------------------------------------------------ 단계 기록
 
 const results = [];
 let page;
 let measurePage; // 화면 사진의 색을 재는 빈 페이지
-const consoleErrors = [];
+let consoleErrors = [];
 
 // 한 단계를 돌리고, 끝에 화면 사진과 상태를 남긴다
 async function stage(name, fn) {
@@ -485,16 +452,6 @@ async function checkBuild() {
 
 // ------------------------------------------------------------ 표 출력
 
-// 한글은 터미널에서 두 칸을 차지한다
-const width = (s) => [...s].reduce((n, ch) => n + (/[ᄀ-ᅟ⺀-꓏가-힣豈-﫿＀-｠]/.test(ch) ? 2 : 1), 0);
-const pad = (s, n) => s + " ".repeat(Math.max(0, n - width(s)));
-
-function table(header, rows) {
-  const cols = header.map((h, i) => Math.max(width(h), ...rows.map((r) => width(r[i]))));
-  const line = (cells) => `| ${cells.map((c, i) => pad(c, cols[i])).join(" | ")} |`;
-  return [line(header), `|${cols.map((n) => "-".repeat(n + 2)).join("|")}|`, ...rows.map(line)].join("\n");
-}
-
 function report() {
   // 페이지를 열 때처럼 어느 단계에도 속하지 않은 콘솔 오류
   const inStages = new Set(results.flatMap((r) => r.consoleErrors));
@@ -526,30 +483,18 @@ function report() {
 
 // ------------------------------------------------------------ 시작
 
-const server = await startServer();
+const server = await startServer(PORT);
 let browser;
 let pass = false;
 try {
-  // 화면 없는 크롬. 그래픽 카드 없이 WebGL 을 그리도록 소프트웨어 렌더러(SwiftShader)를 켠다.
-  browser = await chromium.launch({
-    channel: "chrome",
-    headless: true,
-    args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-  });
-  page = await browser.newPage({ viewport: VIEWPORT });
+  ({ browser, page, consoleErrors } = await launch());
   measurePage = await browser.newPage();
-  page.on("console", (m) => {
-    if (m.type() === "error") consoleErrors.push(`${m.text()} ${m.location().url ?? ""}`.trim());
-  });
-  page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
 
   // ?harness=1 없이 열면 통로가 없어야 한다
   await page.goto(server.url);
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("클릭"), null, { timeout: 30_000 });
   const plain = await page.evaluate(() => typeof window.__harness);
-  await page.goto(`${server.url}?harness=1`);
-  await page.waitForFunction(() => window.__harness, null, { timeout: 30_000 });
-  await H(() => window.__harness.pause());
+  await openHarness(page, server.url);
   await run(plain);
   await browser.close();
   browser = null;
