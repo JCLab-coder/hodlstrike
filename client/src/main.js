@@ -171,7 +171,7 @@ async function loadAssets() {
   });
   scene.add(map.scene);
 
-  // 무기마다 1인칭 묶음: 카메라 기준 viewOffset 자리에 무기(viewTilt, viewYaw 만큼 돌림)와 그 무기를 쥔 손.
+  // 무기마다 1인칭 묶음: 카메라 기준 viewOffset 자리에 무기(viewRoll, viewTilt, viewYaw 만큼 돌림)와 그 무기를 쥔 손.
   // 손 파일(blender/arms_v1.py)은 원점이 눈이고, 무기마다 쥔 자세 hold_<id> 를 동작으로 가진다.
   // 손을 묶음 안에 눈 자리(-viewOffset)로 두어, 반동과 재장전으로 묶음이 움직이면 손도 같이 움직인다.
   const views = {};
@@ -183,8 +183,10 @@ async function loadAssets() {
     view.name = `view_${id}`;
     view.position.fromArray(root.userData.viewOffset);
     const pivot = new THREE.Group();
-    // 앞을 viewTilt 만큼 들고 총구를 viewYaw 만큼 안쪽으로 (blender/arms_v1.py 가 손을 같은 순서로 맞춘다)
-    pivot.rotation.set(THREE.MathUtils.degToRad(root.userData.viewTilt ?? 0), THREE.MathUtils.degToRad(root.userData.viewYaw ?? 0), 0, "YXZ");
+    // 앞뒤 축으로 viewRoll 만큼 비틀고(윗면이 오른쪽), 앞을 viewTilt 만큼 들고, 총구를 viewYaw 만큼 돌린다.
+    // blender/arms_v1.py 가 손을 같은 순서(Blender Rz·Rx·Ry)로 맞춘다. three.js 의 z 축은 뒤를 보므로 roll 은 부호를 바꾼다.
+    const deg = THREE.MathUtils.degToRad;
+    pivot.rotation.set(deg(root.userData.viewTilt ?? 0), deg(root.userData.viewYaw ?? 0), -deg(root.userData.viewRoll ?? 0), "YXZ");
     pivot.add(guns[i].scene);
     view.add(pivot);
     const hands = cloneSkinned(arms.scene);

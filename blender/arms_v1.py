@@ -11,7 +11,7 @@
    (원본 장갑 텍스처의 명암을 살리고 색을 바꾼다). assets/textures/arms_soldier_512.jpg
 4. 소매: 손이 아닌 팔 정점을 법선 방향으로 6mm 부풀려 천 두께를 내고, 손목에 소매 끝단 고리를 붙인다.
 5. 무기마다 쥐는 자세 (동작 hold_<무기 id>, 한 틀):
-   - 무기 glb(assets/<id>_v1.glb)를 1인칭 자리(viewOffset, viewTilt, viewYaw)에 놓는다.
+   - 무기 glb(assets/<id>_v1.glb)를 1인칭 자리(viewOffset, viewTilt, viewYaw, viewRoll)에 놓는다.
    - 손바닥 가운데를 무기의 grip_r, grip_l 점에, 손바닥이 GRIPS 의 방향을 보게 손 뼈를 놓는다.
    - 소총, 저격총, 권총(ARMS_FROM_HANDS)은 팔을 손에서부터 놓는다: 아래팔은 손목이 자연스럽게 휘는 만큼만
      꺾여 아래 뒤로 빠지고, 팔꿈치에서 위팔이 뻗은 끝에 어깨를 양쪽 따로 둔다(화면 밖). 그래서 왼팔은 덮개 밑
@@ -413,8 +413,10 @@ def place_weapon(weapon_id):
     vx, vy, vz = root["viewOffset"]
     tilt = math.radians(root.get("viewTilt", 0.0))
     yaw = math.radians(root.get("viewYaw", 0.0))
-    # 게임(main.js)과 같은 순서: 먼저 tilt(x 축), 그다음 yaw(위 축). three.js 에서는 Euler(tilt, yaw, 0, "YXZ")
-    root.matrix_world = Matrix.Translation((vx, -vz, vy)) @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(tilt, 4, "X")
+    roll = math.radians(root.get("viewRoll", 0.0))
+    # 게임(main.js)과 같은 순서: roll(앞뒤 축), tilt(x 축), yaw(위 축). three.js 에서는 Euler(tilt, yaw, -roll, "YXZ")
+    root.matrix_world = (Matrix.Translation((vx, -vz, vy)) @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(tilt, 4, "X")
+                         @ Matrix.Rotation(roll, 4, "Y"))
     bpy.context.view_layer.update()
     return root, objs
 

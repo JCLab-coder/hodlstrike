@@ -12,7 +12,7 @@ v0(상자와 원통 조립)을 갈아 치운다. 실제 크기와 부품(총열,
 좌표 (v0 과 같다):
 - 단위는 m. 원점은 손잡이 근처다 (수류탄은 몸 가운데, 저격총은 손목 아래). 손이 닿는 자리는 grip_r, grip_l 표시가 정한다.
 - 앞(총구, 칼끝)은 Blender 의 +y, three.js 의 -z. 위는 Blender 의 +z, three.js 의 +y. 오른쪽은 +x.
-- 맨 위 물체(<id>_v1)의 extras 에 1인칭 화면에서 놓을 자리(viewOffset, three.js 좌표), 앞을 들어 올리는 각도(viewTilt, 도, x 축 둘레), 총구를 안쪽으로 돌리는 각도(viewYaw, 도, 위 축 둘레)를 적는다.
+- 맨 위 물체(<id>_v1)의 extras 에 1인칭 화면에서 놓을 자리(viewOffset, three.js 좌표), 앞을 들어 올리는 각도(viewTilt, 도, x 축 둘레), 총구를 돌리는 각도(viewYaw, 도, 위 축 둘레, 양수가 왼쪽), 앞뒤 축 둘레로 비트는 각도(viewRoll, 도, 양수면 윗면이 오른쪽)를 적는다.
 
 다음 수업의 손 동작에 쓰려고 따로 움직이는 부품 (모두 맨 위 물체의 자식, 이름 뒤에 _<id>):
 - magazine_<id> : 탄창. 원점은 탄창 윗면 가운데. 빼면 travel 방향으로 내려간다.
@@ -73,11 +73,12 @@ def glb_path(weapon_id):
 
 # 1인칭 화면에서 카메라에 대한 무기 원점의 자리 (three.js 좌표, m)
 VIEW_OFFSET = {
-    # 소총, 저격총, 권총은 화면 목표 자리에 맞춰 찾았다: 총구가 조준점 오른쪽 아래(가로 61%, 세로 67%),
-    # 덮개 밑 왼손이 가로 67%, 세로 78% 근처, 몸통 뒤는 오른쪽 아래 구석, 개머리 끝은 화면 밖 (harness/fit_view.py 로 찾음, docs/하네스.md 7장)
-    "rifle": (0.3, -0.32, -0.4),
+    # 소총, 저격총, 권총은 화면 목표 자리에 맞춰 찾았다 (harness/fit_view.py, docs/하네스.md 7장).
+    # 소총과 저격총은 화면 오른쪽 아래 4분의 1 쯤을 크게: 총구가 조준점 오른쪽 아래(가로 60~63%, 세로 60~62%),
+    # 덮개 밑 왼손, 탄창과 오른손이 쥔 손잡이가 화면 아래 끝 안, 몸통 뒤는 오른쪽 끝, 개머리 끝은 화면 밖
+    "rifle": (0.35, -0.19, -0.38),
     "pistol": (0.11, -0.21, -0.4),
-    "sniper": (0.3, -0.32, -0.38),
+    "sniper": (0.27, -0.2, -0.3),
     "knife": (0.17, -0.2, -0.36),
     "frag": (0.19, -0.18, -0.38),  # 수류탄은 셋 다 같은 자리에 오른손으로 든다
     "flash": (0.19, -0.18, -0.38),
@@ -87,11 +88,14 @@ VIEW_OFFSET = {
 
 # 1인칭 화면에서 무기 앞을 들어 올리는 각도 (도, x 축 둘레). 칼은 날이 앞위로 서게 쥔다.
 # 총은 거의 앞을 보고 총구가 조준점 아래쪽을 향하게 조금 숙인다 (음수).
-VIEW_TILT = {"knife": 37.0, "rifle": -7.0, "sniper": -8.0, "pistol": -6.0}
+VIEW_TILT = {"knife": 37.0, "rifle": -5.0, "sniper": -7.0, "pistol": -6.0}
 # 1인칭 화면에서 총구를 돌리는 각도 (도, 위 축 둘레, 양수가 왼쪽). 조금 바깥(오른쪽)으로 돌려 총이 화면을
 # 대각선으로 가로질러 왼쪽 위를 겨누는 것처럼 보이지 않게 한다.
-# 돌리는 순서: 먼저 viewTilt, 그다음 viewYaw (Blender Rz·Rx, three.js Euler 'YXZ').
-VIEW_YAW = {"rifle": -4.0, "sniper": -5.0, "pistol": 0.0}
+VIEW_YAW = {"rifle": 0.0, "sniper": 0.0, "pistol": 0.0}
+# 1인칭 화면에서 총을 앞뒤 축 둘레로 비트는 각도 (도, 양수면 윗면이 오른쪽 바깥으로). 왼쪽 위에서 보는 눈에
+# 총몸 왼쪽 옆면과 탄창이 보인다. 돌리는 순서: viewRoll, viewTilt, viewYaw (Blender Rz·Rx·Ry,
+# three.js Euler(tilt, yaw, -roll, 'YXZ'). three.js 의 z 축은 뒤를 보므로 부호가 바뀐다)
+VIEW_ROLL = {"rifle": 12.0, "sniper": 14.0}
 
 
 def three(v):
@@ -422,6 +426,7 @@ def mark_root(root, weapon_id):
     root["viewOffset"] = list(VIEW_OFFSET[weapon_id])
     root["viewTilt"] = VIEW_TILT.get(weapon_id, 0.0)
     root["viewYaw"] = VIEW_YAW.get(weapon_id, 0.0)
+    root["viewRoll"] = VIEW_ROLL.get(weapon_id, 0.0)
 
 
 def arc(cy, cz, r, a0, a1, n):

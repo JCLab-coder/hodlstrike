@@ -26,6 +26,8 @@ const STEPS = [
 
 // docs/화풍.md 3.1 과 같은 숫자
 const VIEWMODEL_RULES = { coverMin: 0.04, coverMax: 0.25, rightMin: 0.7, lowerMin: 0.85, topMin: 0.45 };
+// 소총과 저격총은 화면 오른쪽 아래 4분의 1 쯤을 크게 차지한다 (2026-10-10 두 번째 판이 작다는 판정)
+const COVER_MIN = { rifle: 0.12, sniper: 0.12 };
 
 // 손과 총을 켠 사진과 끈 사진의 차이로 덮은 곳을 잰다 (브라우저 안에서 그림을 읽는다)
 async function coverage(page, withPng, withoutPng) {
@@ -55,9 +57,9 @@ async function coverage(page, withPng, withoutPng) {
   }, [withPng.toString("base64"), withoutPng.toString("base64")]);
 }
 
-function judge(c) {
+function judge(c, id) {
   const r = VIEWMODEL_RULES;
-  return c.cover >= r.coverMin && c.cover <= r.coverMax && c.right >= r.rightMin && c.lower >= r.lowerMin && c.box[1] >= r.topMin;
+  return c.cover >= (COVER_MIN[id] ?? r.coverMin) && c.cover <= r.coverMax && c.right >= r.rightMin && c.lower >= r.lowerMin && c.box[1] >= r.topMin;
 }
 
 const server = await startServer(5197);
@@ -86,7 +88,7 @@ try {
     await page.evaluate(() => window.__harness.showViewmodel(true));
     const c = await coverage(page, withShot, withoutShot);
     covers[id] = c;
-    const ok = held === id && judge(c);
+    const ok = held === id && judge(c, id);
     if (!ok) failed++;
     rows.push([id, WEAPONS[id].name, held, `${(c.cover * 100).toFixed(1)}%`, `${(c.right * 100).toFixed(0)}%`, `${(c.lower * 100).toFixed(0)}%`, `${(c.box[1] * 100).toFixed(0)}%`, ok ? "통과" : "실패", file]);
   }
@@ -112,10 +114,10 @@ try {
   server.stop();
 }
 if (consoleErrors.length) failed++;
-writeFileSync(join(out, "결과.json"), JSON.stringify({ rules: VIEWMODEL_RULES, covers, rows, consoleErrors }, null, 2));
+writeFileSync(join(out, "결과.json"), JSON.stringify({ rules: VIEWMODEL_RULES, coverMin: COVER_MIN, covers, rows, consoleErrors }, null, 2));
 console.log("\n" + table(["무기", "이름", "든 무기", "덮은 넓이", "오른쪽 몫", "아래 몫", "위 끝", "결과", "사진"], rows));
 const r = VIEWMODEL_RULES;
-console.log(`기준: 덮은 넓이 ${r.coverMin * 100}~${r.coverMax * 100}%, 오른쪽 절반 ${r.rightMin * 100}% 이상, 아래 절반 ${r.lowerMin * 100}% 이상, 덮은 곳 위 끝이 화면 위에서 ${r.topMin * 100}% 아래`);
+console.log(`기준: 덮은 넓이 ${r.coverMin * 100}~${r.coverMax * 100}% (소총과 저격총은 ${COVER_MIN.rifle * 100}% 이상), 오른쪽 절반 ${r.rightMin * 100}% 이상, 아래 절반 ${r.lowerMin * 100}% 이상, 덮은 곳 위 끝이 화면 위에서 ${r.topMin * 100}% 아래`);
 console.log(`콘솔 오류 ${consoleErrors.length}개${consoleErrors.length ? ": " + consoleErrors.join(" / ") : ""}`);
 console.log(`사진: ${out}`);
 process.exit(failed ? 1 : 0);
