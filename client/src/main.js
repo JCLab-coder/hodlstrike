@@ -8,13 +8,13 @@ import { Sky } from "three/addons/objects/Sky.js";
 
 import plan from "../../maps/map_block.json";
 import mapUrl from "../../assets/map_block.glb?url";
-import rifleUrl from "../../assets/gun_v0.glb?url";
-import sniperUrl from "../../assets/sniper_v0.glb?url";
-import pistolUrl from "../../assets/pistol_v0.glb?url";
-import knifeUrl from "../../assets/knife_v0.glb?url";
-import fragUrl from "../../assets/frag_v0.glb?url";
-import flashUrl from "../../assets/flash_v0.glb?url";
-import smokeUrl from "../../assets/smoke_v0.glb?url";
+import rifleUrl from "../../assets/rifle_v1.glb?url";
+import sniperUrl from "../../assets/sniper_v1.glb?url";
+import pistolUrl from "../../assets/pistol_v1.glb?url";
+import knifeUrl from "../../assets/knife_v1.glb?url";
+import fragUrl from "../../assets/frag_v1.glb?url";
+import flashUrl from "../../assets/flash_v1.glb?url";
+import smokeUrl from "../../assets/smoke_v1.glb?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
@@ -38,15 +38,15 @@ const HEADSHOT_FADE_TICKS = ticks(0.2);
 // 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
 const HURT_TICKS = ticks(1.2);
 const DEAD_EYE_HEIGHT = 0.35; // 쓰러졌을 때 눈높이 (바닥에 누운 높이)
-// 무기 id 마다 1인칭 모양 파일과 그 안의 맨 위 물체 이름 (blender/gun_rifle_v0.py, blender/weapons_v0.py)
+// 무기 id 마다 1인칭 모양 파일과 그 안의 맨 위 물체 이름 (blender/weapons_v1.py)
 const WEAPON_MODELS = {
-  rifle: { url: rifleUrl, root: "rifle_v0" },
-  sniper: { url: sniperUrl, root: "sniper_v0" },
-  pistol: { url: pistolUrl, root: "pistol_v0" },
-  knife: { url: knifeUrl, root: "knife_v0" },
-  frag: { url: fragUrl, root: "frag_v0" },
-  flash: { url: flashUrl, root: "flash_v0" },
-  smoke: { url: smokeUrl, root: "smoke_v0" },
+  rifle: { url: rifleUrl, root: "rifle_v1" },
+  sniper: { url: sniperUrl, root: "sniper_v1" },
+  pistol: { url: pistolUrl, root: "pistol_v1" },
+  knife: { url: knifeUrl, root: "knife_v1" },
+  frag: { url: fragUrl, root: "frag_v1" },
+  flash: { url: flashUrl, root: "flash_v1" },
+  smoke: { url: smokeUrl, root: "smoke_v1" },
 };
 
 const canvas = document.querySelector("#game");
