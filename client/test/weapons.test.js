@@ -17,10 +17,25 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
     assert.ok(isNum(w.damage) && w.damage > 0, at("damage"));
     assert.deepEqual(Object.keys(w.partMultiplier).sort(), Object.keys(TARGET.parts).sort(), at("partMultiplier 는 과녁 부위마다 하나"));
     for (const m of Object.values(w.partMultiplier)) assert.ok(isNum(m) && m > 0, at("partMultiplier"));
+    assert.ok(["gun", "melee"].includes(w.kind), at("kind"));
+    assert.ok([1, 2, 3].includes(w.slot), at("slot"));
     assert.ok(isTicks(w.fireIntervalTicks), at("fireIntervalTicks"));
-    assert.ok(Number.isInteger(w.magSize) && w.magSize > 0, at("magSize"));
-    assert.ok(isTicks(w.reloadTicks), at("reloadTicks"));
+    assert.ok(isTicks(w.drawTicks), at("drawTicks"));
+    assert.equal(typeof w.semiAuto, "boolean", at("semiAuto"));
     assert.ok(isNum(w.range) && w.range > 0, at("range"));
+    if (w.kind === "gun") {
+      assert.ok(Number.isInteger(w.magSize) && w.magSize > 0, at("magSize"));
+      assert.ok(isTicks(w.reloadTicks), at("reloadTicks"));
+    } else {
+      assert.equal(w.magSize, null, at("근접 무기는 magSize 가 null"));
+      assert.equal(w.reloadTicks, null, at("근접 무기는 reloadTicks 가 null"));
+      assert.ok(isNum(w.cone) && w.cone >= 0, at("cone"));
+      assert.ok(w.range <= 3, at("근접 무기 range 는 3m 이하"));
+    }
+    if (w.scope !== null) {
+      assert.ok(isNum(w.scope.fov) && w.scope.fov > 0 && w.scope.fov < 75, at("scope.fov"));
+      assert.ok(isNum(w.scope.unscopedSpread) && w.scope.unscopedSpread > w.spread.max, at("scope.unscopedSpread 는 확대한 퍼짐보다 크다"));
+    }
     const s = w.spread;
     assert.ok([s.base, s.perShot, s.max, s.recoverPerTick].every((v) => isNum(v) && v >= 0), at("spread"));
     assert.ok(s.base <= s.max, at("spread.base <= spread.max"));
@@ -30,6 +45,12 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
     assert.ok(isNum(w.armorPenetration) && w.armorPenetration >= 0 && w.armorPenetration <= 1, at("armorPenetration 은 0 이상 1 이하"));
     assert.ok(isNum(w.moveSpeedMultiplier) && w.moveSpeedMultiplier > 0, at("moveSpeedMultiplier"));
   }
+});
+
+test("무기 이름은 서로 다르고, 숫자키 1, 2, 3 칸마다 무기가 있다", () => {
+  const names = Object.values(WEAPONS).map((w) => w.name);
+  assert.equal(new Set(names).size, names.length);
+  for (const slot of [1, 2, 3]) assert.ok(Object.values(WEAPONS).some((w) => w.slot === slot), `${slot} 칸`);
 });
 
 test("시작 무기는 표에 있고, 없는 무기를 찾으면 오류가 난다", () => {

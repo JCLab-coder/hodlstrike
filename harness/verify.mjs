@@ -26,6 +26,7 @@ const HEAD_MIN_DELTA_E = 40;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 // 시작할 때 드는 총. 숫자는 무기 수치표에서 읽는다.
 const RIFLE = WEAPONS.rifle;
+const { sniper: SNIPER, pistol: PISTOL, knife: KNIFE } = WEAPONS;
 // 맞은 일의 피해가 수치표대로인지: 방어구 없는 과녁에 맞은 거리의 거리 감소까지 곱한 값과 같아야 한다
 const tableDamage = (e) => rawDamage(RIFLE, e.part, e.dist);
 const nearDmg = (a, b) => Math.abs(a - b) < 1e-9;
@@ -79,6 +80,10 @@ async function readHud() {
     hits: document.querySelector("#hits").textContent,
     reloading: !document.querySelector("#reloading").hidden,
     headshot: !document.querySelector("#headshot").hidden,
+    weapon: document.querySelector("#weapon").textContent,
+    mag: document.querySelector("#mag").textContent,
+    scope: !document.querySelector("#scope").hidden,
+    crosshair: !document.querySelector("#crosshair").hidden,
   }));
 }
 
@@ -362,6 +367,149 @@ async function run(plainPage) {
     const off = (await state()).targets.find((t) => t.id === target.id);
     await snap("벗음");
     check("벗기면 방탄복도 헬멧도 없다", !off.vest && !off.helmet && off.armor === 0, `${off.vest}, ${off.helmet}, ${off.armor}`);
+  });
+
+  await stage("무기 바꾸기", async (check, snap) => {
+    // 숫자키 2 로 권총을 꺼내고, 꺼내는 동안 방아쇠를 당겨 본다
+    const draw = await H(
+      (f) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.placePlayer(f);
+        const from = h.state().tick;
+        h.selectSlot(2);
+        h.step(1);
+        const s1 = h.state();
+        const tries = [];
+        while (h.state().weapon.drawing) {
+          h.shoot();
+          tries.push(...h.step(1).filter((e) => e.type === "shot"));
+          h.step(1); // 반자동이라 한 틱 떼었다가 다시 당긴다
+        }
+        const readyTick = h.state().tick;
+        h.shoot();
+        const first = h.step(1).find((e) => e.type === "shot");
+        return { s1, tries, readyTick, first, sounds: h.sounds(from).map((e) => e.name) };
+      },
+      front,
+    );
+    check("숫자키 2 로 권총(물총새)을 꺼낸다", draw.s1.weapon.id === "pistol" && draw.s1.weapon.drawing, `${draw.s1.weapon.id}, 꺼내는 중 ${draw.s1.weapon.drawing}`);
+    check(`꺼내는 ${PISTOL.drawTicks}틱 동안은 쏘지 못한다`, draw.tries.length === 0, `${draw.tries.length}발`);
+    check("꺼낸 뒤 첫 발이 나간다", !!draw.first && draw.first.weapon === "pistol" && draw.first.tick >= draw.s1.weapon.drawEndTick, `틱 ${draw.first?.tick}, 꺼내기 끝 ${draw.s1.weapon.drawEndTick}`);
+    check("꺼내는 소리를 냈다", draw.sounds.includes("draw"), draw.sounds.join(","));
+    let hud = await readHud();
+    check("화면에 권총 이름과 탄이 나온다", hud.weapon === PISTOL.name && hud.ammo === String(PISTOL.magSize - 1) && hud.mag === `/ ${PISTOL.magSize}`, `${hud.weapon} ${hud.ammo} ${hud.mag}`);
+    await snap("물총새");
+
+    // 휠과 숫자키로 차례대로 넘긴다. 무기마다 꺼낸 모습을 찍는다.
+    const seq = [
+      ["휠 아래", { wheel: 1 }, "knife"],
+      ["휠 위", { wheel: -1 }, "pistol"],
+      ["휠 위", { wheel: -1 }, "sniper"],
+      ["숫자키 1", { slot: 1 }, "rifle"],
+      ["숫자키 1 다시", { slot: 1 }, "sniper"],
+      ["숫자키 3", { slot: 3 }, "knife"],
+    ];
+    const got = [];
+    for (const [i, [label, how, want]] of seq.entries()) {
+      const s = await H((how) => {
+        const h = window.__harness;
+        if (how.wheel) h.wheel(how.wheel);
+        else h.selectSlot(how.slot);
+        h.step(1);
+        h.step(Math.max(0, h.state().weapon.drawEndTick - h.state().tick));
+        return h.state();
+      }, how);
+      got.push(`${label}→${s.weapon.id}`);
+      if (["knife", "sniper", "rifle"].includes(want) && !seq.slice(0, i).some((x) => x[2] === want)) await snap(WEAPONS[want].name);
+      check(`${label}: ${WEAPONS[want].name}`, s.weapon.id === want, s.weapon.id);
+    }
+    hud = await readHud();
+    check("칼은 탄 칸이 비어 있다", hud.weapon === KNIFE.name && hud.ammo === "-" && hud.mag === "", `${hud.weapon} ${hud.ammo} ${hud.mag}`);
+    const s = await state();
+    check("권총에서 쏜 한 발이 그대로 남아 있다 (무기마다 탄이 따로)", s.inventory.pistol === PISTOL.magSize - 1 && s.inventory.rifle === RIFLE.magSize, JSON.stringify(s.inventory));
+  });
+
+  await stage(`저격총 조준경 (${target.id})`, async (check, snap) => {
+    // 샛골목 문 밖 6.5m 에서 과녁 머리를 노린다
+    const far = { x: target.at[0] - 6.5, y: target.at[1], yaw: 270 };
+    const headAt = [target.at[0], target.at[1], PART_Z.head];
+    const shootHead = (scoped) =>
+      H(
+        ({ f, p, scoped, n, interval }) => {
+          const h = window.__harness;
+          h.resetWeapon(); // 소총을 든다
+          h.placePlayer(f);
+          h.selectSlot(1); // 주무기를 든 채 1 이면 다음 주무기, 곧 저격총
+          h.step(1);
+          h.step(h.state().weapon.drawEndTick - h.state().tick);
+          if (scoped) {
+            h.aim();
+            h.step(1);
+          }
+          const parts = [];
+          for (let i = 0; i < n; i++) {
+            h.reviveTargets();
+            h.aimAt(p);
+            h.shoot();
+            const shot = h.step(1).find((e) => e.type === "shot");
+            parts.push(!shot ? "안 나감" : shot.hit?.kind === "target" ? shot.hit.part : "빗나감");
+            h.step(interval);
+          }
+          return { parts, s: h.state() };
+        },
+        { f: far, p: headAt, scoped, n: SNIPER.magSize, interval: SNIPER.fireIntervalTicks }, // 탄창 한 통
+      );
+
+    const scoped = await shootHead(true);
+    await H(() => window.__harness.frame());
+    const sv = await state();
+    const hud = await readHud();
+    await snap("조준경");
+    const wantScale = Math.tan(((SNIPER.scope.fov / 2) * Math.PI) / 180) / Math.tan(((VIEW.fov / 2) * Math.PI) / 180);
+    check("소총을 든 채 숫자키 1 을 눌러 저격총(수리)을 들었다", scoped.s.weapon.id === "sniper", scoped.s.weapon.id);
+    check(`오른쪽 버튼으로 확대하면 시야각이 ${SNIPER.scope.fov}도가 된다`, sv.weapon.scoped && near(sv.view.fov, SNIPER.scope.fov), `${sv.view.fov}도`);
+    check("확대 중 마우스 감도가 시야각 비율만큼 준다", near(sv.view.sensitivityScale, wantScale), `${f2(sv.view.sensitivityScale)} (기대 ${f2(wantScale)})`);
+    check("조준경 그림이 덮이고 조준점은 숨는다", hud.scope && !hud.crosshair, `조준경 ${hud.scope}, 조준점 ${hud.crosshair}`);
+    check(`확대하고 탄창 ${SNIPER.magSize}발을 쏘면 6.5m 머리에 모두 맞는다`, scoped.parts.every((p) => p === "head"), scoped.parts.join(","));
+
+    const loose = await shootHead(false);
+    const looseHeads = loose.parts.filter((p) => p === "head").length;
+    check("확대하지 않고 쏘면 크게 퍼져 머리에 덜 맞는다", looseHeads < scoped.parts.length, `${looseHeads}/${loose.parts.length} (${loose.parts.join(",")})`);
+    await H(() => window.__harness.frame());
+    const off = await state();
+    check("확대하지 않으면 시야각과 감도가 그대로다", near(off.view.fov, VIEW.fov) && near(off.view.sensitivityScale, 1), `${off.view.fov}도, ${f2(off.view.sensitivityScale)}`);
+    await snap("확대-안-함");
+  });
+
+  await stage(`칼 휘두르기 (${target.id})`, async (check, snap) => {
+    const swingFrom = (dx) =>
+      H(
+        ({ f, p }) => {
+          const h = window.__harness;
+          h.reviveTargets();
+          h.resetWeapon();
+          h.placePlayer(f);
+          h.selectSlot(3);
+          h.step(1);
+          h.step(h.state().weapon.drawEndTick - h.state().tick);
+          h.aimAt(p);
+          const from = h.state().tick;
+          h.shoot();
+          const evs = h.step(1);
+          return { swing: evs.find((e) => e.type === "swing"), hit: evs.find((e) => e.type === "hit"), sounds: h.sounds(from).map((e) => e.name) };
+        },
+        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: [target.at[0], target.at[1], PART_Z.body] },
+      );
+    const close = await swingFrom(1.2);
+    await H(() => window.__harness.step(3)); // 휘두르는 동작 가운데쯤을 찍는다
+    await snap("휘두르기");
+    check("1.2m 에서 휘두르면 몸통에 맞는다", close.hit?.part === "body", close.hit?.part);
+    check(`칼 피해가 수치표대로 ${KNIFE.damage} 다`, close.hit && nearDmg(close.hit.damage, KNIFE.damage), close.hit && f2(close.hit.damage));
+    check("휘두르는 소리를 냈고 총소리는 내지 않았다", close.sounds.includes("swing") && !close.sounds.includes("shot"), close.sounds.join(","));
+    const far = await swingFrom(2.2);
+    check(`2.2m 에서는 닿지 않는다 (칼 거리 ${KNIFE.range}m)`, far.swing && far.swing.hit === null && !far.hit, JSON.stringify(far.swing?.hit));
   });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {

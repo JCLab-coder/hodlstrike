@@ -42,6 +42,22 @@ body {
   }
 }
 
+/* 조준경으로 볼 때: 둥근 구멍 밖은 검게, 가운데는 가는 십자선 */
+#scope {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background:
+    linear-gradient(#000, #000) center / 100% 1px no-repeat,
+    linear-gradient(#000, #000) center / 1px 100% no-repeat,
+    radial-gradient(circle at center, transparent 0, transparent 44vh, #000 calc(44vh + 1px));
+}
+
+#weapon {
+  font-size: 1.2rem;
+  font-weight: 700;
+}
+
 /* 머리를 맞히면 조준점 아래에 잠깐 뜨는 표시. 보이는 시간과 옅어지기는 main.js 가 게임 시계로 정한다. */
 #headshot {
   position: fixed;

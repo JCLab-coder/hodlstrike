@@ -3,28 +3,32 @@
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
 import { PLAYER } from "../config.js";
-import { weaponDef } from "../weapons.js";
+import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { rawDamage } from "./damage.js";
 import { createPlayer, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
-import { createWeapon, stepWeapon } from "./weapon.js";
+import { createWeapon, drawWeapon, holsterWeapon, stepWeapon } from "./weapon.js";
 
 export function createGame(plan, seed = 1) {
   const spawn = plan.spawns[0];
+  // 수치표의 무기를 모두 들고 시작한다 (라운드 시작 때 고르는 것은 나중에). 무기마다 남은 탄이 따로 있다.
+  const inventory = Object.fromEntries(WEAPON_ORDER.map((id) => [id, createWeapon(id)]));
   return {
     tick: 0,
     boxes: buildColliders(plan),
     player: createPlayer(spawn.at[0], spawn.at[1], ((spawn.yaw ?? 0) * Math.PI) / 180),
-    weapon: createWeapon(),
+    inventory,
+    weapon: inventory[DEFAULT_WEAPON], // 지금 든 무기 (inventory 안의 하나)
     targets: createTargets(plan),
     stats: { shots: 0, hits: 0, kills: 0 },
     rng: seed >>> 0, // 퍼짐에 쓰는 난수 상태. 같은 seed 면 같은 결과가 나온다.
   };
 }
 
-// input: { forward, back, left, right, walk, jump, fire, reload, yaw, pitch }
+// input: { forward, back, left, right, walk, jump, fire, reload, aim, slot, wheel, yaw, pitch }
+//   aim: 이번 틱에 오른쪽 버튼을 눌렀는지, slot: 이번 틱에 누른 숫자키(1, 2, 3) 또는 없음, wheel: 휠 -1, 0, 1
 // 이번 틱에 일어난 일 목록을 돌려준다.
 export function stepGame(g, input) {
   const tick = g.tick;
@@ -37,16 +41,30 @@ export function stepGame(g, input) {
     events.push({ type: "targetUp", targetId: id });
   }
 
+  const next = chooseWeapon(g.weapon.id, input);
+  if (next !== g.weapon.id) {
+    holsterWeapon(g.weapon);
+    g.weapon = g.inventory[next];
+    drawWeapon(g.weapon, tick);
+    events.push({ type: "draw", weapon: next });
+  }
+
   for (const ev of stepWeapon(g.weapon, input, tick)) {
-    if (ev.type !== "shot") {
+    if (ev.type !== "shot" && ev.type !== "swing") {
       events.push(ev);
       continue;
     }
     g.stats.shots += 1;
     const origin = eyePosition(g.player);
-    const dir = spreadDirection(aimDirection(g.player.yaw, g.player.pitch), g.player.yaw, ev.spread, g);
-    const hit = traceShot(g, origin, dir);
-    events.push({ type: "shot", origin, dir, hit });
+    let dir;
+    let hit;
+    if (ev.type === "shot") {
+      dir = spreadDirection(aimDirection(g.player.yaw, g.player.pitch), g.player.yaw, ev.spread, g);
+      hit = traceShot(g, origin, dir);
+    } else {
+      ({ dir, hit } = traceSwing(g, origin));
+    }
+    events.push({ type: ev.type, weapon: g.weapon.id, origin, dir, hit });
 
     if (hit && hit.kind === "target") {
       const def = weaponDef(g.weapon.id);
@@ -70,6 +88,41 @@ export function eyePosition(player) {
 export function aimDirection(yaw, pitch) {
   const cp = Math.cos(pitch);
   return [-Math.sin(yaw) * cp, Math.cos(yaw) * cp, Math.sin(pitch)];
+}
+
+// 숫자키와 휠로 고른 무기 id. 고르지 않았으면 지금 무기 그대로.
+// 숫자키: 그 칸의 첫 무기. 이미 그 칸의 무기를 들고 있으면 같은 칸의 다음 무기 (주무기 칸의 소총과 저격총).
+// 휠: 수치표 차례(WEAPON_ORDER)로 앞뒤.
+export function chooseWeapon(current, input) {
+  if (input.slot) {
+    const inSlot = WEAPON_ORDER.filter((id) => weaponDef(id).slot === input.slot);
+    if (inSlot.length === 0) return current;
+    const at = inSlot.indexOf(current);
+    return at < 0 ? inSlot[0] : inSlot[(at + 1) % inSlot.length];
+  }
+  if (input.wheel) {
+    const n = WEAPON_ORDER.length;
+    return WEAPON_ORDER[(WEAPON_ORDER.indexOf(current) + Math.sign(input.wheel) + n) % n];
+  }
+  return current;
+}
+
+// 근접 무기 판정. 눈에서 range 안의 가운데 줄을 먼저 보고, 과녁에 안 닿으면 위아래 좌우로 cone 만큼 벌린 줄을 본다.
+// 과녁에 처음 닿은 줄을 쓰고, 어느 줄도 과녁에 안 닿으면 가운데 줄의 결과(벽이나 없음)를 쓴다.
+export function traceSwing(g, origin) {
+  const { yaw, pitch } = g.player;
+  const { cone } = weaponDef(g.weapon.id);
+  const tries = [
+    [yaw, pitch],
+    [yaw + cone, pitch],
+    [yaw - cone, pitch],
+    [yaw, pitch + cone],
+    [yaw, pitch - cone],
+  ].map(([y, p]) => {
+    const dir = aimDirection(y, p);
+    return { dir, hit: traceShot(g, origin, dir) };
+  });
+  return tries.find((t) => t.hit?.kind === "target") ?? tries[0];
 }
 
 // 반직선이 처음 닿는 것: 과녁, 벽이나 상자, 바닥 가운데 가장 가까운 것. 아무것도 없으면 null.

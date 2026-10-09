@@ -1,20 +1,37 @@
-// 무기 수치표. 총의 숫자는 모두 여기 한 곳에만 둔다. 손맛을 바꾸려면 이 표만 고친다.
+// 무기 수치표. 무기의 숫자는 모두 여기 한 곳에만 둔다. 손맛을 바꾸려면 이 표만 고친다.
 // 길이는 m, 시간은 틱(ticks(초) 로 적는다), 각도는 라디안이다.
 // 무기마다 같은 칸을 가진다. "아직 안 씀" 이라고 적힌 칸은 자리만 만들어 둔 것이고, 게임이 읽기 시작하면 그 표시를 지운다.
-// 이름은 우리가 지은 것이다. 원작 총 이름은 쓰지 않는다.
+// 이름은 우리가 지은 것이다(우리 땅의 새 이름). 원작 총 이름은 쓰지 않는다.
+// 표에 적은 차례가 마우스 휠로 넘기는 차례다.
+//
+// 칸:
+//   kind        "gun" 총 | "melee" 근접 (탄창, 재장전, 퍼짐이 없고 range 안에서만 맞는다)
+//   slot        숫자키 칸. 1 주무기, 2 권총, 3 칼. 같은 칸에 둘 이상이면 그 키를 다시 눌러 넘긴다.
+//   drawTicks   꺼내는 시간. 그동안은 쏘거나 휘두르지 못한다.
+//   semiAuto    true 면 방아쇠를 한 번 당길 때 한 발 (누르고 있어도 더 나가지 않는다)
+//   scope       조준경 { fov: 확대한 세로 시야각(도), unscopedSpread: 확대하지 않고 쏠 때 가장 작은 퍼짐 } 또는 null
+//   cone        근접 무기의 판정 너비: 가운데 줄이 빗나가면 위아래 좌우로 이 각도만큼 벌린 줄도 본다
 
 import { ticks } from "./config.js";
+
+// 반동 (아직 안 씀): 연사 n 번째 발마다 조준이 튀는 [좌우, 위] 각도, 쏘지 않는 틱마다 돌아오는 양. 빈 목록이면 튀지 않는다.
+const NO_RECOIL = { pattern: [], recoverPerTick: 0 };
 
 export const WEAPONS = {
   // 소총: 기본 주무기, 중간 거리
   rifle: {
     name: "참매",
+    kind: "gun",
+    slot: 1,
     damage: 34, // 몸통 한 발 피해
     // 부위별 피해 배율. 한 발 피해 = damage × 배율. 과녁의 부위(config.js 의 TARGET.parts)마다 하나씩 둔다.
     partMultiplier: { head: 4, body: 1, arms: 0.8, legs: 0.75 },
     fireIntervalTicks: ticks(0.1), // 연사 간격 (1초에 10발)
     magSize: 30, // 탄창
     reloadTicks: ticks(2.0), // 재장전에 걸리는 시간
+    drawTicks: ticks(0.6),
+    semiAuto: false,
+    scope: null,
     range: 200, // 탄이 닿는 거리
     armorPenetration: 0.8, // 관통력: 방탄복이나 헬멧을 맞았을 때 뚫고 들어가는 피해 비율. 나머지(1 - 이 값)를 막는다.
     // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
@@ -24,16 +41,82 @@ export const WEAPONS = {
       max: 0.05, // 아무리 쏴도 이보다 커지지 않는다
       recoverPerTick: 0.003, // 쏘지 않는 틱마다 줄어드는 양
     },
-    // 반동 (아직 안 씀): 연사 n 번째 발마다 조준이 튀는 [좌우, 위] 각도, 쏘지 않는 틱마다 돌아오는 양. 빈 목록이면 튀지 않는다.
-    recoil: { pattern: [], recoverPerTick: 0 },
+    recoil: NO_RECOIL,
     // 거리 감소율: 10m 갈 때마다 피해가 이 비율만큼 남는다. 피해 × falloff^(거리 / 10). 1 이면 줄지 않는다.
     falloff: 0.98,
     moveSpeedMultiplier: 1, // 들고 있을 때 이동 속도 배율 (아직 안 씀)
+  },
+
+  // 저격총: 조준경, 한 발이 강함(몸통 한 발), 느린 연사. 확대하지 않고 쏘면 크게 퍼진다.
+  sniper: {
+    name: "수리",
+    kind: "gun",
+    slot: 1,
+    damage: 115,
+    partMultiplier: { head: 4, body: 1, arms: 0.8, legs: 0.75 },
+    fireIntervalTicks: ticks(1.5),
+    magSize: 5,
+    reloadTicks: ticks(3.0),
+    drawTicks: ticks(1.0),
+    semiAuto: true,
+    scope: { fov: 20, unscopedSpread: 0.08 },
+    range: 200,
+    armorPenetration: 0.95,
+    spread: { base: 0.0005, perShot: 0, max: 0.0005, recoverPerTick: 0.003 },
+    recoil: NO_RECOIL,
+    falloff: 0.99,
+    moveSpeedMultiplier: 1, // (아직 안 씀)
+  },
+
+  // 권총: 반자동, 보조 무기. 빨리 꺼내고 가까이서 쓸 만하다.
+  pistol: {
+    name: "물총새",
+    kind: "gun",
+    slot: 2,
+    damage: 26,
+    partMultiplier: { head: 4, body: 1, arms: 0.8, legs: 0.75 },
+    fireIntervalTicks: ticks(0.15),
+    magSize: 12,
+    reloadTicks: ticks(1.5),
+    drawTicks: ticks(0.35),
+    semiAuto: true,
+    scope: null,
+    range: 200,
+    armorPenetration: 0.5,
+    spread: { base: 0.003, perShot: 0.01, max: 0.04, recoverPerTick: 0.004 },
+    recoil: NO_RECOIL,
+    falloff: 0.93,
+    moveSpeedMultiplier: 1, // (아직 안 씀)
+  },
+
+  // 칼: 가까이서 휘두른다. 탄이 없다.
+  knife: {
+    name: "부리",
+    kind: "melee",
+    slot: 3,
+    damage: 45,
+    partMultiplier: { head: 2, body: 1, arms: 0.8, legs: 0.75 },
+    fireIntervalTicks: ticks(0.5), // 휘두르는 간격
+    magSize: null,
+    reloadTicks: null,
+    drawTicks: ticks(0.4),
+    semiAuto: false,
+    scope: null,
+    range: 1.6, // 칼끝이 닿는 거리 (눈에서)
+    cone: 0.12,
+    armorPenetration: 0.85,
+    spread: { base: 0, perShot: 0, max: 0, recoverPerTick: 0 },
+    recoil: NO_RECOIL,
+    falloff: 1,
+    moveSpeedMultiplier: 1, // (아직 안 씀)
   },
 };
 
 // 시작할 때 드는 무기
 export const DEFAULT_WEAPON = "rifle";
+
+// 휠로 넘기는 차례
+export const WEAPON_ORDER = Object.keys(WEAPONS);
 
 // 무기 id 로 표의 한 줄을 찾는다. 없는 id 면 바로 알 수 있게 오류를 낸다.
 export function weaponDef(id) {

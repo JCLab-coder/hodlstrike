@@ -1,4 +1,4 @@
-// 쏠 때의 겉모습: 총구 불꽃, 탄흔, 총의 반동과 재장전 동작. 판정에는 관여하지 않는다.
+// 쏠 때의 겉모습: 총구 불꽃, 탄흔, 총의 반동과 재장전 동작, 꺼내기와 칼 휘두르기. 판정에는 관여하지 않는다.
 // 모두 게임 시계의 틱(소수점 포함)으로 움직인다.
 
 import * as THREE from "three";
@@ -7,6 +7,7 @@ import { weaponDef } from "../weapons.js";
 const FLASH_TICKS = 2; // 총구 불꽃이 보이는 틱 수
 const KICK_TICKS = 5; // 반동으로 밀린 총이 돌아오는 틱 수
 const MAX_DECALS = 120;
+const SWING_TICKS = 15; // 칼을 휘두르는 동작 길이 (틱)
 
 // 캔버스에 그려 텍스처를 만든다 (그림 파일을 받지 않는다)
 function canvasTexture(size, draw) {
@@ -50,18 +51,33 @@ const decalTexture = canvasTexture(64, (g, s) => {
   g.fillRect(0, 0, s, s);
 });
 
-export function createEffects(scene, gunRoot) {
-  const muzzle = gunRoot.getObjectByName("muzzle");
-  const magazine = gunRoot.getObjectByName("magazine");
-  const magBase = magazine.position.clone();
-  const gunBase = gunRoot.position.clone();
+// 이름이 prefix 로 시작하는 첫 노드 (총마다 "muzzle", "muzzle_pistol" 처럼 이름 뒤가 다르다)
+function findByPrefix(root, prefix) {
+  let found = null;
+  root.traverse((o) => {
+    if (!found && o.name.startsWith(prefix)) found = o;
+  });
+  return found;
+}
 
-  const flash = new THREE.Sprite(
-    new THREE.SpriteMaterial({ map: flashTexture, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
+// guns: { 무기 id: 1인칭 장면에 놓인 무기 노드 }. 지금 든 무기 하나만 보인다.
+export function createEffects(scene, guns) {
+  const views = Object.fromEntries(
+    Object.entries(guns).map(([id, root]) => {
+      const muzzle = findByPrefix(root, "muzzle"); // 칼에는 없다
+      const magazine = findByPrefix(root, "magazine"); // 칼에는 없다
+      let flash = null;
+      if (muzzle) {
+        flash = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: flashTexture, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }),
+        );
+        flash.scale.setScalar(id === "pistol" ? 0.14 : 0.22);
+        flash.visible = false;
+        muzzle.add(flash);
+      }
+      return [id, { root, base: root.position.clone(), flash, magazine, magBase: magazine?.position.clone() }];
+    }),
   );
-  flash.scale.setScalar(0.22);
-  flash.visible = false;
-  muzzle.add(flash);
 
   const decalGeo = new THREE.PlaneGeometry(0.07, 0.07);
   const decalMat = new THREE.MeshBasicMaterial({
@@ -74,12 +90,14 @@ export function createEffects(scene, gunRoot) {
   const decals = [];
 
   let lastShotTick = -Infinity;
+  let lastSwingTick = -Infinity;
 
   return {
     // sim 이 낸 'shot' 일. point, normal 은 평면도 좌표.
     onShot(ev, tick) {
       lastShotTick = tick;
-      flash.material.rotation = Math.random() * Math.PI;
+      const flash = views[ev.weapon]?.flash;
+      if (flash) flash.material.rotation = Math.random() * Math.PI;
       if (!ev.hit || ev.hit.kind !== "world") return;
       const [px, py, pz] = ev.hit.point;
       const [nx, ny, nz] = ev.hit.normal;
@@ -91,25 +109,51 @@ export function createEffects(scene, gunRoot) {
       decals.push(d);
     },
 
-    // 매 화면마다. tick 은 소수점이 있는 게임 시계, weapon 은 sim 의 총 상태.
+    // sim 이 낸 'swing' 일 (칼)
+    onSwing(ev, tick) {
+      lastSwingTick = tick;
+    },
+
+    // 매 화면마다. tick 은 소수점이 있는 게임 시계, weapon 은 sim 의 지금 무기 상태.
+    // 조준경으로 확대하면 무기를 감춘다 (화면에는 조준경 그림이 덮인다).
     update(tick, weapon) {
+      for (const [id, v] of Object.entries(views)) v.root.visible = id === weapon.id && !weapon.scoped;
+      const v = views[weapon.id];
+      if (!v) return;
+      const def = weaponDef(weapon.id);
+
       const since = tick - lastShotTick;
-      flash.visible = since >= 0 && since < FLASH_TICKS;
+      if (v.flash) v.flash.visible = since >= 0 && since < FLASH_TICKS;
 
       // 반동: 뒤로 밀리고 총구가 들린다
       const kick = Math.max(0, 1 - since / KICK_TICKS);
+      // 꺼내기: 화면 아래에서 올라온다
+      let raise = 0;
+      if (weapon.drawStartTick !== null && tick < weapon.drawEndTick) {
+        raise = 1 - easeOut(Math.min(1, Math.max(0, (tick - weapon.drawStartTick) / def.drawTicks)));
+      }
+      // 칼 휘두르기: 앞으로 찌르며 비스듬히 벤다
+      const swingP = (tick - lastSwingTick) / Math.min(def.fireIntervalTicks, SWING_TICKS);
+      const swing = def.kind === "melee" && swingP >= 0 && swingP < 1 ? Math.sin(swingP * Math.PI) : 0;
       // 재장전: 총을 내려 기울이고, 탄창을 뺐다 끼운다
       let dip = 0;
       let magDrop = 0;
-      if (weapon.reloadStartTick !== null) {
-        const p = Math.min(1, (tick - weapon.reloadStartTick) / weaponDef(weapon.id).reloadTicks);
+      if (weapon.reloadStartTick !== null && def.reloadTicks) {
+        const p = Math.min(1, (tick - weapon.reloadStartTick) / def.reloadTicks);
         dip = Math.sin(p * Math.PI);
         magDrop = p < 0.55 ? Math.min(1, p / 0.2) : Math.max(0, 1 - (p - 0.55) / 0.15);
       }
-      gunRoot.position.set(gunBase.x - 0.03 * dip, gunBase.y - 0.08 * dip, gunBase.z + 0.04 * kick);
-      gunRoot.rotation.set(0.05 * kick - 0.25 * dip, 0, 0.5 * dip);
-      magazine.position.set(magBase.x, magBase.y - 0.3 * magDrop, magBase.z);
-      magazine.visible = magDrop < 0.95;
+      const b = v.base;
+      v.root.position.set(b.x - 0.03 * dip - 0.08 * swing, b.y - 0.08 * dip - 0.25 * raise + 0.03 * swing, b.z + 0.04 * kick - 0.12 * swing);
+      v.root.rotation.set(0.05 * kick - 0.25 * dip - 0.6 * raise - 0.5 * swing, 0.6 * swing, 0.5 * dip);
+      if (v.magazine) {
+        v.magazine.position.set(v.magBase.x, v.magBase.y - 0.3 * magDrop, v.magBase.z);
+        v.magazine.visible = magDrop < 0.95;
+      }
     },
   };
+}
+
+function easeOut(x) {
+  return 1 - (1 - x) * (1 - x);
 }

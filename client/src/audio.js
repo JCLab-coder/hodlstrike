@@ -71,13 +71,39 @@ function click(at, freq, gain = 0.5) {
   burst({ at, type: "bandpass", freq, q: 8, gain, attack: 0.001, decay: 0.025 });
 }
 
+// 총소리의 생김새. 같은 만들기 방식에 크기, 높이, 길이만 다르게 준다. (총마다 확실히 다른 소리는 1단계 뒤에 다시)
+const SHOT_VOICE = {
+  rifle: { crack: 2500, body: 3000, decay: 0.18, thump: 140, tail: 0.35, gain: 1 },
+  pistol: { crack: 3400, body: 4200, decay: 0.1, thump: 190, tail: 0.22, gain: 0.75 },
+  sniper: { crack: 1800, body: 2200, decay: 0.32, thump: 95, tail: 0.7, gain: 1.15 },
+};
+
 export const sounds = {
-  shot() {
+  shot(weaponId = "rifle") {
     if (!ctx) return;
-    burst({ type: "highpass", freq: 2500, gain: 0.6, attack: 0.001, decay: 0.03 }); // 날카로운 '탁'
-    burst({ type: "lowpass", freq: 3000, sweepTo: 300, gain: 0.9, attack: 0.002, decay: 0.18 }); // 몸통
-    thump({ from: 140, to: 45, gain: 0.8, decay: 0.12 }); // 낮은 울림
-    burst({ at: 0.04, type: "bandpass", freq: 700, q: 0.7, gain: 0.12, attack: 0.02, decay: 0.35 }); // 골목에 울리는 꼬리
+    const v = SHOT_VOICE[weaponId] ?? SHOT_VOICE.rifle;
+    burst({ type: "highpass", freq: v.crack, gain: 0.6 * v.gain, attack: 0.001, decay: 0.03 }); // 날카로운 '탁'
+    burst({ type: "lowpass", freq: v.body, sweepTo: 300, gain: 0.9 * v.gain, attack: 0.002, decay: v.decay }); // 몸통
+    thump({ from: v.thump, to: v.thump / 3, gain: 0.8 * v.gain, decay: v.decay * 0.7 }); // 낮은 울림
+    burst({ at: 0.04, type: "bandpass", freq: 700, q: 0.7, gain: 0.12 * v.gain, attack: 0.02, decay: v.tail }); // 골목에 울리는 꼬리
+  },
+  // 칼 휘두르기: 바람 가르는 '휙'. 무엇엔가 닿았으면(hitKind) 둔탁한 소리를 더한다.
+  swing(hitKind) {
+    if (!ctx) return;
+    burst({ type: "bandpass", freq: 900, sweepTo: 3500, q: 1.5, gain: 0.25, attack: 0.04, decay: 0.12 });
+    if (hitKind === "world") click(0.05, 2400, 0.5);
+    if (hitKind === "target") thump({ at: 0.05, from: 220, to: 90, gain: 0.5, decay: 0.08 });
+  },
+  // 무기 꺼내기: 짧은 쇳소리 둘
+  draw() {
+    if (!ctx) return;
+    click(0, 1500, 0.35);
+    click(0.08, 2600, 0.3);
+  },
+  // 조준경 켜고 끄기: 작은 '찰칵'
+  scope(on) {
+    if (!ctx) return;
+    click(0, on ? 3000 : 2200, 0.25);
   },
   dry() {
     if (!ctx) return;

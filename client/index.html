@@ -12,7 +12,12 @@
     <canvas id="game"></canvas>
     <div id="crosshair"></div>
     <div id="headshot" hidden>헤드샷</div>
+    <div id="scope" hidden></div>
     <div id="hud">
+      <div class="box">
+        <span class="label">무기</span>
+        <span id="weapon">참매</span>
+      </div>
       <div class="box">
         <span class="label">맞힘</span>
         <span id="hits">0</span>
@@ -34,6 +39,8 @@
         <li><b>Space</b> 점프</li>
         <li><b>왼쪽 버튼</b> 쏘기</li>
         <li><b>R</b> 재장전</li>
+        <li><b>1 2 3, 휠</b> 무기 바꾸기 (1 을 다시 누르면 다른 주무기)</li>
+        <li><b>오른쪽 버튼</b> 조준경 (저격총)</li>
         <li><b>Esc</b> 마우스 풀기</li>
       </ul>
     </div>

@@ -1,4 +1,4 @@
-// 총의 상태: 탄창, 연사 간격, 재장전, 퍼짐. 시간은 게임 시계의 틱으로만 잰다.
+// 무기 하나의 상태: 탄창, 연사 간격, 재장전, 퍼짐, 꺼내기, 조준경. 시간은 게임 시계의 틱으로만 잰다.
 // 숫자는 무기 수치표(weapons.js)에서 상태의 id 로 찾아 읽는다. 상태에는 숫자를 베껴 두지 않는다.
 
 import { DEFAULT_WEAPON, weaponDef } from "../weapons.js";
@@ -7,20 +7,43 @@ export function createWeapon(id = DEFAULT_WEAPON) {
   const def = weaponDef(id);
   return {
     id, // 무기 수치표의 무기 id
-    ammo: def.magSize,
+    ammo: def.magSize, // 근접 무기는 null
     nextFireTick: 0, // 이 틱부터 다음 발을 쏠 수 있다
     reloadEndTick: null, // 재장전 중이면 끝나는 틱
     reloadStartTick: null,
+    drawStartTick: null, // 꺼내기 시작한 틱
+    drawEndTick: 0, // 이 틱부터 쏠 수 있다 (꺼내는 중이 아니면 지난 틱)
+    scoped: false, // 조준경으로 확대했는지
     spread: def.spread.base, // 다음 발의 퍼짐 (라디안)
+    triggerHeld: false, // 지난 틱에 방아쇠를 당기고 있었는지 (반자동은 새로 당겨야 쏜다)
     dryClicked: false, // 이번에 방아쇠를 당긴 동안 빈 탄창 소리를 냈는지 (한 번만 내려고)
   };
 }
 
-// 한 틱 진행. input: { fire, reload }. 이번 틱에 일어난 일 목록을 돌려준다.
-// 일: { type: "shot", spread } | { type: "dry" } | { type: "reloadStart" } | { type: "reloadEnd" }
+// 무기를 내려놓는다. 하던 재장전과 확대는 풀린다 (탄은 채워지지 않는다).
+export function holsterWeapon(w) {
+  w.reloadEndTick = null;
+  w.reloadStartTick = null;
+  w.scoped = false;
+}
+
+// 무기를 꺼낸다. drawTicks 동안은 쏘지 못한다.
+// 누르고 있던 방아쇠는 새로 당겨야 한다 (바꾸자마자 반자동이 저절로 쏘지 않게).
+export function drawWeapon(w, tick) {
+  w.drawStartTick = tick;
+  w.drawEndTick = tick + weaponDef(w.id).drawTicks;
+  w.triggerHeld = true;
+}
+
+// 한 틱 진행. input: { fire, reload, aim }. aim 은 이번 틱에 오른쪽 버튼을 눌렀는지 (확대 켜고 끄기).
+// 이번 틱에 일어난 일 목록을 돌려준다.
+// 일: { type: "shot", spread } | { type: "swing" } | { type: "dry" } | { type: "reloadStart" } | { type: "reloadEnd" }
+//     | { type: "scope", scoped }
 export function stepWeapon(w, input, tick) {
   const def = weaponDef(w.id);
+  const gun = def.kind === "gun";
   const events = [];
+  const drawing = tick < w.drawEndTick;
 
   if (w.reloadEndTick !== null && tick >= w.reloadEndTick) {
     w.ammo = def.magSize;
@@ -30,16 +53,33 @@ export function stepWeapon(w, input, tick) {
   }
 
   const reloading = w.reloadEndTick !== null;
-  if (input.reload && !reloading && w.ammo < def.magSize) {
+  if (gun && input.reload && !reloading && !drawing && w.ammo < def.magSize) {
     w.reloadStartTick = tick;
     w.reloadEndTick = tick + def.reloadTicks;
+    if (w.scoped) {
+      w.scoped = false;
+      events.push({ type: "scope", scoped: false });
+    }
     events.push({ type: "reloadStart" });
   }
 
+  if (def.scope && input.aim && !drawing && w.reloadEndTick === null) {
+    w.scoped = !w.scoped;
+    events.push({ type: "scope", scoped: w.scoped });
+  }
+
+  // 반자동은 방아쇠를 새로 당긴 틱에만 쏜다
+  const pulled = input.fire && !(def.semiAuto && w.triggerHeld);
   let fired = false;
-  if (input.fire && w.reloadEndTick === null && tick >= w.nextFireTick) {
-    if (w.ammo > 0) {
-      events.push({ type: "shot", spread: w.spread });
+  if (pulled && !drawing && w.reloadEndTick === null && tick >= w.nextFireTick) {
+    if (!gun) {
+      events.push({ type: "swing" });
+      w.nextFireTick = tick + def.fireIntervalTicks;
+      fired = true;
+    } else if (w.ammo > 0) {
+      // 조준경이 있는 총을 확대하지 않고 쏘면 적어도 unscopedSpread 만큼 퍼진다
+      const spread = def.scope && !w.scoped ? Math.max(w.spread, def.scope.unscopedSpread) : w.spread;
+      events.push({ type: "shot", spread });
       w.ammo -= 1;
       w.nextFireTick = tick + def.fireIntervalTicks;
       w.spread = Math.min(def.spread.max, w.spread + def.spread.perShot);
@@ -54,5 +94,6 @@ export function stepWeapon(w, input, tick) {
     w.spread = Math.max(def.spread.base, w.spread - def.spread.recoverPerTick);
   }
   if (!input.fire) w.dryClicked = false;
+  w.triggerHeld = !!input.fire;
   return events;
 }

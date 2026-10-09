@@ -1,5 +1,6 @@
 // 키보드와 마우스. 화면을 클릭하면 마우스를 잠그고, Esc 를 누르면 브라우저가 풀어 준다.
-// 왼쪽 버튼으로 쏘고 R 로 재장전한다.
+// 왼쪽 버튼으로 쏘고 R 로 재장전한다. 오른쪽 버튼은 조준경 확대, 숫자키 1, 2, 3 과 휠은 무기 바꾸기.
+// 한 번 누르는 것(확대, 숫자키, 휠)은 ...Queued 에 남겨 두고, main.js 가 다음 틱에 넘긴 뒤 지운다.
 
 import { VIEW } from "./config.js";
 
@@ -13,6 +14,7 @@ const KEYS = {
   Space: "jump",
   KeyR: "reload",
 };
+const SLOT_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3 };
 
 export function createInput(canvas, startYaw, onLockChange) {
   const state = {
@@ -25,6 +27,10 @@ export function createInput(canvas, startYaw, onLockChange) {
     reload: false,
     fire: false,
     fireQueued: false,
+    aimQueued: false, // 오른쪽 버튼을 눌렀다 (조준경 켜고 끄기)
+    slotQueued: null, // 누른 숫자키 1, 2, 3
+    wheelQueued: 0, // 휠을 굴린 쪽 (+ 다음 무기, - 앞 무기)
+    sensitivityScale: 1, // 조준경으로 확대하면 main.js 가 줄인다
     yaw: startYaw,
     pitch: 0,
     locked: false,
@@ -44,11 +50,17 @@ export function createInput(canvas, startYaw, onLockChange) {
   });
   document.addEventListener("mousemove", (e) => {
     if (!state.locked) return;
-    state.yaw -= e.movementX * VIEW.mouseSensitivity;
-    state.pitch -= e.movementY * VIEW.mouseSensitivity;
+    const k = VIEW.mouseSensitivity * state.sensitivityScale;
+    state.yaw -= e.movementX * k;
+    state.pitch -= e.movementY * k;
     state.pitch = Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, state.pitch));
   });
   const onKey = (down) => (e) => {
+    if (down && state.locked && SLOT_KEYS[e.code]) {
+      state.slotQueued = SLOT_KEYS[e.code];
+      e.preventDefault();
+      return;
+    }
     const name = KEYS[e.code];
     if (!name || !state.locked) return;
     state[name] = down;
@@ -60,7 +72,22 @@ export function createInput(canvas, startYaw, onLockChange) {
       state.fire = true;
       state.fireQueued = true; // 한 틱보다 짧은 클릭도 놓치지 않게 다음 틱까지 남겨 둔다
     }
+    if (state.locked && e.button === 2) state.aimQueued = true;
   });
+  // 오른쪽 버튼의 브라우저 메뉴를 막는다
+  document.addEventListener("contextmenu", (e) => {
+    if (state.locked) e.preventDefault();
+  });
+  // 휠: 아래로 굴리면 다음 무기, 위로 굴리면 앞 무기
+  document.addEventListener(
+    "wheel",
+    (e) => {
+      if (!state.locked || e.deltaY === 0) return;
+      state.wheelQueued += Math.sign(e.deltaY);
+      e.preventDefault();
+    },
+    { passive: false },
+  );
   document.addEventListener("mouseup", (e) => {
     if (e.button === 0) state.fire = false;
   });

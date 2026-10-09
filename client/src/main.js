@@ -8,10 +8,13 @@ import { Sky } from "three/addons/objects/Sky.js";
 
 import plan from "../../maps/map_block.json";
 import mapUrl from "../../assets/map_block.glb?url";
-import gunUrl from "../../assets/gun_v0.glb?url";
+import rifleUrl from "../../assets/gun_v0.glb?url";
+import sniperUrl from "../../assets/sniper_v0.glb?url";
+import pistolUrl from "../../assets/pistol_v0.glb?url";
+import knifeUrl from "../../assets/knife_v0.glb?url";
 
 import { PLAYER, TICK_SECONDS, VIEW, ticks } from "./config.js";
-import { weaponDef } from "./weapons.js";
+import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
@@ -25,6 +28,13 @@ const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
+// 무기 id 마다 1인칭 모양 파일과 그 안의 맨 위 물체 이름 (blender/gun_rifle_v0.py, blender/weapons_v0.py)
+const WEAPON_MODELS = {
+  rifle: { url: rifleUrl, root: "rifle_v0" },
+  sniper: { url: sniperUrl, root: "sniper_v0" },
+  pistol: { url: pistolUrl, root: "pistol_v0" },
+  knife: { url: knifeUrl, root: "knife_v0" },
+};
 
 const canvas = document.querySelector("#game");
 const overlay = document.querySelector("#overlay");
@@ -36,6 +46,8 @@ const hud = {
   hits: document.querySelector("#hits"),
   reloading: document.querySelector("#reloading"),
   headshot: document.querySelector("#headshot"),
+  weapon: document.querySelector("#weapon"),
+  scope: document.querySelector("#scope"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 
@@ -124,7 +136,7 @@ const updateTargets = createTargetViews(scene, game.targets);
 const loader = new GLTFLoader();
 
 async function loadAssets() {
-  const [map, gun] = await Promise.all([loader.loadAsync(mapUrl), loader.loadAsync(gunUrl)]);
+  const [map, ...guns] = await Promise.all([mapUrl, ...WEAPON_ORDER.map((id) => WEAPON_MODELS[id].url)].map((u) => loader.loadAsync(u)));
 
   map.scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -134,12 +146,16 @@ async function loadAssets() {
   });
   scene.add(map.scene);
 
-  // 총 원점은 쥔 손의 가운데. 카메라 기준 자리는 총 파일에 적힌 viewOffset 을 쓴다.
-  const rifle = gun.scene.getObjectByName("rifle_v0");
-  const offset = rifle?.userData.viewOffset ?? [0.22, -0.27, -0.5];
-  gun.scene.position.fromArray(offset);
-  viewScene.add(gun.scene);
-  effects = createEffects(scene, gun.scene);
+  // 무기 원점은 쥔 손의 가운데. 카메라 기준 자리는 무기 파일에 적힌 viewOffset 을 쓴다.
+  const views = {};
+  WEAPON_ORDER.forEach((id, i) => {
+    const root = guns[i].scene.getObjectByName(WEAPON_MODELS[id].root);
+    if (!root) throw new Error(`${id} 모양 파일에 ${WEAPON_MODELS[id].root} 가 없다`);
+    guns[i].scene.position.fromArray(root.userData.viewOffset);
+    viewScene.add(guns[i].scene);
+    views[id] = guns[i].scene;
+  });
+  effects = createEffects(scene, views);
 }
 
 // sim 이 낸 일을 그림과 소리로 바꾼다
@@ -147,7 +163,17 @@ function handleEvent(ev, tick) {
   switch (ev.type) {
     case "shot":
       effects.onShot(ev, tick);
-      sounds.shot();
+      sounds.shot(ev.weapon);
+      break;
+    case "swing":
+      effects.onSwing(ev, tick);
+      sounds.swing(ev.hit?.kind ?? null);
+      break;
+    case "draw":
+      sounds.draw();
+      break;
+    case "scope":
+      sounds.scope(ev.scoped);
       break;
     case "dry":
       sounds.dry();
@@ -175,15 +201,31 @@ function handleEvent(ev, tick) {
 // tick 은 소수점이 있는 게임 시계
 function updateHud(tick) {
   const w = game.weapon;
-  const { magSize } = weaponDef(w.id);
-  hud.ammo.textContent = w.ammo;
-  hud.ammo.classList.toggle("low", w.ammo <= magSize / 5);
-  hud.mag.textContent = `/ ${magSize}`;
+  const { magSize, name } = weaponDef(w.id);
+  hud.weapon.textContent = name;
+  // 칼은 탄이 없다
+  hud.ammo.textContent = magSize === null ? "-" : w.ammo;
+  hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
+  hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
+  hud.scope.hidden = !w.scoped;
+  crosshair.hidden = w.scoped;
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
   const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;
   hud.headshot.hidden = !(age >= 0 && age < HEADSHOT_SHOW_TICKS);
   hud.headshot.style.opacity = Math.min(1, (HEADSHOT_SHOW_TICKS - age) / HEADSHOT_FADE_TICKS);
+}
+
+// 조준경으로 확대하면 세로 시야각을 좁히고, 마우스 감도도 화면에서 같은 거리만큼 움직이게 줄인다
+function updateZoom() {
+  const w = game.weapon;
+  const fov = w.scoped ? weaponDef(w.id).scope.fov : VIEW.fov;
+  if (camera.fov !== fov) {
+    camera.fov = fov;
+    camera.updateProjectionMatrix();
+  }
+  const half = (deg) => Math.tan(THREE.MathUtils.degToRad(deg) / 2);
+  input.sensitivityScale = half(fov) / half(VIEW.fov);
 }
 
 // ------------------------------------------------------------ 화면 크기
@@ -209,8 +251,18 @@ function runTick() {
   prev.z = player.z;
   const tick = game.tick;
   control.beforeTick?.(tick);
-  const events = stepGame(game, { ...input, fire: input.fire || input.fireQueued });
+  const events = stepGame(game, {
+    ...input,
+    fire: input.fire || input.fireQueued,
+    aim: input.aimQueued,
+    slot: input.slotQueued,
+    wheel: Math.sign(input.wheelQueued),
+  });
+  // 한 번 누른 것은 한 틱에만 넘긴다
   input.fireQueued = false;
+  input.aimQueued = false;
+  input.slotQueued = null;
+  input.wheelQueued = 0;
   for (const ev of events) handleEvent(ev, tick);
   control.afterTick?.(events, tick);
 }
@@ -232,6 +284,7 @@ function frame(nowMs) {
   const z = prev.z + (player.z - prev.z) * alpha;
   camera.position.set(x, z + PLAYER.eyeHeight, -y);
   camera.rotation.set(input.pitch, input.yaw, 0);
+  updateZoom();
 
   // 총 장면의 해는 카메라에서 본 방향으로 돌려 맵의 해와 같은 쪽에서 비추게 한다
   const inv = camera.quaternion.clone().invert();
@@ -255,7 +308,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera }),
       );
     }
   })

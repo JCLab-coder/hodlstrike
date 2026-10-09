@@ -3,7 +3,7 @@
 // window.__harness 로 연다. 각도는 도 단위이고, 평면도와 같이 yaw 0 은 북쪽, 위에서 보아 시계 반대 방향이다.
 
 import { PLAYER, TARGET } from "./config.js";
-import { weaponDef } from "./weapons.js";
+import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { sounds } from "./audio.js";
 import { createWeapon } from "./sim/weapon.js";
 
@@ -15,8 +15,8 @@ const BUTTONS = ["forward", "back", "left", "right", "walk", "jump", "reload", "
 const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
-// control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행
-export function installHarness({ game, input, prev, control, runTick, overlay }) {
+// control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
+export function installHarness({ game, input, prev, control, runTick, overlay, camera }) {
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
@@ -72,12 +72,21 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
         },
         weapon: {
           id: w.id,
+          name: weaponDef(w.id).name,
+          kind: weaponDef(w.id).kind,
           ammo: w.ammo,
           magSize: weaponDef(w.id).magSize,
           reloading: w.reloadEndTick !== null,
           reloadEndTick: w.reloadEndTick,
           nextFireTick: w.nextFireTick,
+          drawing: game.tick < w.drawEndTick,
+          drawEndTick: w.drawEndTick,
+          scoped: w.scoped,
         },
+        // 무기마다 남은 탄
+        inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
+        // 그려진 화면의 세로 시야각(도)과 마우스 감도 배율. 조준경으로 확대하면 준다.
+        view: { fov: camera.fov, sensitivityScale: input.sensitivityScale },
         stats: { ...game.stats },
         targets: game.targets.map((t) => ({
           id: t.id,
@@ -137,11 +146,30 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
       holds.clear();
       for (const name of BUTTONS) input[name] = false;
       input.fireQueued = false;
+      input.aimQueued = false;
+      input.slotQueued = null;
+      input.wheelQueued = 0;
     },
 
     // 방아쇠를 한 번 당긴다. 다음 틱에 쏠 수 있으면 한 발 나간다.
     shoot() {
       input.fireQueued = true;
+    },
+
+    // 숫자키 1, 2, 3 을 한 번 누른다. 다음 틱에 무기를 바꾼다.
+    selectSlot(n) {
+      if (![1, 2, 3].includes(n)) throw new Error(`없는 숫자키: ${n}`);
+      input.slotQueued = n;
+    },
+
+    // 휠을 한 칸 굴린다. 1 이면 다음 무기(아래로), -1 이면 앞 무기(위로).
+    wheel(dir) {
+      input.wheelQueued += Math.sign(dir);
+    },
+
+    // 오른쪽 버튼을 한 번 누른다 (조준경 켜고 끄기)
+    aim() {
+      input.aimQueued = true;
     },
 
     // ---------------------------------------------------- 3) 게임 시계
@@ -202,9 +230,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
       }
     },
 
-    // 총을 처음 상태(탄창 가득, 퍼짐 최소)로 되돌린다
+    // 무기를 모두 처음 상태(탄창 가득, 퍼짐 최소, 확대 안 함)로 되돌리고, 시작 무기를 꺼낸 채로 든다
     resetWeapon() {
-      Object.assign(game.weapon, createWeapon(game.weapon.id));
+      for (const [id, w] of Object.entries(game.inventory)) Object.assign(w, createWeapon(id));
+      game.weapon = game.inventory[DEFAULT_WEAPON];
     },
   };
 
@@ -215,7 +244,12 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
 // 일을 기록하기 좋게 줄인다. 반직선 방향 같은 큰 값은 뺀다.
 function compact(ev, tick) {
   const out = { tick, type: ev.type };
-  if (ev.type === "shot") out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part } : null;
+  if (ev.type === "shot" || ev.type === "swing") {
+    out.weapon = ev.weapon;
+    out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist } : null;
+  }
+  if (ev.type === "draw") out.weapon = ev.weapon;
+  if (ev.type === "scope") out.scoped = ev.scoped;
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;
     Object.assign(out, { targetId, part, dist, raw, damage, absorbed, armor, killed, hp });
