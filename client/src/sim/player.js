@@ -2,20 +2,62 @@
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, 위에서 보아 시계 반대 방향.
 // 화면, 입력 장치와 상관없는 순수한 계산이라 node 로 시험할 수 있다.
 
-import { MOVE, PLAYER, TICK_SECONDS } from "../config.js";
+import { MOVE, PLAYER, POSTURE, TICK_SECONDS } from "../config.js";
 import { pushOutXY } from "./collision.js";
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);
 const SKIN = 1e-3; // 면에 딱 붙었을 때 겹침으로 치지 않는 여유
+const CROUCH_STEP = TICK_SECONDS / PLAYER.crouchSeconds; // 한 틱에 바뀌는 앉은 정도
 
 export function createPlayer(x, y, yaw) {
-  return { x, y, z: 0, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, grounded: true };
+  return { x, y, z: 0, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, grounded: true, crouch: 0 };
 }
 
-// input: { forward, back, left, right, walk, jump } (모두 참거짓), yaw, pitch
+// 앉은 정도(crouch 0 서 있음 ~ 1 다 앉음)에 따른 몸 높이와 눈높이
+export function bodyHeight(p) {
+  return PLAYER.height + (PLAYER.crouchHeight - PLAYER.height) * p.crouch;
+}
+
+export function eyeHeight(p) {
+  return PLAYER.eyeHeight + (PLAYER.crouchEyeHeight - PLAYER.eyeHeight) * p.crouch;
+}
+
+// 반 넘게 앉았는지
+export function isCrouched(p) {
+  return p.crouch >= 0.5;
+}
+
+// 쏠 때 퍼짐을 정하는 자세: "jump" | "crouch" | "stand" | "walk" | "run" (config.js 의 POSTURE)
+export function posture(p) {
+  if (!p.grounded) return "jump";
+  if (isCrouched(p)) return "crouch";
+  const speed = Math.hypot(p.vx, p.vy);
+  if (speed < POSTURE.standMaxSpeed) return "stand";
+  return speed < POSTURE.walkMaxSpeed ? "walk" : "run";
+}
+
+// 몸 높이를 height 로 키울 수 있는지: 머리 위(지금 발 높이에서 height 까지)를 차지한 상자가 없어야 한다
+function headroom(p, height, boxes) {
+  for (const b of boxes) {
+    if (b.zMax <= p.z + SKIN || b.zMin >= p.z + height - SKIN) continue;
+    if (pushOutXY(p.x, p.y, PLAYER.radius - SKIN, b)) return false;
+  }
+  return true;
+}
+
+// input: { forward, back, left, right, walk, jump, crouch } (모두 참거짓), yaw, pitch
 export function stepPlayer(p, input, boxes) {
   p.yaw = input.yaw;
   p.pitch = input.pitch;
+
+  // 앉기: 누르는 동안 앉고, 떼면 일어선다. 머리 위가 막혀 있으면 그 높이보다 일어서지 못한다.
+  if (input.crouch) {
+    p.crouch = Math.min(1, p.crouch + CROUCH_STEP);
+  } else if (p.crouch > 0) {
+    const next = Math.max(0, p.crouch - CROUCH_STEP);
+    if (headroom(p, bodyHeight({ crouch: next }), boxes)) p.crouch = next;
+  }
+  const height = bodyHeight(p);
 
   // 원하는 방향과 속도
   const fx = -Math.sin(p.yaw);
@@ -27,7 +69,8 @@ export function stepPlayer(p, input, boxes) {
   let wx = fx * f + rx * r;
   let wy = fy * f + ry * r;
   const len = Math.hypot(wx, wy);
-  const speed = input.walk ? MOVE.walkSpeed : MOVE.runSpeed;
+  let speed = input.walk ? MOVE.walkSpeed : MOVE.runSpeed;
+  if (isCrouched(p)) speed = Math.min(speed, MOVE.crouchSpeed);
   if (len > 0) {
     wx = (wx / len) * speed;
     wy = (wy / len) * speed;
@@ -58,7 +101,7 @@ export function stepPlayer(p, input, boxes) {
   for (let pass = 0; pass < 3; pass++) {
     let moved = false;
     for (const b of boxes) {
-      if (p.z >= b.zMax - SKIN || p.z + PLAYER.height <= b.zMin + SKIN) continue;
+      if (p.z >= b.zMax - SKIN || p.z + height <= b.zMin + SKIN) continue;
       const push = pushOutXY(p.x, p.y, PLAYER.radius, b);
       if (!push) continue;
       p.x += push[0];
@@ -92,8 +135,8 @@ export function stepPlayer(p, input, boxes) {
       p.z = b.zMax;
       p.vz = 0;
       p.grounded = true;
-    } else if (p.vz > 0 && prevZ + PLAYER.height <= b.zMin + SKIN && p.z + PLAYER.height > b.zMin) {
-      p.z = b.zMin - PLAYER.height;
+    } else if (p.vz > 0 && prevZ + height <= b.zMin + SKIN && p.z + height > b.zMin) {
+      p.z = b.zMin - height;
       p.vz = 0;
     }
   }

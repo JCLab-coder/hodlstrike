@@ -1,5 +1,5 @@
 // 키보드와 마우스. 화면을 클릭하면 마우스를 잠그고, Esc 를 누르면 브라우저가 풀어 준다.
-// 왼쪽 버튼으로 쏘고 R 로 재장전한다. 오른쪽 버튼은 조준경 확대, 숫자키 1, 2, 3 과 휠은 무기 바꾸기.
+// 왼쪽 버튼으로 쏘고 R 로 재장전한다. C 를 누르고 있는 동안 앉는다. 오른쪽 버튼은 조준경 확대, 숫자키 1, 2, 3 과 휠은 무기 바꾸기.
 // 한 번 누르는 것(확대, 숫자키, 휠)은 ...Queued 에 남겨 두고, main.js 가 다음 틱에 넘긴 뒤 지운다.
 
 import { VIEW } from "./config.js";
@@ -12,6 +12,7 @@ const KEYS = {
   ShiftLeft: "walk",
   ShiftRight: "walk",
   Space: "jump",
+  KeyC: "crouch",
   KeyR: "reload",
 };
 const SLOT_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3 };
@@ -24,6 +25,7 @@ export function createInput(canvas, startYaw, onLockChange) {
     right: false,
     walk: false,
     jump: false,
+    crouch: false,
     reload: false,
     fire: false,
     fireQueued: false,

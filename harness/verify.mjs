@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PLAYER, TARGET, VIEW } from "../client/src/config.js";
+import { MOVE, PLAYER, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { rawDamage } from "../client/src/sim/damage.js";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
@@ -510,6 +510,42 @@ async function run(plainPage) {
     check("휘두르는 소리를 냈고 총소리는 내지 않았다", close.sounds.includes("swing") && !close.sounds.includes("shot"), close.sounds.join(","));
     const far = await swingFrom(2.2);
     check(`2.2m 에서는 닿지 않는다 (칼 거리 ${KNIFE.range}m)`, far.swing && far.swing.hit === null && !far.hit, JSON.stringify(far.swing?.hit));
+  });
+
+  await stage("앉기 (C)", async (check, snap) => {
+    // 마당 시작 위치에서 북쪽을 보고 C 를 누른 채 1초 서 있다가, 앉은 채 1초 걷고, 떼고 선다
+    const r = await H(
+      (crouchTicks) => {
+        const h = window.__harness;
+        h.resetWeapon();
+        h.placePlayer({ x: 2, y: 1.5, yaw: 0 });
+        const standing = h.state().player;
+        h.hold("crouch", 60);
+        h.step(crouchTicks);
+        const sat = h.state().player;
+        h.hold("crouch", 9999);
+        h.step(30);
+        const y0 = h.state().player.y;
+        h.hold(["crouch", "forward"], 60);
+        h.step(60);
+        const walked = h.state().player.y - y0;
+        h.releaseAll();
+        h.step(crouchTicks + 1);
+        return { standing, sat, walked, after: h.state().player };
+      },
+      Math.round(PLAYER.crouchSeconds * 60),
+    );
+    check("서 있을 때 눈높이와 몸 높이", near(r.standing.eyeZ, PLAYER.eyeHeight) && near(r.standing.height, PLAYER.height), `${f2(r.standing.eyeZ)}m, ${f2(r.standing.height)}m`);
+    check(`${PLAYER.crouchSeconds}초 만에 다 앉아 눈높이와 몸 높이가 낮아진다`, near(r.sat.eyeZ, PLAYER.crouchEyeHeight) && near(r.sat.height, PLAYER.crouchHeight) && r.sat.posture === "crouch", `${f2(r.sat.eyeZ)}m, ${f2(r.sat.height)}m, ${r.sat.posture}`);
+    check(`앉아서는 천천히 걷는다 (1초에 ${MOVE.crouchSpeed}m 이하)`, r.walked > 0.5 && r.walked <= MOVE.crouchSpeed + 1e-6, `${f2(r.walked)}m`);
+    await H(() => {
+      const h = window.__harness;
+      h.hold("crouch", 9999);
+      h.step(20);
+    });
+    await snap("앉음");
+    check("C 를 떼면 다시 선다", near(r.after.eyeZ, PLAYER.eyeHeight) && r.after.crouch === 0, `${f2(r.after.eyeZ)}m`);
+    await H(() => window.__harness.releaseAll());
   });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {

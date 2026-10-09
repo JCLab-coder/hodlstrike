@@ -35,11 +35,20 @@ export function drawWeapon(w, tick) {
   w.triggerHeld = true;
 }
 
+// 쏠 때 퍼짐: 쏠수록 쌓인 퍼짐(w.spread)에 자세를 곱하고 더한다. 조준경이 있는 총을 확대하지 않았으면
+// 적어도 unscopedSpread 만큼 퍼진다.
+export function shotSpread(def, spread, stance, scoped) {
+  const p = def.spread.posture[stance];
+  const s = spread * p.scale + p.add;
+  return def.scope && !scoped ? Math.max(s, def.scope.unscopedSpread) : s;
+}
+
 // 한 틱 진행. input: { fire, reload, aim }. aim 은 이번 틱에 오른쪽 버튼을 눌렀는지 (확대 켜고 끄기).
+// stance 는 쏘는 사람의 자세 (sim/player.js 의 posture).
 // 이번 틱에 일어난 일 목록을 돌려준다.
 // 일: { type: "shot", spread } | { type: "swing" } | { type: "dry" } | { type: "reloadStart" } | { type: "reloadEnd" }
 //     | { type: "scope", scoped }
-export function stepWeapon(w, input, tick) {
+export function stepWeapon(w, input, tick, stance = "stand") {
   const def = weaponDef(w.id);
   const gun = def.kind === "gun";
   const events = [];
@@ -77,9 +86,7 @@ export function stepWeapon(w, input, tick) {
       w.nextFireTick = tick + def.fireIntervalTicks;
       fired = true;
     } else if (w.ammo > 0) {
-      // 조준경이 있는 총을 확대하지 않고 쏘면 적어도 unscopedSpread 만큼 퍼진다
-      const spread = def.scope && !w.scoped ? Math.max(w.spread, def.scope.unscopedSpread) : w.spread;
-      events.push({ type: "shot", spread });
+      events.push({ type: "shot", spread: shotSpread(def, w.spread, stance, w.scoped) });
       w.ammo -= 1;
       w.nextFireTick = tick + def.fireIntervalTicks;
       w.spread = Math.min(def.spread.max, w.spread + def.spread.perShot);

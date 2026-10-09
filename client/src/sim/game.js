@@ -2,12 +2,12 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { PLAYER, VIEW } from "../config.js";
+import { VIEW } from "../config.js";
 import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { rawDamage } from "./damage.js";
 import { createRecoil, kick, recover } from "./recoil.js";
-import { createPlayer, stepPlayer } from "./player.js";
+import { createPlayer, eyeHeight, posture, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, drawWeapon, holsterWeapon, stepWeapon } from "./weapon.js";
@@ -53,7 +53,8 @@ export function stepGame(g, input) {
 
   const def = weaponDef(g.weapon.id);
   let attacked = false;
-  for (const ev of stepWeapon(g.weapon, input, tick)) {
+  const stance = posture(g.player);
+  for (const ev of stepWeapon(g.weapon, input, tick, stance)) {
     if (ev.type !== "shot" && ev.type !== "swing") {
       events.push(ev);
       continue;
@@ -72,7 +73,7 @@ export function stepGame(g, input) {
       ({ dir, hit } = traceSwing(g, origin, aim));
     }
     kick(g.recoil, def.recoil.pattern);
-    events.push({ type: ev.type, weapon: g.weapon.id, origin, aim, dir, hit });
+    events.push({ type: ev.type, weapon: g.weapon.id, posture: stance, spread: ev.spread, origin, aim, dir, hit });
 
     if (hit && hit.kind === "target") {
       const target = g.targets.find((t) => t.id === hit.targetId);
@@ -99,7 +100,7 @@ export function aimAngles(g) {
 }
 
 export function eyePosition(player) {
-  return [player.x, player.y, player.z + PLAYER.eyeHeight];
+  return [player.x, player.y, player.z + eyeHeight(player)];
 }
 
 export function aimDirection(yaw, pitch) {

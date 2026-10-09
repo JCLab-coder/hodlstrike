@@ -1,4 +1,5 @@
 // 탄착군 검사: 소총으로 10m 앞 벽에 30발을 연사해 탄 자국을 그린다. 반동을 끌어내리지 않은 판과 끌어내린 판 둘.
+// 그리고 자세(서기, 걷기, 달리기, 점프, 앉기)마다 10발씩 쏴 퍼짐만 그린다 (반동은 빼고, 그 발의 조준에서 벗어난 만큼).
 // 끌어내리기는 사람이 패턴을 익혔다고 치고, 쏜 발 수만큼 무기 수치표의 반동 패턴을 거꾸로 더해 시점을 내린다.
 // 게임 시계를 멈추고 틱을 넘기므로 컴퓨터 빠르기와 상관없이 같은 결과가 나온다. (docs/하네스.md 5장)
 //
@@ -146,6 +147,84 @@ function svg(points, title, notes) {
   return out.join("\n");
 }
 
+// ------------------------------------------------------------ 자세별 퍼짐
+
+const POSTURES = [
+  ["stand", "서기", []],
+  ["walk", "걷기 (Shift)", ["walk"]],
+  ["run", "달리기", []],
+  ["jump", "점프", []],
+  ["crouch", "앉기 (C)", ["crouch"]],
+];
+const POSTURE_SHOTS = 10;
+
+// 자세 하나로 10발. 걷기와 달리기는 담 앞에서 좌우로 오가고, 점프는 땅에 닿을 때마다 뛴다.
+// 바라는 자세일 때만 방아쇠를 당기고, 그 자세로 나간 발만 센다.
+async function runPosture(page, stance, keys) {
+  return page.evaluate(
+    ({ spot, stance, keys, n }) => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.placePlayer(spot);
+      const shots = [];
+      let guard = 0;
+      while (shots.length < n && guard++ < 4000) {
+        const s = h.state().player;
+        const names = [...keys];
+        if (stance === "walk" || stance === "run") names.push(Math.floor(guard / 40) % 2 ? "right" : "left");
+        if (stance === "jump" && s.grounded) names.push("jump");
+        if (s.posture === stance && guard > 30) names.push("fire");
+        h.releaseAll();
+        if (names.length) h.hold(names, 1);
+        for (const e of h.step(1)) if (e.type === "shot" && e.posture === stance) shots.push(e);
+      }
+      h.releaseAll();
+      return shots;
+    },
+    { spot: SPOT, stance, keys, n: POSTURE_SHOTS },
+  );
+}
+
+// 탄 방향이 그 발의 조준에서 벗어난 만큼을 10m 앞 면 위의 거리(cm)로: 오른쪽 u, 위 v
+function deviation(e) {
+  const rad = (d) => (d * Math.PI) / 180;
+  const yaw = rad(e.aim.yaw);
+  const pitch = rad(e.aim.pitch);
+  const a = [-Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const right = [Math.cos(yaw), Math.sin(yaw), 0];
+  const up = [right[1] * a[2] - right[2] * a[1], right[2] * a[0] - right[0] * a[2], right[0] * a[1] - right[1] * a[0]];
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+  const f = dot(e.dir, a);
+  return { u: (dot(e.dir, right) / f) * 1000, v: (dot(e.dir, up) / f) * 1000 };
+}
+
+// 자세별 그림 다섯 칸. 같은 크기(±100cm, 1px = 1cm), 칸마다 평균 거리 원.
+function postureSvg(rows) {
+  const R = 100;
+  const P = 2 * R + 20;
+  const W = P * rows.length;
+  const H = P + 70;
+  const out = [`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="sans-serif">`];
+  out.push(`<rect width="${W}" height="${H}" fill="#f4ecdc"/>`);
+  rows.forEach((r, i) => {
+    const ox = i * P + 10 + R;
+    const oy = 10 + R;
+    out.push(`<rect x="${ox - R}" y="${oy - R}" width="${2 * R}" height="${2 * R}" fill="none" stroke="#c9bb9f"/>`);
+    for (let g = -80; g <= 80; g += 20) {
+      out.push(`<line x1="${ox + g}" y1="${oy - R}" x2="${ox + g}" y2="${oy + R}" stroke="#ddd2bd" stroke-width="${g ? 0.6 : 1.2}"/>`);
+      out.push(`<line x1="${ox - R}" y1="${oy + g}" x2="${ox + R}" y2="${oy + g}" stroke="#ddd2bd" stroke-width="${g ? 0.6 : 1.2}"/>`);
+    }
+    out.push(`<circle cx="${ox}" cy="${oy}" r="${r.mean.toFixed(1)}" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>`);
+    for (const p of r.points) out.push(`<circle cx="${(ox + p.u).toFixed(1)}" cy="${(oy - p.v).toFixed(1)}" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>`);
+    out.push(`<path d="M${ox - 6} ${oy}H${ox + 6}M${ox} ${oy - 6}V${oy + 6}" stroke="#2a7d2a" stroke-width="1.5"/>`);
+    out.push(`<text x="${ox - R}" y="${oy + R + 22}" font-size="14" font-weight="bold" fill="#2b1d12">${r.label}</text>`);
+    out.push(`<text x="${ox - R}" y="${oy + R + 40}" font-size="11" fill="#4a3c2a">평균 ${f2(r.mean)}cm, 가장 먼 ${f2(r.max)}cm</text>`);
+  });
+  out.push(`<text x="10" y="${H - 8}" font-size="11" fill="#4a3c2a">소총 ${RIFLE.name}, 자세마다 ${POSTURE_SHOTS}발 연사. 10m 앞에서 그 발의 조준(반동 포함)에서 벗어난 거리. 격자 20cm, 점선 원은 평균 거리</text>`);
+  out.push(`</svg>`);
+  return out.join("\n");
+}
+
 // ------------------------------------------------------------ 돌리기
 
 const server = await startServer(PORT);
@@ -154,6 +233,34 @@ const runs = {};
 try {
   runs.loose = await run(browser, server.url, false, "끌어내리지-않음");
   runs.pulled = await run(browser, server.url, true, "끌어내림");
+
+  // 자세별: 한 페이지에서 차례로. 서기와 앉기는 같은 자리에서 화면도 찍어 눈높이를 비교한다.
+  const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  const errors = [];
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("pageerror", (e) => errors.push(e.message));
+  await openHarness(page, server.url);
+  runs.postures = [];
+  for (const [stance, label, keys] of POSTURES) {
+    const shots = await runPosture(page, stance, keys);
+    let png = null;
+    if (stance === "stand" || stance === "crouch") {
+      await page.evaluate(({ spot, crouch }) => {
+        const h = window.__harness;
+        h.placePlayer(spot);
+        if (crouch) h.hold("crouch", 9999);
+        h.step(60);
+      }, { spot: SPOT, crouch: stance === "crouch" });
+      await page.evaluate(() => window.__harness.frame());
+      png = join(OUT, `자세-${stance === "stand" ? "서기" : "앉기"}.png`);
+      await page.screenshot({ path: png });
+    }
+    const eye = await page.evaluate(() => window.__harness.state().player.eyeZ);
+    runs.postures.push({ stance, label, shots, png, eye });
+    await page.evaluate(() => window.__harness.releaseAll());
+  }
+  runs.postureErrors = errors;
+  await page.close();
 } finally {
   await browser.close();
   server.stop();
@@ -200,6 +307,29 @@ check("끌어내리지 않으면 9발째부터 좌우로 흔들린다", L.right 
 check("끌어내리면 30발 모두 조준점에서 25cm 안에 묶인다", P.fromAim <= 25, `가장 먼 탄 ${f2(P.fromAim)}cm`);
 check("끌어내리면 묶음 가운데가 조준점에서 5cm 안이다", Math.hypot(P.center.u, P.center.v) <= 5, `(${f2(P.center.u)}, ${f2(P.center.v)})cm`);
 
+// 자세별 퍼짐
+const postureRows = runs.postures.map((r) => {
+  const points = r.shots.map(deviation);
+  const dist = points.map((p) => Math.hypot(p.u, p.v));
+  return { ...r, points, mean: dist.reduce((a, b) => a + b, 0) / (dist.length || 1), max: Math.max(...dist) };
+});
+writeFileSync(join(OUT, "자세별.svg"), postureSvg(postureRows));
+result.postures = postureRows.map(({ stance, label, mean, max, points, eye, png }) => ({ stance, label, mean, max, points, eye, png }));
+const M = Object.fromEntries(postureRows.map((r) => [r.stance, r.mean]));
+check(`자세마다 ${POSTURE_SHOTS}발이 모두 그 자세로 나갔다`, postureRows.every((r) => r.shots.length === POSTURE_SHOTS), postureRows.map((r) => `${r.stance} ${r.shots.length}`).join(", "));
+check("평균 퍼짐이 앉기 < 서기 < 걷기 < 달리기 < 점프 순이다", M.crouch < M.stand && M.stand < M.walk && M.walk < M.run && M.run < M.jump, ["crouch", "stand", "walk", "run", "jump"].map((k) => f2(M[k])).join(" < "));
+check("뛰며 쏘면 서서 쏜 것보다 2배 넘게 퍼진다", M.run > 2 * M.stand, `${f2(M.run)}cm, ${f2(M.stand)}cm`);
+const eyes = Object.fromEntries(postureRows.map((r) => [r.stance, r.eye]));
+check("앉으면 화면 눈높이가 낮아진다", eyes.crouch < eyes.stand - 0.5, `서기 ${f2(eyes.stand)}m, 앉기 ${f2(eyes.crouch)}m`);
+check("자세별: 콘솔 오류 없음", runs.postureErrors.length === 0, runs.postureErrors.length);
+
+console.log(
+  "\n" +
+    table(
+      ["자세", "발", "평균 거리(cm)", "가장 먼(cm)"],
+      postureRows.map((r) => [r.label, String(r.shots.length), f2(r.mean), f2(r.max)]),
+    ),
+);
 console.log(
   "\n" +
     table(
@@ -222,11 +352,13 @@ writeFileSync(join(OUT, "결과.json"), JSON.stringify({ pass, checks, result },
 
 if (process.argv.includes("--docs")) {
   mkdirSync(DOCS, { recursive: true });
-  for (const r of Object.values(result)) {
+  for (const r of [result.loose, result.pulled]) {
     copyFileSync(join(OUT, r.svg), join(DOCS, r.svg));
     for (const p of [r.png, r.midPng]) copyFileSync(p, join(DOCS, p.split("/").pop()));
   }
-  console.log(`\ndocs/탄착군/ 에 그림 여섯을 남겼다.`);
+  copyFileSync(join(OUT, "자세별.svg"), join(DOCS, "자세별.svg"));
+  for (const r of result.postures) if (r.png) copyFileSync(r.png, join(DOCS, r.png.split("/").pop()));
+  console.log(`\ndocs/탄착군/ 에 그림 아홉을 남겼다.`);
 }
 console.log(`\n${pass ? "모두 통과" : "실패가 있다"}. 그림과 결과: ${OUT}`);
 process.exit(pass ? 0 : 1);

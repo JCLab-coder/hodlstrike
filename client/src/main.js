@@ -13,12 +13,13 @@ import sniperUrl from "../../assets/sniper_v0.glb?url";
 import pistolUrl from "../../assets/pistol_v0.glb?url";
 import knifeUrl from "../../assets/knife_v0.glb?url";
 
-import { PLAYER, TICK_SECONDS, VIEW, ticks } from "./config.js";
+import { TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
 import { createGame, stepGame } from "./sim/game.js";
+import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createTargetViews } from "./view/targets.js";
 
@@ -118,7 +119,7 @@ viewScene.add(new THREE.HemisphereLight(0xbfd6ff, 0x8a7356, 0.4));
 
 const game = createGame(plan, 1);
 const player = game.player;
-const prev = { x: player.x, y: player.y, z: player.z, recoilYaw: 0, recoilPitch: 0 };
+const prev = { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 };
 const clock = createClock();
 // 게임 시계 손잡이. 하네스가 시계를 멈추고 틱을 직접 넘길 때 쓴다 (평소에는 그대로 둔다).
 const control = { paused: false, beforeTick: null, afterTick: null };
@@ -249,6 +250,7 @@ function runTick() {
   prev.x = player.x;
   prev.y = player.y;
   prev.z = player.z;
+  prev.eye = eyeHeight(player);
   prev.recoilYaw = game.recoil.yaw;
   prev.recoilPitch = game.recoil.pitch;
   const tick = game.tick;
@@ -284,7 +286,8 @@ function frame(nowMs) {
   const x = prev.x + (player.x - prev.x) * alpha;
   const y = prev.y + (player.y - prev.y) * alpha;
   const z = prev.z + (player.z - prev.z) * alpha;
-  camera.position.set(x, z + PLAYER.eyeHeight, -y);
+  const eye = prev.eye + (eyeHeight(player) - prev.eye) * alpha; // 앉고 일어서는 것도 이어 그린다
+  camera.position.set(x, z + eye, -y);
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
   const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha;
   const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha;

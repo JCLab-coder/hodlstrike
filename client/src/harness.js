@@ -2,16 +2,17 @@
 // 개발 서버에서 주소에 ?harness=1 을 붙였을 때만 main.js 가 불러온다. 배포 빌드에는 들어가지 않는다.
 // window.__harness 로 연다. 각도는 도 단위이고, 평면도와 같이 yaw 0 은 북쪽, 위에서 보아 시계 반대 방향이다.
 
-import { PLAYER, TARGET } from "./config.js";
+import { TARGET } from "./config.js";
 import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { sounds } from "./audio.js";
+import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { createWeapon } from "./sim/weapon.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
 const rad = (d) => (d * Math.PI) / 180;
 
 // 하네스가 누를 수 있는 입력 이름. input.js 의 상태 이름과 같다.
-const BUTTONS = ["forward", "back", "left", "right", "walk", "jump", "reload", "fire"];
+const BUTTONS = ["forward", "back", "left", "right", "walk", "jump", "crouch", "reload", "fire"];
 const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
@@ -68,7 +69,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           grounded: p.grounded,
           yaw: deg(p.yaw),
           pitch: deg(p.pitch),
-          eyeZ: p.z + PLAYER.eyeHeight,
+          eyeZ: p.z + eyeHeight(p),
+          height: bodyHeight(p), // 몸 높이 (앉으면 준다)
+          crouch: p.crouch, // 앉은 정도 0 ~ 1
+          posture: posture(p), // 쏠 때 퍼짐을 정하는 자세
         },
         weapon: {
           id: w.id,
@@ -131,7 +135,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       const p = game.player;
       const dx = x - p.x;
       const dy = y - p.y;
-      const dz = z - (p.z + PLAYER.eyeHeight);
+      const dz = z - (p.z + eyeHeight(p));
       return api.look(deg(Math.atan2(-dx, dy)), deg(Math.atan2(dz, Math.hypot(dx, dy))));
     },
 
@@ -202,11 +206,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 플레이어를 자리와 방향에 둔다. 속도는 0 이 되고 누르던 것은 모두 뗀다.
     placePlayer({ x, y, z = 0, yaw = 0, pitch = 0 }) {
       const p = game.player;
-      Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0 });
+      Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0, crouch: 0 });
       p.grounded = z === 0;
       api.releaseAll();
       api.look(yaw, pitch);
-      Object.assign(prev, { x, y, z });
+      Object.assign(prev, { x, y, z, eye: eyeHeight(p) });
     },
 
     // 과녁을 되살린다. ids 가 없으면 모두. 일어나는 동작 없이 바로 서 있는 모습이 된다.
@@ -252,6 +256,9 @@ function compact(ev, tick) {
   if (ev.type === "shot" || ev.type === "swing") {
     out.weapon = ev.weapon;
     out.aim = { yaw: deg(ev.aim.yaw), pitch: deg(ev.aim.pitch) };
+    out.dir = ev.dir; // 퍼짐까지 들어간 실제 탄 방향 (평면도 좌표 단위 벡터)
+    out.posture = ev.posture;
+    out.spread = ev.spread;
     out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist, point: ev.hit.point } : null;
   }
   if (ev.type === "draw") out.weapon = ev.weapon;

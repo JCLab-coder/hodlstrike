@@ -39,6 +39,8 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
     const s = w.spread;
     assert.ok([s.base, s.perShot, s.max, s.recoverPerTick].every((v) => isNum(v) && v >= 0), at("spread"));
     assert.ok(s.base <= s.max, at("spread.base <= spread.max"));
+    assert.deepEqual(Object.keys(s.posture).sort(), ["crouch", "jump", "run", "stand", "walk"], at("spread.posture 는 자세마다 하나"));
+    for (const [k, v] of Object.entries(s.posture)) assert.ok(isNum(v.scale) && v.scale > 0 && isNum(v.add) && v.add >= 0, at(`spread.posture.${k}`));
     assert.ok(Array.isArray(w.recoil.pattern) && isNum(w.recoil.recoverPerTick), at("recoil"));
     for (const step of w.recoil.pattern) assert.ok(step.length === 2 && step.every(isNum), at("recoil.pattern"));
     assert.ok(w.recoil.recoverPerTick > 0, at("recoil.recoverPerTick 는 0 보다 크다 (다른 무기로 바꿔도 시점이 돌아오게)"));

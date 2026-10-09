@@ -11,6 +11,9 @@ export const PLAYER = {
   radius: 0.3, // 몸통 원기둥 반지름
   height: 1.8, // 발에서 머리 꼭대기까지
   eyeHeight: 1.7, // 발에서 눈까지
+  crouchHeight: 1.15, // 다 앉았을 때 발에서 머리 꼭대기까지
+  crouchEyeHeight: 1.05, // 다 앉았을 때 발에서 눈까지
+  crouchSeconds: 0.15, // 앉거나 일어서는 데 걸리는 시간. 그사이 높이는 고르게 바뀐다.
 };
 
 export const MOVE = {
@@ -20,6 +23,14 @@ export const MOVE = {
   airAccel: 8, // 공중에서 방향을 바꾸는 빠르기 (m/s²)
   gravity: 20, // 아래로 당기는 힘 (m/s²)
   jumpHeight: 1.0, // 점프로 발이 올라가는 높이. 0.8m 상자에 올라서고 1.2m 상자는 못 넘는다.
+  crouchSpeed: 1.6, // 앉아서 움직일 때 (m/s)
+};
+
+// 자세: 쏠 때 퍼짐을 정한다 (무기 수치표의 spread.posture). sim/player.js 의 posture() 가 몸의 상태로 고른다.
+//   jump: 발이 땅에 닿아 있지 않음, crouch: 반 넘게 앉음, 그 밖에는 땅 위 속도로 stand, walk, run
+export const POSTURE = {
+  standMaxSpeed: 0.3, // 이보다 느리면 서 있다 (m/s)
+  walkMaxSpeed: 2.6, // 이보다 느리면 걷는다. Shift 걷기(2.2)는 걷기, 그냥 움직이기(5.0)는 달리기다.
 };
 
 // 초를 틱 수로 바꾼다. 규칙 시간은 모두 틱으로 잰다.
