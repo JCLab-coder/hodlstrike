@@ -9,6 +9,46 @@
         "blender-mcp"
       ],
       "env": {}
+    },
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "@playwright/mcp@0.0.82",
+        "--browser=chrome",
+        "--caps=vision,devtools",
+        "--isolated",
+        "--viewport-size=1280x720",
+        "--output-dir=harness-output/playwright"
+      ],
+      "env": {}
+    },
+    "chrome-devtools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@1.10.1",
+        "--isolated",
+        "--viewport=1280x720",
+        "--no-usage-statistics",
+        "--no-performance-crux"
+      ],
+      "env": {
+        "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
+      }
+    },
+    "appium": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "appium-mcp@1.94.3"
+      ],
+      "env": {
+        "NO_UI": "true"
+      }
     }
   }
 }
