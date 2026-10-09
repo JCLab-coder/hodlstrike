@@ -1,5 +1,6 @@
-// 첫 화면: 골목 블록을 1인칭으로 걷는다.
-// 평면도 좌표(x 동쪽, y 북쪽, z 위)로 움직임을 계산하고, 그릴 때 three.js 좌표(x, z, -y)로 옮긴다.
+// 첫 화면: 골목 블록을 1인칭으로 걷고 과녁 봇을 쏜다.
+// 게임 규칙(움직임, 판정, 체력, 탄)은 sim/ 이 평면도 좌표(x 동쪽, y 북쪽, z 위)로 정하고,
+// 여기서는 입력을 넘기고 결과를 three.js 좌표(x, z, -y)로 옮겨 그리고 소리를 낸다.
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
@@ -9,11 +10,13 @@ import plan from "../../maps/map_block.json";
 import mapUrl from "../../assets/map_block.glb?url";
 import gunUrl from "../../assets/gun_v0.glb?url";
 
-import { PLAYER, VIEW } from "./config.js";
+import { PLAYER, TICK_SECONDS, VIEW, WEAPON } from "./config.js";
 import { createClock, advanceClock } from "./clock.js";
-import { buildColliders } from "./collision.js";
 import { createInput } from "./input.js";
-import { createPlayer, stepPlayer } from "./player.js";
+import { sounds, unlock as unlockAudio } from "./audio.js";
+import { createGame, stepGame } from "./sim/game.js";
+import { createEffects } from "./view/effects.js";
+import { createTargetViews } from "./view/targets.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
 const SUN_ELEVATION = 50;
@@ -22,6 +25,13 @@ const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 const canvas = document.querySelector("#game");
 const overlay = document.querySelector("#overlay");
 const status = document.querySelector("#status");
+const crosshair = document.querySelector("#crosshair");
+const hud = {
+  ammo: document.querySelector("#ammo"),
+  mag: document.querySelector("#mag"),
+  hits: document.querySelector("#hits"),
+  reloading: document.querySelector("#reloading"),
+};
 
 // ------------------------------------------------------------ 그리기 준비
 
@@ -88,16 +98,18 @@ viewScene.add(new THREE.HemisphereLight(0xbfd6ff, 0x8a7356, 0.4));
 
 // ------------------------------------------------------------ 게임 상태
 
-const boxes = buildColliders(plan);
-const spawn = plan.spawns[0];
-const startYaw = THREE.MathUtils.degToRad(spawn.yaw ?? 0);
-const player = createPlayer(spawn.at[0], spawn.at[1], startYaw);
+const game = createGame(plan, 1);
+const player = game.player;
 const prev = { x: player.x, y: player.y, z: player.z };
 const clock = createClock();
 
-const input = createInput(canvas, startYaw, (locked) => {
+const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
+  if (locked) unlockAudio();
 });
+
+let effects = null;
+const updateTargets = createTargetViews(scene, game.targets);
 
 // ------------------------------------------------------------ 재료 불러오기
 
@@ -119,6 +131,41 @@ async function loadAssets() {
   const offset = rifle?.userData.viewOffset ?? [0.22, -0.27, -0.5];
   gun.scene.position.fromArray(offset);
   viewScene.add(gun.scene);
+  effects = createEffects(scene, gun.scene);
+}
+
+// sim 이 낸 일을 그림과 소리로 바꾼다
+function handleEvent(ev, tick) {
+  switch (ev.type) {
+    case "shot":
+      effects.onShot(ev, tick);
+      sounds.shot();
+      break;
+    case "dry":
+      sounds.dry();
+      break;
+    case "reloadStart":
+      sounds.reloadStart(WEAPON.reloadTicks * TICK_SECONDS);
+      break;
+    case "reloadEnd":
+      sounds.reloadEnd();
+      break;
+    case "hit":
+      sounds.hit(ev.killed);
+      crosshair.classList.remove("hit");
+      void crosshair.offsetWidth; // 애니메이션을 처음부터 다시
+      crosshair.classList.add("hit");
+      break;
+  }
+}
+
+function updateHud() {
+  const w = game.weapon;
+  hud.ammo.textContent = w.ammo;
+  hud.ammo.classList.toggle("low", w.ammo <= WEAPON.magSize / 5);
+  hud.mag.textContent = `/ ${WEAPON.magSize}`;
+  hud.hits.textContent = game.stats.hits;
+  hud.reloading.hidden = w.reloadEndTick === null;
 }
 
 // ------------------------------------------------------------ 화면 크기
@@ -142,8 +189,12 @@ function frame(nowMs) {
     prev.x = player.x;
     prev.y = player.y;
     prev.z = player.z;
-    stepPlayer(player, input, boxes);
+    const tick = game.tick;
+    const events = stepGame(game, { ...input, fire: input.fire || input.fireQueued });
+    input.fireQueued = false;
+    for (const ev of events) handleEvent(ev, tick);
   });
+  const tickNow = game.tick - 1 + alpha;
 
   // 두 틱 사이를 이어 그려 부드럽게 보이게 한다
   const x = prev.x + (player.x - prev.x) * alpha;
@@ -155,6 +206,10 @@ function frame(nowMs) {
   // 총 장면의 해는 카메라에서 본 방향으로 돌려 맵의 해와 같은 쪽에서 비추게 한다
   const inv = camera.quaternion.clone().invert();
   viewSun.position.copy(sunDir).applyQuaternion(inv).multiplyScalar(5);
+
+  updateTargets(tickNow);
+  effects.update(tickNow, game.weapon);
+  updateHud();
 
   renderer.clear();
   renderer.render(scene, camera);

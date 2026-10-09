@@ -2,7 +2,7 @@
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, 위에서 보아 시계 반대 방향.
 // 화면, 입력 장치와 상관없는 순수한 계산이라 node 로 시험할 수 있다.
 
-import { MOVE, PLAYER, TICK_SECONDS } from "./config.js";
+import { MOVE, PLAYER, TICK_SECONDS } from "../config.js";
 import { pushOutXY } from "./collision.js";
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);

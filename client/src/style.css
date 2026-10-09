@@ -30,6 +30,66 @@ body {
   filter: drop-shadow(0 0 1px #000);
 }
 
+/* 과녁을 맞히면 조준점이 잠깐 붉어진다 */
+#crosshair.hit {
+  animation: hitmark 0.15s ease-out;
+}
+
+@keyframes hitmark {
+  from {
+    filter: drop-shadow(0 0 1px #000) hue-rotate(250deg) brightness(1.6);
+    transform: translate(-50%, -50%) scale(1.4);
+  }
+}
+
+/* 왼쪽 아래 화면 정보: 맞힌 수, 남은 탄 */
+#hud {
+  position: fixed;
+  left: 24px;
+  bottom: 20px;
+  display: flex;
+  gap: 14px;
+  pointer-events: none;
+  color: #f2e6c9;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 2px #000;
+}
+
+#hud .box {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px 12px;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 4px;
+}
+
+#hud .label {
+  font-size: 0.85rem;
+  color: #c9b98f;
+}
+
+#hits,
+#ammo {
+  font-size: 1.9rem;
+  font-weight: 700;
+}
+
+#ammo.low {
+  color: #ff7a5c;
+}
+
+#mag {
+  font-size: 1rem;
+  color: #c9b98f;
+}
+
+#reloading {
+  margin-left: 6px;
+  font-size: 0.9rem;
+  color: #ffd27a;
+}
+
 #overlay {
   z-index: 1;
   position: fixed;

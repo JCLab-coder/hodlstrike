@@ -9,6 +9,18 @@
   <body>
     <canvas id="game"></canvas>
     <div id="crosshair"></div>
+    <div id="hud">
+      <div class="box">
+        <span class="label">맞힘</span>
+        <span id="hits">0</span>
+      </div>
+      <div class="box">
+        <span class="label">탄</span>
+        <span id="ammo">30</span>
+        <span id="mag">/ 30</span>
+        <span id="reloading" hidden>재장전 중</span>
+      </div>
+    </div>
     <div id="overlay">
       <h1>호들스트라이크</h1>
       <p id="status">불러오는 중</p>
@@ -17,6 +29,8 @@
         <li><b>W A S D</b> 움직이기</li>
         <li><b>Shift</b> 누르고 있으면 천천히 걷기</li>
         <li><b>Space</b> 점프</li>
+        <li><b>왼쪽 버튼</b> 쏘기</li>
+        <li><b>R</b> 재장전</li>
         <li><b>Esc</b> 마우스 풀기</li>
       </ul>
     </div>

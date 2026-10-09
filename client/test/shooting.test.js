@@ -1,0 +1,205 @@
+// 사격 판정, 체력, 탄창, 재장전, 퍼짐을 브라우저 없이 시험한다. 실행: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { PLAYER, TARGET, WEAPON } from "../src/config.js";
+import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../src/sim/game.js";
+
+const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
+
+const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
+
+// 플레이어를 (x, y) 에 세우고 point 를 조준하는 입력을 만든다
+function setup(x, y, seed = 1) {
+  const g = createGame(plan, seed);
+  g.player.x = x;
+  g.player.y = y;
+  return g;
+}
+
+function aimAt(g, point) {
+  const [ex, ey, ez] = eyePosition(g.player);
+  const dx = point[0] - ex;
+  const dy = point[1] - ey;
+  const dz = point[2] - ez;
+  return { yaw: Math.atan2(-dx, dy), pitch: Math.atan2(dz, Math.hypot(dx, dy)) };
+}
+
+function target(g, id) {
+  return g.targets.find((t) => t.id === id);
+}
+
+// ticks 동안 입력을 넣고, 일어난 일을 모두 모은다
+function hold(g, ticks, input) {
+  const events = [];
+  for (let i = 0; i < ticks; i++) {
+    for (const e of stepGame(g, { yaw: g.player.yaw, pitch: g.player.pitch, ...input })) events.push({ ...e, tick: g.tick - 1 });
+  }
+  return events;
+}
+
+// 한 발 쏘고 다음 발을 쏠 수 있을 때까지 기다린다
+function shootOnce(g, aim) {
+  const events = hold(g, 1, { ...aim, fire: true });
+  hold(g, WEAPON.fireIntervalTicks - 1, { ...aim });
+  return events;
+}
+
+const t03 = (part) => [17.5, 9.0, PART_Z[part]]; // 샛골목 문 너머 과녁, 서쪽을 본다
+
+test("머리 한 발이면 쓰러지고, 맞힌 수와 쓰러뜨린 수가 1 이 된다", () => {
+  const g = setup(15.5, 9.0);
+  const ev = shootOnce(g, aimAt(g, t03("head")));
+  const hit = ev.find((e) => e.type === "hit");
+  assert.equal(hit.part, "head");
+  assert.equal(hit.damage, WEAPON.damage * TARGET.multiplier.head);
+  assert.equal(hit.killed, true);
+  assert.equal(target(g, "target_03").up, false);
+  assert.deepEqual(g.stats, { shots: 1, hits: 1, kills: 1 });
+});
+
+test("몸통은 세 발에 쓰러진다. 두 발 뒤에는 체력이 남는다", () => {
+  const g = setup(15.5, 9.0);
+  const aim = aimAt(g, t03("body"));
+  shootOnce(g, aim);
+  shootOnce(g, aim);
+  assert.equal(target(g, "target_03").hp, TARGET.hp - 2 * WEAPON.damage);
+  assert.equal(target(g, "target_03").up, true);
+  const hit = shootOnce(g, aim).find((e) => e.type === "hit");
+  assert.equal(hit.part, "body");
+  assert.equal(hit.killed, true);
+});
+
+test("다리는 몸통보다 덜 아프다", () => {
+  const g = setup(15.5, 9.0);
+  const hit = shootOnce(g, aimAt(g, t03("legs"))).find((e) => e.type === "hit");
+  assert.equal(hit.part, "legs");
+  assert.equal(hit.damage, WEAPON.damage * TARGET.multiplier.legs);
+  assert.ok(hit.damage < WEAPON.damage);
+});
+
+test("쓰러진 과녁은 맞지 않고, 탄은 뒤의 담에 맞는다", () => {
+  const g = setup(15.5, 9.0);
+  const aim = aimAt(g, t03("head"));
+  shootOnce(g, aim);
+  const shot = shootOnce(g, aim).find((e) => e.type === "shot");
+  assert.equal(shot.hit.kind, "world");
+  assert.ok(shot.hit.point[0] > 19.9, `x=${shot.hit.point[0]}`); // 블록 동쪽 담 (x=20)
+  assert.equal(g.stats.hits, 1);
+});
+
+test("쓰러진 과녁은 정확히 respawnTicks 뒤에 체력을 채우고 일어난다", () => {
+  const g = setup(15.5, 9.0);
+  shootOnce(g, aimAt(g, t03("head")));
+  const t = target(g, "target_03");
+  const down = t.downTick;
+  hold(g, down + TARGET.respawnTicks - g.tick, {});
+  assert.equal(t.up, false, "한 틱 전에는 아직 누워 있다");
+  const ev = hold(g, 1, {});
+  assert.equal(t.up, true);
+  assert.equal(t.hp, TARGET.hp);
+  assert.deepEqual(ev.filter((e) => e.type === "targetUp").map((e) => [e.targetId, e.tick]), [["target_03", down + TARGET.respawnTicks]]);
+});
+
+test("건물 뒤의 과녁은 맞지 않는다", () => {
+  // 마당에서 남동쪽 건물 너머의 샛골목 과녁을 노린다
+  const g = setup(5.0, 6.0);
+  const shot = shootOnce(g, aimAt(g, t03("body"))).find((e) => e.type === "shot");
+  assert.equal(shot.hit.kind, "world");
+  assert.ok(shot.hit.point[0] <= 10, `x=${shot.hit.point[0]}`);
+  assert.equal(target(g, "target_03").hp, TARGET.hp);
+});
+
+test("샛골목의 열린 문 너머 과녁은 맞힐 수 있고, 문 옆 담에 가린 곳은 못 맞힌다", () => {
+  const g = setup(11.0, 9.0);
+  const ev = shootOnce(g, aimAt(g, t03("body")));
+  assert.equal(ev.find((e) => e.type === "shot").hit.kind, "target");
+
+  // 문 구멍(y 8.55~9.45) 밖, 문 옆 담을 지나가는 줄
+  const g2 = setup(11.0, 8.4);
+  const shot = shootOnce(g2, aimAt(g2, [17.5, 8.4, 1.2])).find((e) => e.type === "shot");
+  assert.equal(shot.hit.kind, "world");
+  assert.ok(Math.abs(shot.hit.point[0] - 13.9) < 1e-6, `x=${shot.hit.point[0]}`);
+});
+
+test("벽에 쏘면 맞은 자리와 면의 방향이 맞다", () => {
+  const g = createGame(plan);
+  const hit = traceShot(g, eyePosition(g.player), aimDirection(0, 0));
+  assert.equal(hit.kind, "world");
+  assert.ok(Math.abs(hit.point[1] - 7.95) < 1e-9, `y=${hit.point[1]}`); // 서쪽 건물 남쪽 벽 앞면
+  assert.ok(Math.abs(hit.point[2] - PLAYER.eyeHeight) < 1e-9);
+  assert.deepEqual(hit.normal.map((v) => Math.round(v)), [0, -1, 0]);
+});
+
+test("바닥을 쏘면 바닥에 맞는다", () => {
+  const g = createGame(plan);
+  const hit = traceShot(g, eyePosition(g.player), aimDirection(0, -Math.PI / 4));
+  assert.equal(hit.kind, "world");
+  assert.ok(Math.abs(hit.point[2]) < 1e-9);
+  assert.deepEqual(hit.normal, [0, 0, 1]);
+});
+
+test("방아쇠를 1초 당기고 있으면 연사 간격대로 나간다", () => {
+  const g = createGame(plan);
+  const ev = hold(g, 60, { fire: true });
+  const shots = ev.filter((e) => e.type === "shot").map((e) => e.tick);
+  assert.equal(shots.length, Math.ceil(60 / WEAPON.fireIntervalTicks));
+  assert.deepEqual(shots.slice(0, 3), [0, WEAPON.fireIntervalTicks, 2 * WEAPON.fireIntervalTicks]);
+});
+
+test("탄창 30발을 다 쏘면 더 나가지 않고 빈 탄창 소리가 한 번 난다", () => {
+  const g = createGame(plan);
+  const ev = hold(g, WEAPON.magSize * WEAPON.fireIntervalTicks + 60, { fire: true });
+  assert.equal(ev.filter((e) => e.type === "shot").length, WEAPON.magSize);
+  assert.equal(ev.filter((e) => e.type === "dry").length, 1);
+  assert.equal(g.weapon.ammo, 0);
+});
+
+test("재장전은 reloadTicks 가 걸리고, 그동안은 쏘지 못하며, 끝나면 30발이 된다", () => {
+  const g = createGame(plan);
+  hold(g, 5 * WEAPON.fireIntervalTicks, { fire: true });
+  assert.equal(g.weapon.ammo, WEAPON.magSize - 5);
+
+  const start = g.tick;
+  const ev = hold(g, 1, { reload: true });
+  assert.deepEqual(ev.map((e) => e.type), ["reloadStart"]);
+
+  const during = hold(g, WEAPON.reloadTicks - 1, { fire: true, reload: true });
+  assert.equal(during.filter((e) => e.type === "shot").length, 0);
+  assert.equal(during.filter((e) => e.type === "reloadStart").length, 0, "누르고 있어도 다시 시작하지 않는다");
+  assert.equal(g.weapon.ammo, WEAPON.magSize - 5);
+
+  const end = hold(g, 1, { fire: true });
+  assert.deepEqual(end.map((e) => [e.type, e.tick]), [["reloadEnd", start + WEAPON.reloadTicks], ["shot", start + WEAPON.reloadTicks]]);
+  assert.equal(g.weapon.ammo, WEAPON.magSize - 1);
+});
+
+test("탄창이 가득하면 R 을 눌러도 재장전하지 않는다", () => {
+  const g = createGame(plan);
+  assert.deepEqual(hold(g, 1, { reload: true }), []);
+});
+
+test("쏠수록 퍼짐이 커지고, 멈추면 처음으로 돌아온다", () => {
+  const g = createGame(plan);
+  const spreads = hold(g, 10 * WEAPON.fireIntervalTicks, { fire: true })
+    .filter((e) => e.type === "shot")
+    .map((e) => Math.acos(Math.min(1, e.dir[0] * 0 + e.dir[1] * 1 + e.dir[2] * 0)));
+  // 퍼짐 상한이 점점 커진다
+  assert.ok(g.weapon.spread > WEAPON.baseSpread + 5 * WEAPON.spreadPerShot);
+  // 실제 탄도 상한 안에 있다
+  spreads.forEach((a, i) => assert.ok(a <= WEAPON.baseSpread + i * WEAPON.spreadPerShot + 1e-9, `${i}번째 ${a}`));
+  hold(g, 60, {});
+  assert.equal(g.weapon.spread, WEAPON.baseSpread);
+});
+
+test("같은 seed 면 같은 판정이 나온다", () => {
+  const run = (seed) => {
+    const g = createGame(plan, seed);
+    return hold(g, 30 * WEAPON.fireIntervalTicks, { fire: true, yaw: 0.3, pitch: 0.05 })
+      .filter((e) => e.type === "shot")
+      .map((e) => e.hit.point.map((v) => v.toFixed(6)).join(","));
+  };
+  assert.deepEqual(run(7), run(7));
+  assert.notDeepEqual(run(7), run(8));
+});

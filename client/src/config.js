@@ -22,6 +22,36 @@ export const MOVE = {
   jumpHeight: 1.0, // 점프로 발이 올라가는 높이. 0.8m 상자에 올라서고 1.2m 상자는 못 넘는다.
 };
 
+// 초를 틱 수로 바꾼다. 규칙 시간은 모두 틱으로 잰다.
+const ticks = (seconds) => Math.round(seconds * TICK_RATE);
+
+export const WEAPON = {
+  magSize: 30, // 탄창
+  fireIntervalTicks: ticks(0.1), // 연사 간격 (1초에 10발)
+  reloadTicks: ticks(2.0), // 재장전에 걸리는 시간
+  damage: 34, // 몸통 한 발 피해
+  range: 200, // 탄이 닿는 거리 (m)
+  // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
+  baseSpread: 0.002, // 첫 발
+  spreadPerShot: 0.004, // 한 발 쏠 때마다 더해지는 양
+  maxSpread: 0.05, // 아무리 쏴도 이보다 커지지 않는다
+  spreadRecoverPerTick: 0.003, // 쏘지 않는 틱마다 줄어드는 양
+};
+
+export const TARGET = {
+  hp: 100,
+  respawnTicks: ticks(3.0), // 쓰러진 뒤 다시 일어나기까지
+  fallTicks: ticks(0.35), // 쓰러지거나 일어나는 동작 길이 (그림에만 쓴다)
+  // 부위별 피해 배율
+  multiplier: { head: 4, body: 1, legs: 0.75 },
+  // 부위별 판정 상자. 과녁이 바라보는 방향 기준 폭(width), 앞뒤 두께(depth), 바닥에서 높이 [아래, 위]
+  parts: {
+    legs: { width: 0.4, depth: 0.22, z: [0, 0.85] },
+    body: { width: 0.5, depth: 0.28, z: [0.85, 1.5] },
+    head: { width: 0.22, depth: 0.24, z: [1.5, 1.78] },
+  },
+};
+
 export const VIEW = {
   fov: 75, // 세로 시야각 (도)
   mouseSensitivity: 0.0022, // 마우스 1픽셀당 도는 각도
