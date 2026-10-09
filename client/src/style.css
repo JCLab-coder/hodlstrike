@@ -1,0 +1,76 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #000;
+  font-family: system-ui, sans-serif;
+}
+
+#game {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+}
+
+/* 화면 가운데 조준점: 가는 십자 네 갈래 */
+#crosshair {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background:
+    linear-gradient(#7dff7d, #7dff7d) center top / 2px 7px no-repeat,
+    linear-gradient(#7dff7d, #7dff7d) center bottom / 2px 7px no-repeat,
+    linear-gradient(#7dff7d, #7dff7d) left center / 7px 2px no-repeat,
+    linear-gradient(#7dff7d, #7dff7d) right center / 7px 2px no-repeat;
+  filter: drop-shadow(0 0 1px #000);
+}
+
+#overlay {
+  z-index: 1;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+  color: #eee;
+  cursor: pointer;
+  pointer-events: none;
+  text-align: center;
+}
+
+#overlay[hidden] {
+  display: none;
+}
+
+#overlay h1 {
+  margin: 0 0 0.5em;
+  font-size: 2.4rem;
+  letter-spacing: 0.1em;
+}
+
+#overlay ul {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: 1.2em;
+  list-style: none;
+  padding: 0;
+  line-height: 1.8;
+  color: #bbb;
+  text-align: left;
+}
+
+#overlay li {
+  display: contents;
+}
+
+#overlay b {
+  color: #fff;
+  text-align: right;
+}
