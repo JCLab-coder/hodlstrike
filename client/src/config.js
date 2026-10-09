@@ -27,6 +27,12 @@ export const ticks = (seconds) => Math.round(seconds * TICK_RATE);
 
 export const TARGET = {
   hp: 100,
+  // 방어구. 과녁마다 평면도(targets 의 vest, helmet)에서 켜고 끈다. 막는 비율은 무기의 관통력(weapons.js)이 정한다.
+  armor: {
+    vestDurability: 100, // 방탄복 내구도. 막은 피해만큼 닳고, 과녁이 다시 일어나면 다시 찬다.
+    vestParts: ["body", "arms"], // 방탄복이 막는 부위
+    helmetParts: ["head"], // 헬멧이 막는 부위 (헬멧은 닳지 않는다)
+  },
   respawnTicks: ticks(3.0), // 쓰러진 뒤 다시 일어나기까지
   fallTicks: ticks(0.35), // 쓰러지거나 일어나는 동작 길이 (그림에만 쓴다)
   // 부위별 판정 상자. 과녁이 바라보는 방향 기준 폭(width), 앞뒤 두께(depth), 바닥에서 높이 [아래, 위].

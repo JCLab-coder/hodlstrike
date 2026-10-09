@@ -5,6 +5,7 @@
 import { PLAYER } from "../config.js";
 import { weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
+import { rawDamage } from "./damage.js";
 import { createPlayer, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
@@ -50,10 +51,11 @@ export function stepGame(g, input) {
     if (hit && hit.kind === "target") {
       const def = weaponDef(g.weapon.id);
       const target = g.targets.find((t) => t.id === hit.targetId);
-      const { damage, killed } = damageTarget(target, def.damage * def.partMultiplier[hit.part], tick);
+      const raw = rawDamage(def, hit.part, hit.dist);
+      const { damage, absorbed, armor, killed } = damageTarget(target, hit.part, raw, def.armorPenetration, tick);
       g.stats.hits += 1;
       if (killed) g.stats.kills += 1;
-      events.push({ type: "hit", targetId: target.id, part: hit.part, damage, killed, hp: target.hp });
+      events.push({ type: "hit", targetId: target.id, part: hit.part, dist: hit.dist, raw, damage, absorbed, armor, killed, hp: target.hp });
     }
   }
 

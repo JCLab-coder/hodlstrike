@@ -79,7 +79,17 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
           nextFireTick: w.nextFireTick,
         },
         stats: { ...game.stats },
-        targets: game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: deg(t.yaw), hp: t.hp, down: !t.up })),
+        targets: game.targets.map((t) => ({
+          id: t.id,
+          x: t.x,
+          y: t.y,
+          yaw: deg(t.yaw),
+          hp: t.hp,
+          down: !t.up,
+          vest: t.vest,
+          helmet: t.helmet,
+          armor: t.armor,
+        })),
       };
     },
 
@@ -175,6 +185,20 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
         // 그림은 upTick 부터 fallTicks 동안 일어나는 동작을 그린다. 쓰러졌던 과녁은 그 동작이 이미 끝난 것으로 둔다.
         if (!t.up) t.upTick = game.tick - TARGET.fallTicks;
         Object.assign(t, { up: true, hp: TARGET.hp, downTick: null, lastHitTick: null });
+        if (t.vest) t.armor = TARGET.armor.vestDurability;
+      }
+    },
+
+    // 과녁에 방어구를 입히거나 벗긴다. ids 가 없으면 모두. vest, helmet 가운데 준 것만 바꾼다.
+    // 방탄복을 입히면 내구도가 가득 찬다.
+    setGear(ids, { vest, helmet } = {}) {
+      for (const t of game.targets) {
+        if (ids && !ids.includes(t.id)) continue;
+        if (vest !== undefined) {
+          t.vest = vest;
+          t.armor = vest ? TARGET.armor.vestDurability : 0;
+        }
+        if (helmet !== undefined) t.helmet = helmet;
       }
     },
 
@@ -192,7 +216,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
 function compact(ev, tick) {
   const out = { tick, type: ev.type };
   if (ev.type === "shot") out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part } : null;
-  if (ev.type === "hit") Object.assign(out, { targetId: ev.targetId, part: ev.part, damage: ev.damage, killed: ev.killed, hp: ev.hp });
+  if (ev.type === "hit") {
+    const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;
+    Object.assign(out, { targetId, part, dist, raw, damage, absorbed, armor, killed, hp });
+  }
   if (ev.type === "targetUp") out.targetId = ev.targetId;
   return out;
 }

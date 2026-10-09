@@ -16,6 +16,7 @@ export const WEAPONS = {
     magSize: 30, // 탄창
     reloadTicks: ticks(2.0), // 재장전에 걸리는 시간
     range: 200, // 탄이 닿는 거리
+    armorPenetration: 0.8, // 관통력: 방탄복이나 헬멧을 맞았을 때 뚫고 들어가는 피해 비율. 나머지(1 - 이 값)를 막는다.
     // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
     spread: {
       base: 0.002, // 첫 발
@@ -25,8 +26,8 @@ export const WEAPONS = {
     },
     // 반동 (아직 안 씀): 연사 n 번째 발마다 조준이 튀는 [좌우, 위] 각도, 쏘지 않는 틱마다 돌아오는 양. 빈 목록이면 튀지 않는다.
     recoil: { pattern: [], recoverPerTick: 0 },
-    // 거리 감소 (아직 안 씀): start 부터 end 까지 피해 배율이 1 에서 minMultiplier 로 줄어든다. 1 이면 줄지 않는다.
-    falloff: { start: 200, end: 200, minMultiplier: 1 },
+    // 거리 감소율: 10m 갈 때마다 피해가 이 비율만큼 남는다. 피해 × falloff^(거리 / 10). 1 이면 줄지 않는다.
+    falloff: 0.98,
     moveSpeedMultiplier: 1, // 들고 있을 때 이동 속도 배율 (아직 안 씀)
   },
 };

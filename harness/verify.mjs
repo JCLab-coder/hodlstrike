@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { PLAYER, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
+import { rawDamage } from "../client/src/sim/damage.js";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5199;
@@ -25,6 +26,9 @@ const HEAD_MIN_DELTA_E = 40;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 // 시작할 때 드는 총. 숫자는 무기 수치표에서 읽는다.
 const RIFLE = WEAPONS.rifle;
+// 맞은 일의 피해가 수치표대로인지: 방어구 없는 과녁에 맞은 거리의 거리 감소까지 곱한 값과 같아야 한다
+const tableDamage = (e) => rawDamage(RIFLE, e.part, e.dist);
+const nearDmg = (a, b) => Math.abs(a - b) < 1e-9;
 
 // ------------------------------------------------------------ 단계 기록
 
@@ -253,7 +257,8 @@ async function run(plainPage) {
     const r = await shootUntilDown(target.id, "body");
     const after = await state();
     bodyShots = r.shots;
-    const want = Math.ceil(TARGET.hp / (RIFLE.damage * RIFLE.partMultiplier.body));
+    const want = Math.ceil(TARGET.hp / tableDamage(r.hits[0]));
+    check("한 발 피해가 수치표대로다 (거리 감소 포함)", r.hits.every((e) => nearDmg(e.damage, tableDamage(e))), r.hits.map((e) => `${f2(e.damage)}@${f2(e.dist)}m`).join(","));
     check("쓰러졌다", r.down, r.down);
     check(`몸통 ${want}발에 쓰러졌다`, r.shots === want, `${r.shots}발`);
     check("모두 몸통에 맞았다", r.hits.length === r.shots && r.hits.every((e) => e.part === "body"), r.hits.map((e) => e.part).join(","));
@@ -297,17 +302,67 @@ async function run(plainPage) {
       await H((p) => window.__harness.aimAt(p), partPoint(t, "arms", side));
       await snap("조준");
       const r = await shootUntilDown(target.id, "arms", side);
-      const dmg = RIFLE.damage * RIFLE.partMultiplier.arms;
+      const dmg = tableDamage(r.hits[0]);
       const want = Math.ceil(TARGET.hp / dmg);
+      const bodyDmg = rawDamage(RIFLE, "body", r.hits[0].dist);
       check("쓰러졌다", r.down, r.down);
       check("모두 팔에 맞았다", r.hits.length === r.shots && r.hits.every((e) => e.part === "arms"), r.hits.map((e) => e.part).join(","));
-      check(`한 발 피해가 수치표대로 ${f2(dmg)} 다`, r.hits.every((e) => e.damage === dmg), r.hits.map((e) => f2(e.damage)).join(","));
-      check("팔은 몸통보다 덜 아프다", dmg < RIFLE.damage * RIFLE.partMultiplier.body, `팔 ${f2(dmg)}, 몸통 ${f2(RIFLE.damage)}`);
+      check(`한 발 피해가 수치표대로 ${f2(dmg)} 쯤이다 (거리 감소 포함)`, r.hits.every((e) => nearDmg(e.damage, tableDamage(e))), r.hits.map((e) => f2(e.damage)).join(","));
+      check("팔은 같은 거리 몸통보다 덜 아프다", dmg < bodyDmg, `팔 ${f2(dmg)}, 몸통 ${f2(bodyDmg)}`);
       check(`팔 ${want}발에 쓰러졌다`, r.shots === want, `${r.shots}발`);
       const hud = await readHud();
       check("헤드샷 표시와 소리가 없다", !hud.headshot && !r.sounds.includes("headshot") && r.sounds.includes("hit"), `표시 ${hud.headshot}, 소리 ${r.sounds.join(",")}`);
     });
   }
+
+  await stage(`방탄복과 헬멧 (${target.id})`, async (check, snap) => {
+    const pen = RIFLE.armorPenetration;
+    const r = await H(
+      ({ f, id, z }) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.setGear([id], { vest: true, helmet: true });
+        h.placePlayer(f);
+        h.step(60);
+        const before = h.state().targets.find((t) => t.id === id);
+        const t = before;
+        const shoot = (zz) => {
+          h.aimAt([t.x, t.y, zz]);
+          h.shoot();
+          return h.step(30).find((e) => e.type === "hit");
+        };
+        const body = shoot(z.body);
+        const afterBody = h.state().targets.find((t) => t.id === id);
+        const head = shoot(z.head);
+        return { before, body, afterBody, head, after: h.state().targets.find((t) => t.id === id) };
+      },
+      { f: front, id: target.id, z: PART_Z },
+    );
+    check("방탄복과 헬멧을 입었고 내구도가 가득이다", r.before.vest && r.before.helmet && r.before.armor === TARGET.armor.vestDurability, `내구도 ${r.before.armor}`);
+    check("몸통에 맞았다", r.body?.part === "body", r.body?.part);
+    check(`몸통 피해 = 방어구 전 피해 × 관통력 ${pen}`, nearDmg(r.body.damage, tableDamage(r.body) * pen), `${f2(tableDamage(r.body))} → ${f2(r.body.damage)}`);
+    check("막은 만큼 내구도가 줄었다", nearDmg(r.afterBody.armor, TARGET.armor.vestDurability - r.body.absorbed), `막음 ${f2(r.body.absorbed)}, 내구도 ${f2(r.afterBody.armor)}`);
+    check("체력이 몸통 피해만큼 줄었다", nearDmg(r.afterBody.hp, TARGET.hp - r.body.damage), f2(r.afterBody.hp));
+    check("머리에 맞았다", r.head?.part === "head", r.head?.part);
+    check(`머리 피해 = 방어구 전 피해 × 관통력 ${pen}`, nearDmg(r.head.damage, tableDamage(r.head) * pen), `${f2(tableDamage(r.head))} → ${f2(r.head.damage)}`);
+    check("헬멧은 내구도를 쓰지 않는다", nearDmg(r.after.armor, r.afterBody.armor), f2(r.after.armor));
+
+    // 겉모습: 입은 채로 다시 세워 찍고, 벗긴 뒤 한 번 더 찍는다
+    await H(({ f, id }) => {
+      const h = window.__harness;
+      h.reviveTargets([id]);
+      h.placePlayer(f);
+    }, { f: front, id: target.id });
+    await snap("입음");
+    await H((id) => {
+      window.__harness.setGear([id], { vest: false, helmet: false });
+      window.__harness.reviveTargets([id]);
+    }, target.id);
+    const off = (await state()).targets.find((t) => t.id === target.id);
+    await snap("벗음");
+    check("벗기면 방탄복도 헬멧도 없다", !off.vest && !off.helmet && off.armor === 0, `${off.vest}, ${off.helmet}, ${off.armor}`);
+  });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {
     // 과녁 정면 2m 앞에서 과녁 쪽으로 1.5초 달린다

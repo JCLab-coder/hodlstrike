@@ -26,8 +26,8 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
     assert.ok(s.base <= s.max, at("spread.base <= spread.max"));
     assert.ok(Array.isArray(w.recoil.pattern) && isNum(w.recoil.recoverPerTick), at("recoil"));
     for (const step of w.recoil.pattern) assert.ok(step.length === 2 && step.every(isNum), at("recoil.pattern"));
-    const f = w.falloff;
-    assert.ok(isNum(f.start) && isNum(f.end) && f.start <= f.end && isNum(f.minMultiplier), at("falloff"));
+    assert.ok(isNum(w.falloff) && w.falloff > 0 && w.falloff <= 1, at("falloff 는 0 보다 크고 1 이하"));
+    assert.ok(isNum(w.armorPenetration) && w.armorPenetration >= 0 && w.armorPenetration <= 1, at("armorPenetration 은 0 이상 1 이하"));
     assert.ok(isNum(w.moveSpeedMultiplier) && w.moveSpeedMultiplier > 0, at("moveSpeedMultiplier"));
   }
 });

@@ -2,9 +2,13 @@
 // 화면과 상관없는 순수한 계산이다. 시간은 게임 시계의 틱으로만 잰다.
 
 import { TARGET } from "../config.js";
+import { armorBlock } from "./damage.js";
 
 export function createTargets(plan) {
   return plan.targets.map((t) => ({
+    vest: t.vest === true, // 방탄복을 입었는지
+    helmet: t.helmet === true, // 헬멧을 썼는지
+    armor: t.vest === true ? TARGET.armor.vestDurability : 0, // 방탄복 내구도
     id: t.id,
     x: t.at[0],
     y: t.at[1],
@@ -50,8 +54,11 @@ export function targetColliders(targets) {
   return targets.filter((t) => t.up).map((t) => ({ cx: t.x, cy: t.y, hx, hy, yaw: t.yaw, zMin: 0, zMax }));
 }
 
-// 피해를 준다. 부위 배율은 무기마다 다르니 부르는 쪽에서 곱해 온다. 준 피해와 쓰러졌는지를 돌려준다.
-export function damageTarget(target, damage, tick) {
+// 한 발을 맞힌다. raw 는 방어구 전 피해(거리 감소와 부위 배율을 곱한 것), penetration 은 무기의 관통력.
+// 방어구가 막고 남은 만큼 체력이 준다. 준 피해, 막은 피해, 남은 내구도, 쓰러졌는지를 돌려준다.
+export function damageTarget(target, part, raw, penetration, tick) {
+  const { health: damage, absorbed, armorCost } = armorBlock(raw, part, target, penetration);
+  target.armor -= armorCost;
   target.hp = Math.max(0, target.hp - damage);
   target.lastHitTick = tick;
   const killed = target.hp === 0;
@@ -59,7 +66,7 @@ export function damageTarget(target, damage, tick) {
     target.up = false;
     target.downTick = tick;
   }
-  return { damage, killed };
+  return { damage, absorbed, armor: target.armor, killed };
 }
 
 // 쓰러진 지 respawnTicks 가 지난 과녁을 일으킨다. 일어난 과녁의 id 목록을 돌려준다.
@@ -69,6 +76,7 @@ export function stepTargets(targets, tick) {
     if (!t.up && tick - t.downTick >= TARGET.respawnTicks) {
       t.up = true;
       t.hp = TARGET.hp;
+      if (t.vest) t.armor = TARGET.armor.vestDurability;
       t.upTick = tick;
       risen.push(t.id);
     }

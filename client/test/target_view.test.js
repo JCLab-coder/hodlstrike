@@ -49,7 +49,7 @@ test("서 있는 과녁 그림은 부위마다 판정 상자와 같은 자리, �
   targets.forEach((t, i) => {
     const drawn = new Map();
     scene.children[i].traverse((o) => {
-      if (!o.isMesh) return;
+      if (!o.isMesh || o.userData.gear) return; // 방어구는 판정 상자가 아니다
       const key = `${o.userData.part}${o.userData.side}`;
       drawn.set(key, meshBounds(o, drawn.get(key)));
     });
@@ -64,4 +64,24 @@ test("서 있는 과녁 그림은 부위마다 판정 상자와 같은 자리, �
       }
     }
   });
+});
+
+test("방탄복과 헬멧은 입은 과녁에만 보이고, 벗기면 다음 그림에서 사라진다", () => {
+  const scene = new THREE.Scene();
+  const targets = createTargets(plan);
+  const update = createTargetViews(scene, targets);
+  const gearOf = (i) => {
+    const out = {};
+    scene.children[i].traverse((o) => {
+      if (o.userData.gear) out[o.userData.gear] = o.visible && o.parent.visible;
+    });
+    return out;
+  };
+  targets.forEach((t, i) => assert.deepEqual(gearOf(i), { vest: t.vest, helmet: t.helmet }, t.id));
+
+  const i = targets.findIndex((t) => t.vest && t.helmet);
+  assert.ok(i >= 0, "방탄복과 헬멧을 다 입은 과녁이 평면도에 있다");
+  Object.assign(targets[i], { vest: false, helmet: false });
+  update(0);
+  assert.deepEqual(gearOf(i), { vest: false, helmet: false });
 });
