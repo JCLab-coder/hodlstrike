@@ -1,0 +1,180 @@
+// 하네스용 확인 통로. AI 가 실제 브라우저에서 게임을 돌려 보고 확인할 때 쓴다 (docs/하네스.md).
+// 개발 서버에서 주소에 ?harness=1 을 붙였을 때만 main.js 가 불러온다. 배포 빌드에는 들어가지 않는다.
+// window.__harness 로 연다. 각도는 도 단위이고, 평면도와 같이 yaw 0 은 북쪽, 위에서 보아 시계 반대 방향이다.
+
+import { PLAYER, TARGET, WEAPON } from "./config.js";
+import { createWeapon } from "./sim/weapon.js";
+
+const deg = (rad) => (rad * 180) / Math.PI;
+const rad = (d) => (d * Math.PI) / 180;
+
+// 하네스가 누를 수 있는 입력 이름. input.js 의 상태 이름과 같다.
+const BUTTONS = ["forward", "back", "left", "right", "walk", "jump", "reload", "fire"];
+const LOG_SIZE = 500;
+
+// game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
+// control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행
+export function installHarness({ game, input, prev, control, runTick, overlay }) {
+  // 이름마다 이 틱 전까지 누르고 있는다
+  const holds = new Map();
+  const log = [];
+
+  control.beforeTick = (tick) => {
+    for (const [name, until] of holds) {
+      input[name] = tick < until;
+      if (tick >= until) holds.delete(name);
+    }
+  };
+  control.afterTick = (events, tick) => {
+    for (const ev of events) {
+      log.push(compact(ev, tick));
+      if (log.length > LOG_SIZE) log.shift();
+    }
+  };
+
+  // 마우스 잠금을 걸지 않으니 안내 화면은 처음부터 치운다
+  overlay.hidden = true;
+
+  const api = {
+    version: 1,
+
+    // ---------------------------------------------------- 1) 상태 읽기
+
+    state() {
+      const p = game.player;
+      const w = game.weapon;
+      return {
+        tick: game.tick,
+        paused: control.paused,
+        player: {
+          x: p.x,
+          y: p.y,
+          z: p.z,
+          vx: p.vx,
+          vy: p.vy,
+          vz: p.vz,
+          grounded: p.grounded,
+          yaw: deg(p.yaw),
+          pitch: deg(p.pitch),
+          eyeZ: p.z + PLAYER.eyeHeight,
+        },
+        weapon: {
+          ammo: w.ammo,
+          magSize: WEAPON.magSize,
+          reloading: w.reloadEndTick !== null,
+          reloadEndTick: w.reloadEndTick,
+          nextFireTick: w.nextFireTick,
+        },
+        stats: { ...game.stats },
+        targets: game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: deg(t.yaw), hp: t.hp, down: !t.up })),
+      };
+    },
+
+    // 최근에 일어난 일 (쏨, 맞힘, 재장전 등). since 를 주면 그 틱부터.
+    events(since = 0) {
+      return log.filter((e) => e.tick >= since);
+    },
+
+    // ---------------------------------------------------- 2) 입력 넣기 (마우스 잠금 없이)
+
+    // 시점을 각도로 정한다
+    look(yaw, pitch = 0) {
+      input.yaw = rad(yaw);
+      input.pitch = Math.max(-rad(89), Math.min(rad(89), rad(pitch)));
+      return { yaw, pitch };
+    },
+
+    // 눈에서 평면도 좌표의 한 점 [x, y, z] 를 보도록 시점을 정한다
+    aimAt([x, y, z]) {
+      const p = game.player;
+      const dx = x - p.x;
+      const dy = y - p.y;
+      const dz = z - (p.z + PLAYER.eyeHeight);
+      return api.look(deg(Math.atan2(-dx, dy)), deg(Math.atan2(dz, Math.hypot(dx, dy))));
+    },
+
+    // 이름들을 지금부터 ticks 틱 동안 누르고 있는다. ticks 가 0 이면 바로 뗀다.
+    hold(names, ticks) {
+      for (const name of [names].flat()) {
+        if (!BUTTONS.includes(name)) throw new Error(`모르는 입력: ${name}`);
+        holds.set(name, game.tick + ticks);
+        input[name] = ticks > 0;
+      }
+    },
+
+    // 누르고 있는 것을 모두 뗀다
+    releaseAll() {
+      holds.clear();
+      for (const name of BUTTONS) input[name] = false;
+      input.fireQueued = false;
+    },
+
+    // 방아쇠를 한 번 당긴다. 다음 틱에 쏠 수 있으면 한 발 나간다.
+    shoot() {
+      input.fireQueued = true;
+    },
+
+    // ---------------------------------------------------- 3) 게임 시계
+
+    pause() {
+      control.paused = true;
+    },
+
+    resume() {
+      control.paused = false;
+    },
+
+    // n 틱을 바로 진행하고, 그동안 일어난 일을 돌려준다. 멈춘 채로 쓴다.
+    step(n = 1) {
+      const from = game.tick;
+      for (let i = 0; i < n; i++) runTick();
+      return api.events(from);
+    },
+
+    // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
+    frame() {
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    },
+
+    // ---------------------------------------------------- 4) 장면 준비
+
+    // 플레이어를 자리와 방향에 둔다. 속도는 0 이 되고 누르던 것은 모두 뗀다.
+    placePlayer({ x, y, z = 0, yaw = 0, pitch = 0 }) {
+      const p = game.player;
+      Object.assign(p, { x, y, z, vx: 0, vy: 0, vz: 0 });
+      p.grounded = z === 0;
+      api.releaseAll();
+      api.look(yaw, pitch);
+      p.yaw = input.yaw;
+      p.pitch = input.pitch;
+      Object.assign(prev, { x, y, z });
+    },
+
+    // 과녁을 되살린다. ids 가 없으면 모두. 일어나는 동작 없이 바로 서 있는 모습이 된다.
+    reviveTargets(ids) {
+      for (const t of game.targets) {
+        if (ids && !ids.includes(t.id)) continue;
+        // 그림은 upTick 부터 fallTicks 동안 일어나는 동작을 그린다. 쓰러졌던 과녁은 그 동작이 이미 끝난 것으로 둔다.
+        if (!t.up) t.upTick = game.tick - TARGET.fallTicks;
+        Object.assign(t, { up: true, hp: TARGET.hp, downTick: null, lastHitTick: null });
+      }
+    },
+
+    // 총을 처음 상태(탄창 가득, 퍼짐 최소)로 되돌린다
+    resetWeapon() {
+      Object.assign(game.weapon, createWeapon());
+    },
+  };
+
+  window.__harness = api;
+  return api;
+}
+
+// 일을 기록하기 좋게 줄인다. 반직선 방향 같은 큰 값은 뺀다.
+function compact(ev, tick) {
+  const out = { tick, type: ev.type };
+  if (ev.type === "shot") out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part } : null;
+  if (ev.type === "hit") Object.assign(out, { targetId: ev.targetId, part: ev.part, damage: ev.damage, killed: ev.killed, hp: ev.hp });
+  if (ev.type === "targetUp") out.targetId = ev.targetId;
+  return out;
+}

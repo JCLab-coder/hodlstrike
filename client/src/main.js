@@ -102,6 +102,8 @@ const game = createGame(plan, 1);
 const player = game.player;
 const prev = { x: player.x, y: player.y, z: player.z };
 const clock = createClock();
+// 게임 시계 손잡이. 하네스가 시계를 멈추고 틱을 직접 넘길 때 쓴다 (평소에는 그대로 둔다).
+const control = { paused: false, beforeTick: null, afterTick: null };
 
 const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
@@ -184,16 +186,28 @@ resize();
 
 // ------------------------------------------------------------ 돌리기
 
+// 게임을 한 틱 진행한다
+function runTick() {
+  prev.x = player.x;
+  prev.y = player.y;
+  prev.z = player.z;
+  const tick = game.tick;
+  control.beforeTick?.(tick);
+  const events = stepGame(game, { ...input, fire: input.fire || input.fireQueued });
+  input.fireQueued = false;
+  for (const ev of events) handleEvent(ev, tick);
+  control.afterTick?.(events, tick);
+}
+
 function frame(nowMs) {
-  const alpha = advanceClock(clock, nowMs, () => {
-    prev.x = player.x;
-    prev.y = player.y;
-    prev.z = player.z;
-    const tick = game.tick;
-    const events = stepGame(game, { ...input, fire: input.fire || input.fireQueued });
-    input.fireQueued = false;
-    for (const ev of events) handleEvent(ev, tick);
-  });
+  let alpha = 1;
+  if (control.paused) {
+    // 멈춘 동안 흐른 실제 시간은 버린다. 다시 풀었을 때 밀린 틱을 몰아 돌리지 않는다.
+    clock.last = nowMs;
+    clock.carry = 0;
+  } else {
+    alpha = advanceClock(clock, nowMs, runTick);
+  }
   const tickNow = game.tick - 1 + alpha;
 
   // 두 틱 사이를 이어 그려 부드럽게 보이게 한다
@@ -222,6 +236,12 @@ loadAssets()
   .then(() => {
     status.textContent = "화면을 클릭하면 시작합니다";
     requestAnimationFrame(frame);
+    // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
+    if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
+      return import("./harness.js").then(({ installHarness }) =>
+        installHarness({ game, input, prev, control, runTick, overlay }),
+      );
+    }
   })
   .catch((err) => {
     status.textContent = "재료를 불러오지 못했습니다";
