@@ -4,7 +4,6 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
-import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { Sky } from "three/addons/objects/Sky.js";
 
 import plan from "../../maps/map_block.json";
@@ -29,6 +28,7 @@ import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
 import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
+import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
 import { createTargetViews } from "./view/targets.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
@@ -152,6 +152,8 @@ const input = createInput(canvas, player.yaw, (locked) => {
 });
 
 let effects = null;
+let viewmodels = null;
+const vm = createViewmodelState(); // 1인칭 손 동작을 고르는 데 쓰는 마지막 일들
 let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
@@ -172,40 +174,20 @@ async function loadAssets() {
   });
   scene.add(map.scene);
 
-  // 무기마다 1인칭 묶음: 카메라 기준 viewOffset 자리에 무기(viewRoll, viewTilt, viewYaw 만큼 돌림)와 그 무기를 쥔 손.
-  // 손 파일(blender/arms_v1.py)은 원점이 눈이고, 무기마다 쥔 자세 hold_<id> 를 동작으로 가진다.
-  // 손을 묶음 안에 눈 자리(-viewOffset)로 두어, 반동과 재장전으로 묶음이 움직이면 손도 같이 움직인다.
-  const views = {};
+  // 무기마다 1인칭 묶음: 그 무기를 쥔 손(원점이 눈)과 무기. 손 파일의 동작이 손과 무기, 부품을 함께 움직인다
+  // (client/src/view/viewmodel.js, blender/arms_v1.py).
+  const gunsById = {};
+  const rootNames = {};
   const thrown = {}; // 던진 수류탄 모양 (맵 장면에 복제해 쓴다)
   WEAPON_ORDER.forEach((id, i) => {
     const root = guns[i].scene.getObjectByName(WEAPON_MODELS[id].root);
     if (!root) throw new Error(`${id} 모양 파일에 ${WEAPON_MODELS[id].root} 가 없다`);
-    const view = new THREE.Group();
-    view.name = `view_${id}`;
-    view.position.fromArray(root.userData.viewOffset);
-    const pivot = new THREE.Group();
-    // 앞뒤 축으로 viewRoll 만큼 비틀고(윗면이 오른쪽), 앞을 viewTilt 만큼 들고, 총구를 viewYaw 만큼 돌린다.
-    // blender/arms_v1.py 가 손을 같은 순서(Blender Rz·Rx·Ry)로 맞춘다. three.js 의 z 축은 뒤를 보므로 roll 은 부호를 바꾼다.
-    const deg = THREE.MathUtils.degToRad;
-    pivot.rotation.set(deg(root.userData.viewTilt ?? 0), deg(root.userData.viewYaw ?? 0), -deg(root.userData.viewRoll ?? 0), "YXZ");
-    pivot.add(guns[i].scene);
-    view.add(pivot);
-    const hands = cloneSkinned(arms.scene);
-    hands.position.fromArray(root.userData.viewOffset).negate();
-    const clip = arms.animations.find((a) => a.name === `hold_${id}`);
-    if (!clip) throw new Error(`손 파일에 hold_${id} 자세가 없다`);
-    const mixer = new THREE.AnimationMixer(hands);
-    mixer.clipAction(clip).play();
-    mixer.update(0);
-    hands.traverse((o) => {
-      if (o.isMesh) o.frustumCulled = false; // 뼈로 움직인 손은 처음 상자와 자리가 달라 잘못 잘릴 수 있다
-    });
-    view.add(hands);
-    view.userData.item = guns[i].scene; // 손에 든 물건만 (던지는 동안 수류탄만 숨긴다)
-    viewScene.add(view);
-    views[id] = view;
+    gunsById[id] = guns[i];
+    rootNames[id] = WEAPON_MODELS[id].root;
     if (weaponDef(id).kind === "grenade") thrown[id] = root;
   });
+  viewmodels = createViewmodels(viewScene, arms, gunsById, rootNames);
+  const views = Object.fromEntries(Object.entries(viewmodels.views).map(([id, v]) => [id, v.view]));
   effects = createEffects(scene, views);
   grenadeViews = createGrenadeViews(scene, thrown);
 }
@@ -214,18 +196,19 @@ async function loadAssets() {
 function handleEvent(ev, tick) {
   switch (ev.type) {
     case "shot":
+      noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       effects.onShot(ev, tick);
       sounds.shot(ev.weapon);
       break;
     case "swing":
-      effects.onSwing(ev, tick);
+      noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.swing(ev.hit?.kind ?? null);
       break;
     case "draw":
       sounds.draw();
       break;
     case "throw":
-      effects.onThrow(ev, tick);
+      noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.throw();
       break;
     case "bounce":
@@ -258,13 +241,8 @@ function handleEvent(ev, tick) {
       sounds.scope(ev.scoped);
       break;
     case "dry":
+      noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.dry();
-      break;
-    case "reloadStart":
-      sounds.reloadStart(weaponDef(game.weapon.id).reloadTicks * TICK_SECONDS);
-      break;
-    case "reloadEnd":
-      sounds.reloadEnd();
       break;
     case "hit":
       if (ev.part === "head") {
@@ -375,6 +353,8 @@ function runTick() {
   input.wheelQueued = 0;
   input.cycleGrenadeQueued = false;
   for (const ev of events) handleEvent(ev, tick);
+  // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
+  for (const cue of soundCues(vm, game.weapon, tick, viewmodels.anim.sounds)) sounds[cue]?.();
   control.afterTick?.(events, tick);
 }
 
@@ -408,6 +388,7 @@ function frame(nowMs) {
 
   updateTargets(tickNow);
   grenadeViews.update(tickNow, game);
+  viewmodels.update(vm, game.weapon, tickNow);
   effects.update(tickNow, game.weapon);
   updateHud(tickNow);
 
@@ -426,7 +407,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon) }),
       );
     }
   })

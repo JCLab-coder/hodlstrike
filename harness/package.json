@@ -8,7 +8,8 @@
     "playthrough": "node playthrough.mjs",
     "spray": "node spray.mjs",
     "art": "node art.mjs",
-    "viewmodels": "node viewmodels.mjs"
+    "viewmodels": "node viewmodels.mjs",
+    "actions": "node actions.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

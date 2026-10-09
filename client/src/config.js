@@ -102,3 +102,10 @@ export const VIEW = {
   mouseSensitivity: 0.0022, // 마우스 1픽셀당 도는 각도
   pitchLimit: Math.PI / 2 - 0.01, // 위아래로 고개를 드는 한계
 };
+
+// 1인칭 손 동작 (client/src/view/viewmodel.js, 동작 모양은 blender/arms_actions.py). 시간은 틱.
+// 꺼내기, 장전, 쏘기, 휘두르기, 던지기의 길이는 무기 수치표의 drawTicks, reloadTicks, fireIntervalTicks 를 쓴다.
+export const VIEWMODEL = {
+  dryTicks: ticks(0.25), // 빈 탄창으로 방아쇠를 당기는 동작 (수치표에 시간이 없다)
+  fadeTicks: 3, // 같은 무기에서 동작이 바뀔 때 앞 자세에서 섞어 넘어가는 틱 수
+};

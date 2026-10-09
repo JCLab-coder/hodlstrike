@@ -4,3 +4,4 @@ harness-output/
 .claude/settings.local.json
 .claude/unit-tests-state.json
 *.blend1
+__pycache__/

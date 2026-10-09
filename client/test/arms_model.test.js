@@ -15,9 +15,38 @@ function glbJson(file) {
 
 const arms = glbJson("arms_v1.glb");
 
-test("무기마다 쥔 자세 동작이 하나씩 있다", () => {
+// 무기 종류마다 있어야 하는 동작 (client/src/view/viewmodel.js 가 고른다)
+const ACTIONS_OF_KIND = {
+  gun: ["hold", "draw", "fire", "dry", "reload", "reloadEmpty"],
+  melee: ["hold", "draw", "swing"],
+  grenade: ["hold", "draw", "throw"],
+};
+
+test("무기마다 손에 든 자세와 종류에 맞는 동작이 다 있다", () => {
   const names = arms.animations.map((a) => a.name).sort();
-  assert.deepEqual(names, Object.keys(WEAPONS).map((id) => `hold_${id}`).sort());
+  const expected = Object.entries(WEAPONS).flatMap(([id, def]) => ACTIONS_OF_KIND[def.kind].map((n) => `${n}_${id}`)).sort();
+  assert.deepEqual(names, expected);
+});
+
+test("무기와 부품을 따라 놓을 보조 뼈가 있다", () => {
+  const names = new Set(arms.nodes.map((n) => n.name));
+  for (const b of ["w_root", "w_mag", "w_bolt", "w_trigger", "w_lever", "w_pin"]) assert.ok(names.has(b), b);
+});
+
+test("동작 소리의 진행도가 0 과 1 사이이고, 빈 탄창 장전에만 노리쇠 소리가 있다", () => {
+  const rig = arms.nodes.find((n) => n.extras?.hodl_kind === "arms");
+  const sounds = rig.extras.anim_sounds;
+  for (const [clip, cues] of Object.entries(sounds)) {
+    for (const [name, t] of Object.entries(cues)) assert.ok(t > 0 && t < 1, `${clip} ${name} ${t}`);
+  }
+  for (const [id, def] of Object.entries(WEAPONS)) {
+    if (def.kind !== "gun") continue;
+    const r = sounds[`reload_${id}`], e = sounds[`reloadEmpty_${id}`];
+    assert.ok(r.magOut < r.magIn, `${id} 장전: 빼고 끼운다`);
+    assert.ok(e.magOut < e.magIn, `${id} 빈 탄창 장전: 빼고 끼운다`);
+    assert.ok(!("bolt" in r) && !("boltOpen" in r), `${id} 장전에는 노리쇠가 없다`);
+    assert.ok(("bolt" in e || "boltOpen" in e) && (e.bolt ?? e.boltOpen) > e.magIn, `${id} 빈 탄창 장전은 끼운 뒤 노리쇠`);
+  }
 });
 
 test("뼈대로 움직이는 손 메시 하나와 두 손의 뼈가 있다", () => {
@@ -31,11 +60,18 @@ test("뼈대로 움직이는 손 메시 하나와 두 손의 뼈가 있다", () 
   }
 });
 
-test("쥔 자세마다 모든 뼈의 자리와 회전이 정해져 있다 (자세를 바꿀 때 앞 자세가 남지 않는다)", () => {
-  const joints = arms.skins[0].joints;
+test("동작마다 손, 아래팔, 위팔과 무기 자리(w_root)는 적혀 있다. 적히지 않은 뼈는 쉬는 자세 그대로다", () => {
+  // 손 파일은 동작 내내 쉬는 자세인 칸을 적지 않는다(blender/arms_v1.py 의 make_linear). three.js 는 동작에 칸이 없는
+  // 뼈를 쉬는 자세로 두므로, 자세를 바꿀 때 앞 자세가 남지 않는다.
+  const id = (name) => arms.nodes.findIndex((n) => n.name === name);
   for (const a of arms.animations) {
     const rotated = new Set(a.channels.filter((c) => c.target.path === "rotation").map((c) => c.target.node));
-    for (const j of joints) assert.ok(rotated.has(j), `${a.name} 의 ${arms.nodes[j].name} 회전`);
+    for (const side of ["R", "L"]) for (const b of ["hand", "forearm", "upper_arm"]) assert.ok(rotated.has(id(`${b}.${side}`)), `${a.name} ${b}.${side}`);
+    assert.ok(a.channels.some((c) => c.target.node === id("w_root") && c.target.path === "translation"), `${a.name} w_root`);
+  }
+  // 손바닥 뼈와 원본의 IK 도우미 뼈는 어느 동작에서도 움직이지 않는다 (쉬는 자세)
+  for (const a of arms.animations) {
+    for (const c of a.channels) assert.ok(!/^(palm\.|handIK|elbowIK)/.test(arms.nodes[c.target.node].name), `${a.name} ${arms.nodes[c.target.node].name}`);
   }
 });
 

@@ -161,19 +161,41 @@ export const sounds = {
     if (!ctx) return;
     click(0, 3200, 0.4);
   },
-  // 재장전: 탄창 빼기 → (seconds 의 절반쯤) 탄창 끼우기
-  reloadStart(seconds) {
+  // 손 동작 소리: 손 동작이 그 진행도에 닿는 틱에 낸다 (view/viewmodel.js, 진행도는 blender/arms_actions.py)
+  // 탄창 빼기: 걸쇠 '딸깍'과 미끄러지는 소리
+  magOut() {
     if (!ctx) return;
     click(0, 1800);
     burst({ at: 0.02, type: "bandpass", freq: 2500, sweepTo: 1200, q: 3, gain: 0.15, attack: 0.01, decay: 0.12 });
-    click(seconds * 0.55, 1400, 0.6);
-    click(seconds * 0.55 + 0.05, 2200, 0.5);
   },
-  // 재장전 끝: 노리쇠를 당겼다 놓는 소리
-  reloadEnd() {
+  // 탄창 끼우기: 두 번의 '철컥'
+  magIn() {
+    if (!ctx) return;
+    click(0, 1400, 0.6);
+    click(0.05, 2200, 0.5);
+  },
+  // 노리쇠(장전 손잡이, 슬라이드)를 당겼다 놓기
+  bolt() {
     if (!ctx) return;
     burst({ type: "bandpass", freq: 1600, sweepTo: 3000, q: 4, gain: 0.25, attack: 0.01, decay: 0.08 });
     click(0.1, 2600, 0.6);
+  },
+  // 손으로 돌리는 노리쇠 열기와 닫기 (저격총)
+  boltOpen() {
+    if (!ctx) return;
+    click(0, 1300, 0.5);
+    burst({ at: 0.03, type: "bandpass", freq: 1400, sweepTo: 2600, q: 4, gain: 0.2, attack: 0.01, decay: 0.07 });
+  },
+  boltClose() {
+    if (!ctx) return;
+    burst({ type: "bandpass", freq: 2600, sweepTo: 1500, q: 4, gain: 0.2, attack: 0.01, decay: 0.06 });
+    click(0.06, 2100, 0.6);
+  },
+  // 안전핀 뽑기: 가는 쇳소리 '칭'
+  pin() {
+    if (!ctx) return;
+    tone({ freq: 3400, gain: 0.06, decay: 0.12 });
+    click(0, 4200, 0.3);
   },
   // 과녁(머리 말고)을 맞혔을 때 짧은 '틱'
   hit(killed) {

@@ -20,7 +20,10 @@
      닿는 앞당김을 찾는다. 두 뼈 IK 를 직접 풀어 팔꿈치를 아래 바깥으로 둔다.
    - 손가락: 마디마다 그 마디가 무기 겉면(장갑 두께 8mm)에 닿을 때까지 3도씩 굽힌다. 엄지도 같다.
    - 확인: 손바닥이 무기에서 떠 있지 않은지, 깊이 파묻히지 않았는지, 몇 손가락이 닿았는지 잰다.
-6. assets/arms_v1.glb (뼈대, 메시, 동작 일곱), assets/arms_v1.blend 로 낸다.
+6. 동작 (blender/arms_actions.py 의 열쇠 자세): 꺼내기, 쏘기, 빈 탄창 당김, 장전, 빈 탄창 장전, 칼 휘두르기,
+   수류탄 던지기. 손, 무기, 부품을 보조 뼈(w_root, w_mag, w_bolt, w_trigger, w_lever, w_pin)로 함께 굽는다.
+   열쇠 자세 사이를 촘촘히 짚으며 짚는 곳마다 IK 를 다시 풀고, 손가락은 열쇠 자세마다 굽힌 것을 섞는다.
+7. assets/arms_v1.glb (뼈대, 메시, 손에 든 자세와 동작), assets/arms_v1.blend 로 낸다.
    harness-output/arms_v1/<id>_eye.png (눈에서 본 모습), <id>_side.png (오른쪽 옆) 을 그린다.
 
 실행 (weapons_v1.py 를 먼저 돌려 둔다):
@@ -143,9 +146,31 @@ def load_source():
     rig.data.name = "arms_v1_rig"
     mesh.name = "arms_v1_mesh"
     mesh.data.name = "arms_v1_mesh"
+    add_weapon_bones(rig)
     for pb in rig.pose.bones:
         pb.rotation_mode = "QUATERNION"
     return rig, mesh
+
+
+WEAPON_BONES = ("w_mag", "w_bolt", "w_trigger", "w_lever", "w_pin")
+
+
+def add_weapon_bones(rig):
+    """무기와 부품의 움직임을 동작에 함께 굽는 보조 뼈. 살에는 붙지 않는다(변형 안 함).
+    w_root 의 자세가 눈 좌표의 무기 자리(맨 위 물체), w_<부품> 은 w_root 에 대한 부품의 옮김과 돌림이다.
+    쉬는 자세가 원점에서 +y 를 보는 단위 행렬이라, 뼈 행렬이 곧 물체 행렬이다."""
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    root = eb.new("w_root")
+    root.head, root.tail, root.roll = (0, 0, 0), (0, 0.05, 0), 0.0
+    root.use_deform = False
+    for name in WEAPON_BONES:
+        b = eb.new(name)
+        b.head, b.tail, b.roll = (0, 0, 0), (0, 0.05, 0), 0.0
+        b.parent = root
+        b.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
 
 
 # ---------------------------------------------------------------- 팔 늘이기
@@ -772,6 +797,39 @@ def pose_for(rig, mesh, frames, weapon_id):
     return root, objs, info
 
 
+REST_VALUE = {"location": (0, 0, 0), "rotation_quaternion": (1, 0, 0, 0), "scale": (1, 1, 1)}
+
+
+def make_linear(act):
+    """동작의 모든 열쇠를 직선 보간으로 하고, 처음부터 끝까지 쉬는 자세 값인 칸은 지운다.
+    게임(three.js)은 동작에 칸이 없는 뼈를 쉬는 자세로 두므로 모습은 같고, 손 파일이 작아진다 (화풍 기준 1MB).
+    (Blender 5 의 층, 띠, 채널 묶음을 따라간다)"""
+    for layer in act.layers:
+        for strip in layer.strips:
+            for cb in strip.channelbags:
+                groups = {}
+                for fc in cb.fcurves:
+                    for kp in fc.keyframe_points:
+                        kp.interpolation = "LINEAR"
+                    groups.setdefault(fc.data_path, []).append(fc)
+                for path, fcs in groups.items():
+                    prop = path.rsplit(".", 1)[-1]
+                    rest = REST_VALUE.get(prop)
+                    if rest and all(abs(kp.co[1] - rest[fc.array_index]) < 1e-6 for fc in fcs for kp in fc.keyframe_points):
+                        for fc in fcs:
+                            cb.fcurves.remove(fc)
+
+
+def keyed_paths(name):
+    """뼈마다 동작에 적을 값. 손가락과 손바닥 뼈는 돌기만 하고, 크기는 숨김에 쓰는 w_root, w_pin 만 바뀐다.
+    바뀌지 않는 값을 적지 않아 손 파일이 화풍 기준(1MB) 안에 든다. 손에 든 자세(hold)는 모든 값을 적는다."""
+    if name.startswith(("f_", "thumb.", "palm.")):
+        return ("rotation_quaternion",)
+    if name in ("w_root", "w_pin"):
+        return ("location", "rotation_quaternion", "scale")
+    return ("location", "rotation_quaternion")
+
+
 def bake(rig, weapon_id):
     act = bpy.data.actions.new(f"hold_{weapon_id}")
     rig.animation_data_create()
@@ -779,9 +837,232 @@ def bake(rig, weapon_id):
     for pb in rig.pose.bones:
         for path in ("location", "rotation_quaternion", "scale"):
             pb.keyframe_insert(path, frame=1)
+    make_linear(act)
     act.use_fake_user = True
     rig.animation_data.action = None
     return act
+
+
+# ---------------------------------------------------------------- 동작 (blender/arms_actions.py 의 열쇠 자세)
+
+import importlib.util as _ilu  # noqa: E402
+
+_spec = _ilu.spec_from_file_location("arms_actions", project_path("blender", "arms_actions.py"))
+ACT = _ilu.module_from_spec(_spec)
+_spec.loader.exec_module(ACT)
+
+# 손이 잡는 곳마다 손바닥 가운데 자리와 방향 (부품 물체 좌표): (부품 이름 앞부분, 손바닥 점, p, t)
+MODE_FRAMES = {
+    "rifle": {"L": {"mag": ("magazine", (-0.017, 0.01, -0.08), (1, 0, 0), (0, 0, 1)),
+                    "bolt": ("bolt", (-0.03, 0.0, 0.03), (0, 0, -1), (0, -1, 0))}},
+    "sniper": {"L": {"mag": ("magazine", (-0.019, 0.0, -0.025), (1, 0, 0), (0, 0, 1))},
+               "R": {"bolt": ("bolt", (0.085, -0.004, -0.026), (-1, 0, 0), (0, 0, 1))}},
+    "pistol": {"L": {"mag": ("magazine", (-0.017, -0.015, -0.05), (1, 0, 0), (0, 0, 1)),
+                     "bolt": ("bolt", (0.0, -0.08, 0.03), (0, 0, -1), (0, -1, 0))}},
+}
+for _g in ("frag", "flash", "smoke"):
+    MODE_FRAMES[_g] = {"L": {"pin": ("pin", (0.05, 0.0, 0.0), (-1, 0, 0), (0, 0, 1))}}
+# 손에서부터 팔을 놓을 때 왼손이 쉬는 자리 (눈 좌표, 화면 아래 밖)
+REST_EYE = {"L": Vector((-0.2, 0.3, -0.55)), "R": Vector((0.3, 0.25, -0.55))}
+# 잡는 곳마다 따로 둔 팔 방향 (손에서부터 놓을 때). 노리쇠를 잡는 왼팔은 덮개용 방향(아래 뒤)으로 두면 아래팔이
+# 눈 앞으로 와 화면을 덮으므로, 왼쪽 아래에서 들어온다. 없는 곳은 무기의 ARMS_FROM_HANDS 를 쓴다.
+ARM_BY_MODE = {
+    ("L", "bolt"): {"bend": 45, "toward": (-0.75, -0.25, -0.6), "upper": (-0.4, -0.5, -0.75)},
+    ("R", "bolt"): {"bend": 45, "toward": (0.6, -0.35, -0.72), "upper": (0.5, -0.5, -0.7)},
+}
+# 수류탄 왼손은 안전핀을 뽑으러 오른쪽까지 오므로 손에서부터 팔을 놓는다 (어깨는 화면 밖)
+GRENADE_LEFT_ARM = {"bend": 70, "toward": (-0.3, -0.5, -0.8), "upper": (-0.35, -0.55, -0.75)}
+HIDDEN = 1e-4  # 숨긴 물건의 뼈 크기 (게임은 0.5 보다 작으면 숨긴다)
+
+
+def to_blender(v3):
+    """three.js 좌표 (x, y 위, z 뒤) -> Blender (x, -z, y)"""
+    x, y, z = v3
+    return Vector((x, -z, y))
+
+
+class WeaponPose:
+    """불러온 무기를 열쇠 자세 값대로 놓는다. 무기 자리와 부품의 옮김, 돌림을 보조 뼈 값으로도 돌려준다."""
+
+    def __init__(self, weapon_id, root, objs):
+        self.id = weapon_id
+        self.root = root
+        self.hold = root.matrix_world.copy()
+        self.parts = {}
+        for o in objs:
+            for key in ("magazine", "bolt", "trigger", "lever", "pin"):
+                if o.name.startswith(key + "_"):
+                    o.rotation_mode = "QUATERNION"
+                    self.parts[key] = {"obj": o, "loc": o.location.copy(),
+                                       "travel": to_blender(o["travel"]) if "travel" in o else Vector(),
+                                       "turn": math.radians(o.get("turn", 0.0))}
+
+    def part_delta(self, key, v):
+        """부품 key 를 값 v 만큼 움직인 (옮김, 돌림)"""
+        p = self.parts[key]
+        if key in ("trigger", "lever"):
+            return Vector(), Quaternion(Vector((1, 0, 0)), p["turn"] * v)
+        if key == "bolt" and self.id == "sniper":
+            turn = Quaternion(Vector((0, 1, 0)), p["turn"] * min(v, 1.0))
+            return p["travel"] * max(0.0, v - 1.0), turn
+        return p["travel"] * v, Quaternion()
+
+    def apply(self, s):
+        """열쇠 자세 표본 s 대로 무기와 부품을 놓는다"""
+        rx, ry, rz = (math.radians(a) for a in s["rot"])
+        extra = Matrix.Rotation(rz, 4, "Z") @ Matrix.Rotation(rx, 4, "X") @ Matrix.Rotation(ry, 4, "Y")
+        self.matrix = Matrix.Translation(Vector(s["pos"])) @ self.hold @ extra
+        self.root.matrix_world = self.matrix
+        self.deltas = {}
+        for key, p in self.parts.items():
+            value = {"magazine": s["mag"], "bolt": s["bolt"], "trigger": s["trigger"], "lever": s["lever"], "pin": s["pin"]}[key]
+            d, q = self.part_delta(key, value)
+            p["obj"].location = p["loc"] + d
+            p["obj"].rotation_quaternion = q
+            self.deltas[key] = (d, q)
+        self.hidden = s["hide"]
+        self.pin_hidden = s["pin_hide"]
+        bpy.context.view_layer.update()
+
+    def set_bones(self, rig):
+        scale = HIDDEN if self.hidden else 1.0
+        set_bone_world(rig, "w_root", self.matrix @ Matrix.Scale(scale, 4))
+        names = {"magazine": "w_mag", "bolt": "w_bolt", "trigger": "w_trigger", "lever": "w_lever", "pin": "w_pin"}
+        for key, (d, q) in self.deltas.items():
+            pb = rig.pose.bones[names[key]]
+            pb.location = d
+            pb.rotation_quaternion = q
+            pb.scale = (HIDDEN,) * 3 if (key == "pin" and self.pin_hidden) else (1, 1, 1)
+        bpy.context.view_layer.update()
+
+
+def wrist_for(rig, frames, side, S, p, t):
+    """손바닥 가운데 S, 손바닥이 보는 쪽 p, 새끼에서 집게 쪽 t 에 맞는 손목 자리와 손 뼈 회전"""
+    p, t = p.normalized(), t.normalized()
+    f = p.cross(t) if side == "R" else t.cross(p)
+    fr = frames[side]
+    delta = basis(f, p, t) @ basis(fr["f"], fr["n"], fr["r"]).inverted()
+    hand_rot = delta @ rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
+    return S - p * PALM_CLEARANCE - delta @ (fr["S"] - fr["W"]), hand_rot
+
+
+class ActionBaker:
+    """한 무기의 동작을 굽는다. pose_for 로 손에 든 자세를 잡은 뒤에 만든다 (그 무기 물체를 그대로 쓴다)."""
+
+    def __init__(self, rig, mesh, frames, weapon_id, root, objs):
+        self.rig, self.mesh, self.frames, self.id, self.objs = rig, mesh, frames, weapon_id, objs
+        self.wp = WeaponPose(weapon_id, root, objs)
+        self.from_hands = weapon_id in ARMS_FROM_HANDS
+        self.root_matrix = rig.pose.bones["root"].matrix.copy()
+        self.rest = {}
+        for side in ("R", "L"):
+            hb = rig.pose.bones[f"hand.{side}"]
+            self.rest[side] = (hb.head.copy(), hb.matrix.to_3x3())
+
+    def arm_mode(self, side, mode="grip"):
+        if (side, mode) in ARM_BY_MODE and (self.from_hands or self.id in ("frag", "flash", "smoke") and side == "L"):
+            return ARM_BY_MODE[(side, mode)]
+        if self.from_hands:
+            return ARMS_FROM_HANDS[self.id][side]
+        if side == "L" and self.id in ("frag", "flash", "smoke"):
+            return GRENADE_LEFT_ARM
+        return None  # 어깨에서 (손에 든 자세의 뿌리 뼈 그대로)
+
+    def target(self, side, mode):
+        R_root = self.wp.matrix.to_3x3()
+        if mode == "rest":
+            if self.from_hands:
+                return REST_EYE[side].copy(), self.rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
+            return self.rest[side]
+        if mode == "grip":
+            p, t = GRIPS[self.id][side]
+            S = bpy.data.objects[f"grip_{side.lower()}_{self.id}"].matrix_world.translation.copy()
+            return wrist_for(self.rig, self.frames, side, S, R_root @ Vector(p), R_root @ Vector(t))
+        part, palm, p, t = MODE_FRAMES[self.id][side][mode]
+        obj = self.wp.parts[part]["obj"]
+        M = obj.matrix_world
+        Rm = M.to_3x3().normalized()
+        return wrist_for(self.rig, self.frames, side, M @ Vector(palm), Rm @ Vector(p), Rm @ Vector(t))
+
+    def pose_arms(self, s):
+        """표본 s 의 무기 자세에서 두 팔을 놓는다 (손가락은 쉬는 자세)"""
+        rig = self.rig
+        reset_pose(rig)
+        if not self.from_hands:
+            set_bone_world(rig, "root", self.root_matrix)
+        self.wp.apply(s)
+        for side in ("R", "L"):
+            Wa, ra = self.target(side, s["a"][side])
+            Wb, rb = self.target(side, s["b"][side])
+            e = s["e"] if s["a"][side] != s["b"][side] else 0.0
+            W = Wa.lerp(Wb, e)
+            hand_rot = ra.to_quaternion().slerp(rb.to_quaternion(), e).to_matrix()
+            a, b = self.arm_mode(side, s["a"][side]), self.arm_mode(side, s["b"][side])
+            if a is not None and b is not None and a is not b:
+                # 잡는 곳이 바뀌는 동안 팔 방향도 섞는다 (팔꿈치가 튀지 않게)
+                mix = lambda x, y: tuple(p + (q - p) * e for p, q in zip(x, y))  # noqa: E731
+                a = {"bend": a["bend"] + (b["bend"] - a["bend"]) * e, "toward": mix(a["toward"], b["toward"]), "upper": mix(a["upper"], b["upper"])}
+            if a is not None:
+                bones = rig.data.bones
+                knuckle = (hand_rot @ bones[f"hand.{side}"].matrix_local.to_3x3().inverted()
+                           @ (bones[f"f_middle.01.{side}"].head_local - bones[f"hand.{side}"].head_local)).normalized()
+                fore = rotate_towards(-knuckle, Vector(a["toward"]), a["bend"])
+                E = W + fore * bones[f"forearm.{side}"].length
+                A = E + Vector(a["upper"]).normalized() * bones[f"upper_arm.{side}"].length
+                place_shoulder(rig, side, A)
+                solve_arm(rig, side, W, hand_rot, pole=E - (A + W) / 2)
+            else:
+                solve_arm(rig, side, W, hand_rot)
+
+    def finger_bones(self, side):
+        return [n for f in FINGERS for n in chain(side, f)]
+
+    def key_curls(self, keys):
+        """열쇠 자세마다 그 자세에서 손가락을 무기에 닿을 때까지 굽힌 회전"""
+        out = []
+        for k in keys:
+            s = ACT.sample(keys, k["t"])
+            s["a"] = s["b"] = k
+            self.pose_arms(s)
+            curls = {}
+            for side in ("R", "L"):
+                if k[side] == "rest":
+                    curls[side] = {n: Quaternion() for n in self.finger_bones(side)}
+                    continue
+                objs = self.objs
+                extra = hand_mesh_polys(self.mesh, "R") if (self.id == "pistol" and side == "L") else None
+                curl_fingers(self.rig, side, world_bvh(objs, extra))
+                curls[side] = {n: self.rig.pose.bones[n].rotation_quaternion.copy() for n in self.finger_bones(side)}
+            out.append(curls)
+        return out
+
+    def bake(self, name, keys, samples):
+        rig = self.rig
+        keys = ACT.expand(keys, ACT.HOLD_OVERRIDE.get(self.id))
+        curls = self.key_curls(keys)
+        act = bpy.data.actions.new(f"{name}_{self.id}")
+        rig.animation_data_create()
+        rig.animation_data.action = act
+        for j in range(samples):
+            u = j / (samples - 1)
+            s = ACT.sample(keys, u)
+            self.pose_arms(s)
+            ia = next(i for i, k in enumerate(keys) if k is s["a"])
+            ib = next(i for i, k in enumerate(keys) if k is s["b"])
+            for side in ("R", "L"):
+                for n in self.finger_bones(side):
+                    rig.pose.bones[n].rotation_quaternion = curls[ia][side][n].slerp(curls[ib][side][n], s["e"])
+            bpy.context.view_layer.update()
+            self.wp.set_bones(rig)
+            for pb in rig.pose.bones:
+                for path in keyed_paths(pb.name):
+                    pb.keyframe_insert(path, frame=j)
+        act.use_frame_range = True
+        act.frame_start, act.frame_end = 0, samples - 1
+        make_linear(act)
+        act.use_fake_user = True
+        rig.animation_data.action = None
+        return {"samples": samples, "keys": len(keys)}
 
 
 # ---------------------------------------------------------------- 그림
@@ -843,6 +1124,8 @@ def render_views(cam, weapon_id, root):
 
 def build():
     os.makedirs(RENDER_DIR, exist_ok=True)
+    # 짚는 곳마다 열쇠를 넣으므로 그 사이는 직선으로 잇는다 (glTF 에 값만 나가 파일이 작다. 곡선이면 기울기까지 세 배)
+    bpy.context.preferences.edit.keyframe_new_interpolation_type = "LINEAR"
     rig, mesh = load_source()
     arm_length = lengthen_arms(rig, mesh)
     v_sleeve = make_texture(mesh)
@@ -855,10 +1138,25 @@ def build():
               "weapons": {}}
     if os.environ.get("ARMS_ONLY_FRAMES"):
         return result
+    anim_sounds = {}
+    hold_points = {}
     for weapon_id in WEAPON_IDS:
         root, objs, info = pose_for(rig, mesh, frames, weapon_id)
+        baker = ActionBaker(rig, mesh, frames, weapon_id, root, objs)
+        # 손에 든 자세: 보조 뼈에 무기 자리를 적는다 (수류탄은 안전핀을 뽑은 채)
+        hold_sample = ACT.sample(ACT.expand([{"t": 0}], ACT.HOLD_OVERRIDE.get(weapon_id)), 0.0)
+        baker.wp.apply(hold_sample)
+        baker.wp.set_bones(rig)
         bake(rig, weapon_id)
+        # 게임이 무기를 손과 같은 자리에 놓는지 대 볼 점 (눈 좌표, three.js 축)
+        three_of = lambda v: [round(v.x, 4), round(v.z, 4), round(-v.y, 4)]  # noqa: E731
+        hold_points[weapon_id] = {o.name: three_of(o.matrix_world.translation)
+                                  for o in objs if o.name.startswith(("grip_r_", "grip_l_", "muzzle_", "tip_"))}
         info["renders"] = render_views(cam, weapon_id, root)
+        info["actions"] = {}
+        for name, (keys, samples, cues) in ACT.ACTIONS[weapon_id].items():
+            info["actions"][name] = baker.bake(name, keys, samples)
+            anim_sounds[f"{name}_{weapon_id}"] = cues
         result["weapons"][weapon_id] = info
         for o in objs:
             bpy.data.objects.remove(o)
@@ -903,11 +1201,14 @@ def build():
     rig["eye"] = "origin"
     rig["forward"] = "+y in Blender, -z in three.js"
     rig["poses"] = [f"hold_{w}" for w in WEAPON_IDS]
+    rig["actions"] = {w: sorted(ACT.ACTIONS[w]) for w in WEAPON_IDS}
+    rig["anim_sounds"] = anim_sounds
+    rig["hold_points"] = hold_points
     bpy.ops.export_scene.gltf(
         filepath=GLB_OUT, export_format="GLB", use_selection=True, export_yup=True, export_apply=False,
         export_extras=True, export_cameras=False, export_lights=False, export_image_format="AUTO",
         export_animations=True, export_animation_mode="ACTIONS", export_skins=True,
-        export_force_sampling=True, export_frame_range=False,
+        export_force_sampling=False, export_frame_range=False, export_optimize_animation_size=True,
     )
     bpy.context.preferences.filepaths.save_version = 0  # 덮어쓸 때 .blend1 백업을 남기지 않는다
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT, compress=True, relative_remap=True)
