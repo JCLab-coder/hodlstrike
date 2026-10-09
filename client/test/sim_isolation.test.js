@@ -13,7 +13,7 @@ test("src/sim/ 은 three.js, 브라우저, 컴퓨터 시계, 맘대로 난수를
     const src = readFileSync(new URL(f, dir), "utf8");
     for (const re of FORBIDDEN) assert.ok(!re.test(src), `${f} 에 ${re} 가 있다`);
     for (const [, path] of src.matchAll(/from\s+["']([^"']+)["']/g)) {
-      assert.ok(path.startsWith("./") || path === "../config.js", `${f} 가 ${path} 를 불러온다`);
+      assert.ok(path.startsWith("./") || path === "../config.js" || path === "../weapons.js", `${f} 가 ${path} 를 불러온다`);
     }
   }
 });

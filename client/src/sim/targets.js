@@ -44,9 +44,8 @@ export function targetColliders(targets) {
   return targets.filter((t) => t.up).map((t) => ({ cx: t.x, cy: t.y, hx, hy, yaw: t.yaw, zMin: 0, zMax }));
 }
 
-// 한 발을 맞힌다. 준 피해와 쓰러졌는지를 돌려준다.
-export function damageTarget(target, part, baseDamage, tick) {
-  const damage = baseDamage * TARGET.multiplier[part];
+// 피해를 준다. 부위 배율은 무기마다 다르니 부르는 쪽에서 곱해 온다. 준 피해와 쓰러졌는지를 돌려준다.
+export function damageTarget(target, damage, tick) {
   target.hp = Math.max(0, target.hp - damage);
   target.lastHitTick = tick;
   const killed = target.hp === 0;

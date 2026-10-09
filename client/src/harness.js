@@ -2,7 +2,8 @@
 // 개발 서버에서 주소에 ?harness=1 을 붙였을 때만 main.js 가 불러온다. 배포 빌드에는 들어가지 않는다.
 // window.__harness 로 연다. 각도는 도 단위이고, 평면도와 같이 yaw 0 은 북쪽, 위에서 보아 시계 반대 방향이다.
 
-import { PLAYER, TARGET, WEAPON } from "./config.js";
+import { PLAYER, TARGET } from "./config.js";
+import { weaponDef } from "./weapons.js";
 import { createWeapon } from "./sim/weapon.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
@@ -59,8 +60,9 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
           eyeZ: p.z + PLAYER.eyeHeight,
         },
         weapon: {
+          id: w.id,
           ammo: w.ammo,
-          magSize: WEAPON.magSize,
+          magSize: weaponDef(w.id).magSize,
           reloading: w.reloadEndTick !== null,
           reloadEndTick: w.reloadEndTick,
           nextFireTick: w.nextFireTick,
@@ -162,7 +164,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
 
     // 총을 처음 상태(탄창 가득, 퍼짐 최소)로 되돌린다
     resetWeapon() {
-      Object.assign(game.weapon, createWeapon());
+      Object.assign(game.weapon, createWeapon(game.weapon.id));
     },
   };
 

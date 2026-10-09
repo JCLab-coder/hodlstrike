@@ -3,11 +3,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { PLAYER, TARGET, WEAPON } from "../src/config.js";
+import { PLAYER, TARGET } from "../src/config.js";
+import { WEAPONS } from "../src/weapons.js";
 import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../src/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 
+const RIFLE = WEAPONS.rifle;
 const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
 
 // 플레이어를 (x, y) 에 세우고 point 를 조준하는 입력을 만든다
@@ -42,7 +44,7 @@ function hold(g, ticks, input) {
 // 한 발 쏘고 다음 발을 쏠 수 있을 때까지 기다린다
 function shootOnce(g, aim) {
   const events = hold(g, 1, { ...aim, fire: true });
-  hold(g, WEAPON.fireIntervalTicks - 1, { ...aim });
+  hold(g, RIFLE.fireIntervalTicks - 1, { ...aim });
   return events;
 }
 
@@ -53,7 +55,7 @@ test("머리 한 발이면 쓰러지고, 맞힌 수와 쓰러뜨린 수가 1 이
   const ev = shootOnce(g, aimAt(g, t03("head")));
   const hit = ev.find((e) => e.type === "hit");
   assert.equal(hit.part, "head");
-  assert.equal(hit.damage, WEAPON.damage * TARGET.multiplier.head);
+  assert.equal(hit.damage, RIFLE.damage * RIFLE.partMultiplier.head);
   assert.equal(hit.killed, true);
   assert.equal(target(g, "target_03").up, false);
   assert.deepEqual(g.stats, { shots: 1, hits: 1, kills: 1 });
@@ -64,7 +66,7 @@ test("몸통은 세 발에 쓰러진다. 두 발 뒤에는 체력이 남는다",
   const aim = aimAt(g, t03("body"));
   shootOnce(g, aim);
   shootOnce(g, aim);
-  assert.equal(target(g, "target_03").hp, TARGET.hp - 2 * WEAPON.damage);
+  assert.equal(target(g, "target_03").hp, TARGET.hp - 2 * RIFLE.damage);
   assert.equal(target(g, "target_03").up, true);
   const hit = shootOnce(g, aim).find((e) => e.type === "hit");
   assert.equal(hit.part, "body");
@@ -75,8 +77,8 @@ test("다리는 몸통보다 덜 아프다", () => {
   const g = setup(15.5, 9.0);
   const hit = shootOnce(g, aimAt(g, t03("legs"))).find((e) => e.type === "hit");
   assert.equal(hit.part, "legs");
-  assert.equal(hit.damage, WEAPON.damage * TARGET.multiplier.legs);
-  assert.ok(hit.damage < WEAPON.damage);
+  assert.equal(hit.damage, RIFLE.damage * RIFLE.partMultiplier.legs);
+  assert.ok(hit.damage < RIFLE.damage);
 });
 
 test("쓰러진 과녁은 맞지 않고, 탄은 뒤의 담에 맞는다", () => {
@@ -172,35 +174,35 @@ test("방아쇠를 1초 당기고 있으면 연사 간격대로 나간다", () =
   const g = createGame(plan);
   const ev = hold(g, 60, { fire: true });
   const shots = ev.filter((e) => e.type === "shot").map((e) => e.tick);
-  assert.equal(shots.length, Math.ceil(60 / WEAPON.fireIntervalTicks));
-  assert.deepEqual(shots.slice(0, 3), [0, WEAPON.fireIntervalTicks, 2 * WEAPON.fireIntervalTicks]);
+  assert.equal(shots.length, Math.ceil(60 / RIFLE.fireIntervalTicks));
+  assert.deepEqual(shots.slice(0, 3), [0, RIFLE.fireIntervalTicks, 2 * RIFLE.fireIntervalTicks]);
 });
 
 test("탄창 30발을 다 쏘면 더 나가지 않고 빈 탄창 소리가 한 번 난다", () => {
   const g = createGame(plan);
-  const ev = hold(g, WEAPON.magSize * WEAPON.fireIntervalTicks + 60, { fire: true });
-  assert.equal(ev.filter((e) => e.type === "shot").length, WEAPON.magSize);
+  const ev = hold(g, RIFLE.magSize * RIFLE.fireIntervalTicks + 60, { fire: true });
+  assert.equal(ev.filter((e) => e.type === "shot").length, RIFLE.magSize);
   assert.equal(ev.filter((e) => e.type === "dry").length, 1);
   assert.equal(g.weapon.ammo, 0);
 });
 
 test("재장전은 reloadTicks 가 걸리고, 그동안은 쏘지 못하며, 끝나면 30발이 된다", () => {
   const g = createGame(plan);
-  hold(g, 5 * WEAPON.fireIntervalTicks, { fire: true });
-  assert.equal(g.weapon.ammo, WEAPON.magSize - 5);
+  hold(g, 5 * RIFLE.fireIntervalTicks, { fire: true });
+  assert.equal(g.weapon.ammo, RIFLE.magSize - 5);
 
   const start = g.tick;
   const ev = hold(g, 1, { reload: true });
   assert.deepEqual(ev.map((e) => e.type), ["reloadStart"]);
 
-  const during = hold(g, WEAPON.reloadTicks - 1, { fire: true, reload: true });
+  const during = hold(g, RIFLE.reloadTicks - 1, { fire: true, reload: true });
   assert.equal(during.filter((e) => e.type === "shot").length, 0);
   assert.equal(during.filter((e) => e.type === "reloadStart").length, 0, "누르고 있어도 다시 시작하지 않는다");
-  assert.equal(g.weapon.ammo, WEAPON.magSize - 5);
+  assert.equal(g.weapon.ammo, RIFLE.magSize - 5);
 
   const end = hold(g, 1, { fire: true });
-  assert.deepEqual(end.map((e) => [e.type, e.tick]), [["reloadEnd", start + WEAPON.reloadTicks], ["shot", start + WEAPON.reloadTicks]]);
-  assert.equal(g.weapon.ammo, WEAPON.magSize - 1);
+  assert.deepEqual(end.map((e) => [e.type, e.tick]), [["reloadEnd", start + RIFLE.reloadTicks], ["shot", start + RIFLE.reloadTicks]]);
+  assert.equal(g.weapon.ammo, RIFLE.magSize - 1);
 });
 
 test("탄창이 가득하면 R 을 눌러도 재장전하지 않는다", () => {
@@ -210,21 +212,21 @@ test("탄창이 가득하면 R 을 눌러도 재장전하지 않는다", () => {
 
 test("쏠수록 퍼짐이 커지고, 멈추면 처음으로 돌아온다", () => {
   const g = createGame(plan);
-  const spreads = hold(g, 10 * WEAPON.fireIntervalTicks, { fire: true })
+  const spreads = hold(g, 10 * RIFLE.fireIntervalTicks, { fire: true })
     .filter((e) => e.type === "shot")
     .map((e) => Math.acos(Math.min(1, e.dir[0] * 0 + e.dir[1] * 1 + e.dir[2] * 0)));
   // 퍼짐 상한이 점점 커진다
-  assert.ok(g.weapon.spread > WEAPON.baseSpread + 5 * WEAPON.spreadPerShot);
+  assert.ok(g.weapon.spread > RIFLE.spread.base + 5 * RIFLE.spread.perShot);
   // 실제 탄도 상한 안에 있다
-  spreads.forEach((a, i) => assert.ok(a <= WEAPON.baseSpread + i * WEAPON.spreadPerShot + 1e-9, `${i}번째 ${a}`));
+  spreads.forEach((a, i) => assert.ok(a <= RIFLE.spread.base + i * RIFLE.spread.perShot + 1e-9, `${i}번째 ${a}`));
   hold(g, 60, {});
-  assert.equal(g.weapon.spread, WEAPON.baseSpread);
+  assert.equal(g.weapon.spread, RIFLE.spread.base);
 });
 
 test("같은 seed 면 같은 판정이 나온다", () => {
   const run = (seed) => {
     const g = createGame(plan, seed);
-    return hold(g, 30 * WEAPON.fireIntervalTicks, { fire: true, yaw: 0.3, pitch: 0.05 })
+    return hold(g, 30 * RIFLE.fireIntervalTicks, { fire: true, yaw: 0.3, pitch: 0.05 })
       .filter((e) => e.type === "shot")
       .map((e) => e.hit.point.map((v) => v.toFixed(6)).join(","));
   };

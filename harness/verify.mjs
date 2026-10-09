@@ -10,7 +10,8 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { PLAYER, TARGET, VIEW, WEAPON } from "../client/src/config.js";
+import { PLAYER, TARGET, VIEW } from "../client/src/config.js";
+import { WEAPONS } from "../client/src/weapons.js";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5199;
@@ -22,6 +23,8 @@ const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [
 // 2 쯤이면 나란히 놓고 겨우 구별하고, 50 이 넘으면 다른 색으로 보인다.
 const HEAD_MIN_DELTA_E = 40;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
+// 시작할 때 드는 총. 숫자는 무기 수치표에서 읽는다.
+const RIFLE = WEAPONS.rifle;
 
 // ------------------------------------------------------------ 단계 기록
 
@@ -238,7 +241,7 @@ async function run(plainPage) {
     const r = await shootUntilDown(target.id, "body");
     const after = await state();
     bodyShots = r.shots;
-    const want = Math.ceil(TARGET.hp / (WEAPON.damage * TARGET.multiplier.body));
+    const want = Math.ceil(TARGET.hp / (RIFLE.damage * RIFLE.partMultiplier.body));
     check("쓰러졌다", r.down, r.down);
     check(`몸통 ${want}발에 쓰러졌다`, r.shots === want, `${r.shots}발`);
     check("모두 몸통에 맞았다", r.hits.length === r.shots && r.hits.every((e) => e.part === "body"), r.hits.map((e) => e.part).join(","));
@@ -347,7 +350,7 @@ async function run(plainPage) {
       h.resetWeapon();
       h.placePlayer({ x: 5, y: 4, yaw: 180, pitch: -5 });
     });
-    const fireTicks = WEAPON.magSize * WEAPON.fireIntervalTicks + 30;
+    const fireTicks = RIFLE.magSize * RIFLE.fireIntervalTicks + 30;
     const fired = await H((n) => {
       const h = window.__harness;
       h.hold("fire", n);
@@ -355,7 +358,7 @@ async function run(plainPage) {
     }, fireTicks);
     let s = await snap("빈-탄창");
     const shots = fired.filter((e) => e.type === "shot").length;
-    check(`방아쇠를 ${fireTicks}틱 누르면 30발만 나간다`, shots === WEAPON.magSize, `${shots}발`);
+    check(`방아쇠를 ${fireTicks}틱 누르면 30발만 나간다`, shots === RIFLE.magSize, `${shots}발`);
     check("탄이 0 이다", s.weapon.ammo === 0, s.weapon.ammo);
     check("빈 탄창 소리가 한 번 났다", fired.filter((e) => e.type === "dry").length === 1, fired.filter((e) => e.type === "dry").length);
     const hudEmpty = await readHud();
@@ -368,10 +371,10 @@ async function run(plainPage) {
       h.hold("fire", n);
       const evs = h.step(n);
       return { evs, state: h.state() };
-    }, WEAPON.reloadTicks);
+    }, RIFLE.reloadTicks);
     const hudMid = await readHud();
     check("재장전이 시작됐다", mid.evs.some((e) => e.type === "reloadStart"), "reloadStart");
-    check(`${WEAPON.reloadTicks}틱 동안은 아직 재장전 중이다`, mid.state.weapon.reloading && mid.state.weapon.ammo === 0, `ammo=${mid.state.weapon.ammo}`);
+    check(`${RIFLE.reloadTicks}틱 동안은 아직 재장전 중이다`, mid.state.weapon.reloading && mid.state.weapon.ammo === 0, `ammo=${mid.state.weapon.ammo}`);
     check("재장전 중엔 쏘지 못한다", !mid.evs.some((e) => e.type === "shot"), mid.evs.filter((e) => e.type === "shot").length);
     check("화면에 '재장전 중' 이 보인다", hudMid.reloading, hudMid.reloading);
     await snap("재장전-중");
@@ -383,8 +386,8 @@ async function run(plainPage) {
       return { evs, state: h.state() };
     });
     s = end.state;
-    check(`${WEAPON.reloadTicks + 1}번째 틱에 재장전이 끝난다`, end.evs.some((e) => e.type === "reloadEnd"), "reloadEnd");
-    check("탄이 30 이다", s.weapon.ammo === WEAPON.magSize && !s.weapon.reloading, s.weapon.ammo);
+    check(`${RIFLE.reloadTicks + 1}번째 틱에 재장전이 끝난다`, end.evs.some((e) => e.type === "reloadEnd"), "reloadEnd");
+    check("탄이 30 이다", s.weapon.ammo === RIFLE.magSize && !s.weapon.reloading, s.weapon.ammo);
     const hud = await readHud();
     check("화면의 탄 숫자가 30 이고 '재장전 중' 이 사라졌다", hud.ammo === "30" && !hud.reloading, `${hud.ammo}, ${hud.reloading}`);
   });

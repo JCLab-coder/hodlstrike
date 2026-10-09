@@ -1,4 +1,4 @@
-// 움직임과 화면의 숫자를 모아 둔 곳. 손맛을 바꾸려면 이 파일만 고친다.
+// 움직임과 화면의 숫자를 모아 둔 곳. 손맛을 바꾸려면 이 파일만 고친다. 총의 숫자는 무기 수치표(weapons.js)에 있다.
 // 길이는 m, 시간은 초, 각도는 라디안이다.
 
 // 게임 시계: 1초에 몇 번 움직임을 계산하는지. 모든 움직임은 이 간격으로만 진행한다.
@@ -23,27 +23,12 @@ export const MOVE = {
 };
 
 // 초를 틱 수로 바꾼다. 규칙 시간은 모두 틱으로 잰다.
-const ticks = (seconds) => Math.round(seconds * TICK_RATE);
-
-export const WEAPON = {
-  magSize: 30, // 탄창
-  fireIntervalTicks: ticks(0.1), // 연사 간격 (1초에 10발)
-  reloadTicks: ticks(2.0), // 재장전에 걸리는 시간
-  damage: 34, // 몸통 한 발 피해
-  range: 200, // 탄이 닿는 거리 (m)
-  // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
-  baseSpread: 0.002, // 첫 발
-  spreadPerShot: 0.004, // 한 발 쏠 때마다 더해지는 양
-  maxSpread: 0.05, // 아무리 쏴도 이보다 커지지 않는다
-  spreadRecoverPerTick: 0.003, // 쏘지 않는 틱마다 줄어드는 양
-};
+export const ticks = (seconds) => Math.round(seconds * TICK_RATE);
 
 export const TARGET = {
   hp: 100,
   respawnTicks: ticks(3.0), // 쓰러진 뒤 다시 일어나기까지
   fallTicks: ticks(0.35), // 쓰러지거나 일어나는 동작 길이 (그림에만 쓴다)
-  // 부위별 피해 배율
-  multiplier: { head: 4, body: 1, legs: 0.75 },
   // 부위별 판정 상자. 과녁이 바라보는 방향 기준 폭(width), 앞뒤 두께(depth), 바닥에서 높이 [아래, 위]
   parts: {
     legs: { width: 0.4, depth: 0.22, z: [0, 0.85] },

@@ -2,7 +2,7 @@
 // 모두 게임 시계의 틱(소수점 포함)으로 움직인다.
 
 import * as THREE from "three";
-import { WEAPON } from "../config.js";
+import { weaponDef } from "../weapons.js";
 
 const FLASH_TICKS = 2; // 총구 불꽃이 보이는 틱 수
 const KICK_TICKS = 5; // 반동으로 밀린 총이 돌아오는 틱 수
@@ -102,7 +102,7 @@ export function createEffects(scene, gunRoot) {
       let dip = 0;
       let magDrop = 0;
       if (weapon.reloadStartTick !== null) {
-        const p = Math.min(1, (tick - weapon.reloadStartTick) / WEAPON.reloadTicks);
+        const p = Math.min(1, (tick - weapon.reloadStartTick) / weaponDef(weapon.id).reloadTicks);
         dip = Math.sin(p * Math.PI);
         magDrop = p < 0.55 ? Math.min(1, p / 0.2) : Math.max(0, 1 - (p - 0.55) / 0.15);
       }

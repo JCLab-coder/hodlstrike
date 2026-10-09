@@ -2,7 +2,8 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { PLAYER, WEAPON } from "../config.js";
+import { PLAYER } from "../config.js";
+import { weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { createPlayer, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
@@ -47,8 +48,9 @@ export function stepGame(g, input) {
     events.push({ type: "shot", origin, dir, hit });
 
     if (hit && hit.kind === "target") {
+      const def = weaponDef(g.weapon.id);
       const target = g.targets.find((t) => t.id === hit.targetId);
-      const { damage, killed } = damageTarget(target, hit.part, WEAPON.damage, tick);
+      const { damage, killed } = damageTarget(target, def.damage * def.partMultiplier[hit.part], tick);
       g.stats.hits += 1;
       if (killed) g.stats.kills += 1;
       events.push({ type: "hit", targetId: target.id, part: hit.part, damage, killed, hp: target.hp });
@@ -70,15 +72,16 @@ export function aimDirection(yaw, pitch) {
 
 // 반직선이 처음 닿는 것: 과녁, 벽이나 상자, 바닥 가운데 가장 가까운 것. 아무것도 없으면 null.
 export function traceShot(g, origin, dir) {
+  const { range } = weaponDef(g.weapon.id);
   let best = null;
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };
   };
-  for (const box of g.boxes) consider(rayBox(origin, dir, box, WEAPON.range), { kind: "world" });
-  consider(rayFloor(origin, dir, WEAPON.range), { kind: "world" });
+  for (const box of g.boxes) consider(rayBox(origin, dir, box, range), { kind: "world" });
+  consider(rayFloor(origin, dir, range), { kind: "world" });
   for (const t of g.targets) {
     for (const { part, box } of targetHitboxes(t)) {
-      consider(rayBox(origin, dir, box, WEAPON.range), { kind: "target", targetId: t.id, part });
+      consider(rayBox(origin, dir, box, range), { kind: "target", targetId: t.id, part });
     }
   }
   if (best) best.point = pointAt(origin, dir, best.dist);

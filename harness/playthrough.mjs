@@ -12,7 +12,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MOVE, PLAYER, TARGET, TICK_SECONDS, WEAPON } from "../client/src/config.js";
+import { MOVE, PLAYER, TARGET, TICK_SECONDS } from "../client/src/config.js";
 import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
 import { createGame, traceShot } from "../client/src/sim/game.js";
 import { createTargets, targetColliders } from "../client/src/sim/targets.js";
@@ -488,7 +488,7 @@ try {
   ];
   console.log("\n" + table(["확인", "결과", "값"], checks.map(([a, ok, v]) => [a, ok ? "○" : "×", v])));
   pass = checks.every(([, ok]) => ok);
-  console.log(`\n게임 시간 ${(totalTicks * TICK_SECONDS).toFixed(1)}초 (${totalTicks}틱), 쓰러뜨린 수 ${stats.kills}, 남은 탄 ${end.weapon.ammo}/${WEAPON.magSize}`);
+  console.log(`\n게임 시간 ${(totalTicks * TICK_SECONDS).toFixed(1)}초 (${totalTicks}틱), 쓰러뜨린 수 ${stats.kills}, 남은 탄 ${end.weapon.ammo}/${end.weapon.magSize}`);
   writeFileSync(join(OUT, "결과.json"), JSON.stringify({ pass, rows, checks, consoleErrors, end }, null, 2));
   console.log(`${pass ? "한 판 통과" : "한 판 실패"}. 사진, 상태, 길.svg: ${OUT}`);
 } catch (e) {

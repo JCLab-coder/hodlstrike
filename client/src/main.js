@@ -10,7 +10,8 @@ import plan from "../../maps/map_block.json";
 import mapUrl from "../../assets/map_block.glb?url";
 import gunUrl from "../../assets/gun_v0.glb?url";
 
-import { PLAYER, TICK_SECONDS, VIEW, WEAPON } from "./config.js";
+import { PLAYER, TICK_SECONDS, VIEW } from "./config.js";
+import { weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
@@ -147,7 +148,7 @@ function handleEvent(ev, tick) {
       sounds.dry();
       break;
     case "reloadStart":
-      sounds.reloadStart(WEAPON.reloadTicks * TICK_SECONDS);
+      sounds.reloadStart(weaponDef(game.weapon.id).reloadTicks * TICK_SECONDS);
       break;
     case "reloadEnd":
       sounds.reloadEnd();
@@ -163,9 +164,10 @@ function handleEvent(ev, tick) {
 
 function updateHud() {
   const w = game.weapon;
+  const { magSize } = weaponDef(w.id);
   hud.ammo.textContent = w.ammo;
-  hud.ammo.classList.toggle("low", w.ammo <= WEAPON.magSize / 5);
-  hud.mag.textContent = `/ ${WEAPON.magSize}`;
+  hud.ammo.classList.toggle("low", w.ammo <= magSize / 5);
+  hud.mag.textContent = `/ ${magSize}`;
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
 }
