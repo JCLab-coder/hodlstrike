@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 import { TARGET } from "../src/config.js";
 import { WEAPONS, WEAPON_ORDER } from "../src/weapons.js";
-import { rawDamage } from "../src/sim/damage.js";
+import { expectedRaw } from "./oracle.js";
 import { createGame, stepGame, eyePosition, aimDirection } from "../src/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
@@ -151,7 +151,7 @@ test("권총으로 과녁 부위마다 쏘면 그 부위에 권총 피해가 들
     equip(g, { slot: 2 });
     const hit = of(once(g, { ...aimAt(g, [...T03, PART_Z[part]]), fire: true }), "hit")[0];
     assert.equal(hit?.part, part);
-    assert.equal(hit.damage, rawDamage(PISTOL, part, hit.dist));
+    assert.equal(hit.damage, expectedRaw(PISTOL, part, hit.dist));
   }
 });
 
@@ -234,7 +234,7 @@ test("저격총은 확대하고 몸통 한 발이면 쓰러지고, 연사가 느
   const aim = aimAt(g, [...T03, PART_Z.body]);
   const hit = of(once(g, { ...aim, fire: true }), "hit")[0];
   assert.equal(hit.part, "body");
-  assert.equal(hit.damage, rawDamage(SNIPER, "body", hit.dist));
+  assert.equal(hit.damage, expectedRaw(SNIPER, "body", hit.dist));
   assert.equal(hit.killed, true);
   // 다음 발은 fireIntervalTicks 뒤에야 나간다
   const shots = [];
@@ -256,7 +256,7 @@ test("칼은 range 안의 과녁을 휘둘러 맞히고 칼 피해를 준다. �
   assert.equal(swing.hit.kind, "target");
   const hit = of(ev, "hit")[0];
   assert.equal(hit.part, "body");
-  assert.equal(hit.damage, rawDamage(KNIFE, "body", hit.dist));
+  assert.equal(hit.damage, expectedRaw(KNIFE, "body", hit.dist));
   assert.equal(hit.damage, KNIFE.damage, "칼은 거리 감소가 없다");
   assert.equal(g.weapon.ammo, null);
 });

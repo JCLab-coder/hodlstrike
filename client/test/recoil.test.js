@@ -178,3 +178,74 @@ test("칼은 튀지 않는다", () => {
   for (let i = 0; i < 60; i++) stepGame(g, { fire: true, yaw: Math.PI, pitch: 0 });
   assert.deepEqual({ ...g.recoil }, { yaw: 0, pitch: 0, shots: 0 });
 });
+
+// ------------------------------------------------------------ 총마다
+
+// 총을 꺼내 들고, 가장 빠르게(반자동은 한 틱씩 떼었다 당기며) shots 발을 쏜다.
+// 쏜 틱마다 그 틱 앞뒤의 반동과 그 발이 패턴의 몇째 칸이었는지, 쏘지 않은 틱마다 앞뒤 반동을 모은다.
+function fireGun(id, shots, inputFor = () => ({})) {
+  const g = setup(6.5, 10.05);
+  const def = WEAPONS[id];
+  const base = { yaw: Math.PI, pitch: 0 };
+  stepGame(g, { ...base, slot: def.slot });
+  if (g.weapon.id !== id) stepGame(g, { ...base, slot: def.slot });
+  while (g.tick < g.weapon.drawEndTick) stepGame(g, base);
+  const kicks = [];
+  const waits = [];
+  let pull = true;
+  let guard = 0;
+  while (kicks.length < shots && guard++ < 5000) {
+    const before = { ...g.recoil };
+    const fire = def.semiAuto ? pull : true;
+    pull = !pull;
+    const ev = stepGame(g, { ...base, ...inputFor(g, base), fire });
+    const shot = ev.find((e) => e.type === "shot");
+    if (shot) kicks.push({ before, after: { ...g.recoil }, aim: shot.aim });
+    else waits.push({ before, after: { ...g.recoil }, fire });
+  }
+  return { g, def, base, kicks, waits };
+}
+
+const GUNS = Object.entries(WEAPONS).filter(([, d]) => d.kind === "gun").map(([id]) => id);
+
+test("총마다: 쏜 발마다 튄 양이 수치표 패턴의 그 칸과 같고, 놓은 틱마다 recoverPerTick 만큼 돌아온다", () => {
+  assert.deepEqual(GUNS.sort(), ["pistol", "rifle", "sniper"]);
+  for (const id of GUNS) {
+    const { def, kicks, waits } = fireGun(id, Math.min(WEAPONS[id].magSize, 12));
+    const pattern = def.recoil.pattern;
+    for (const [n, k] of kicks.entries()) {
+      const [right, up] = pattern[Math.min(k.before.shots, pattern.length - 1)];
+      assert.ok(near(k.after.yaw - k.before.yaw, -right, 1e-12) && near(k.after.pitch - k.before.pitch, up, 1e-12), `${id} ${n + 1}번째 발`);
+      assert.equal(k.after.shots, k.before.shots + 1);
+    }
+    // 방아쇠를 놓은 틱(반자동의 사이)에는 돌아오고, 누른 채 기다린 틱(연사)에는 그대로다
+    for (const w of waits) {
+      const a = Math.hypot(w.before.yaw, w.before.pitch);
+      const b = Math.hypot(w.after.yaw, w.after.pitch);
+      if (!w.fire) assert.ok(near(b, Math.max(0, a - def.recoil.recoverPerTick), 1e-12), `${id} 놓은 틱: ${a} → ${b}`);
+    }
+    if (!def.semiAuto) assert.ok(waits.filter((w) => w.fire).every((w) => near(w.after.pitch, w.before.pitch, 1e-12)), `${id} 누른 채 기다린 틱`);
+  }
+});
+
+test("총마다: 마우스를 반동만큼 내리면 쏘는 곳이 제자리이고, 안 내리면 위로 오른다", () => {
+  for (const id of GUNS) {
+    const n = Math.min(WEAPONS[id].magSize, 6);
+    const pulled = fireGun(id, n, (g, base) => ({ yaw: base.yaw - g.recoil.yaw, pitch: base.pitch - g.recoil.pitch }));
+    for (const k of pulled.kicks) assert.ok(near(k.aim.yaw, Math.PI, 1e-12) && near(k.aim.pitch, 0, 1e-12), `${id} 끌어내림`);
+    const loose = fireGun(id, n);
+    assert.ok(loose.kicks.at(-1).after.pitch > 0, `${id}: 안 내리면 오른다`);
+  }
+});
+
+test("총마다: 다 돌아오면 패턴이 첫 칸부터 다시 시작한다", () => {
+  for (const id of GUNS) {
+    const { g, def, base } = fireGun(id, 3);
+    const len = Math.hypot(g.recoil.yaw, g.recoil.pitch);
+    for (let i = 0; i < Math.ceil(len / def.recoil.recoverPerTick) + 1; i++) stepGame(g, base);
+    assert.deepEqual({ ...g.recoil }, { yaw: 0, pitch: 0, shots: 0 }, id);
+    while (g.tick < g.weapon.nextFireTick) stepGame(g, base);
+    stepGame(g, { ...base, fire: true });
+    assert.ok(near(g.recoil.pitch, def.recoil.pattern[0][1], 1e-12), `${id}: ${g.recoil.pitch}`);
+  }
+});

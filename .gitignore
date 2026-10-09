@@ -2,3 +2,4 @@ node_modules/
 dist/
 harness-output/
 .claude/settings.local.json
+.claude/unit-tests-state.json

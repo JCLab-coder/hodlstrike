@@ -1,3 +1,7 @@
+// 피해 계산 시험을 한 곳에 모았다: 거리 감소, 부위 배율, 방탄복, 헬멧, 폭발.
+//   1) 손으로 셈한 숫자: 가짜 무기로 계산 함수 하나하나를 숫자와 대 본다.
+//   2) 전수 대조: 수치표의 모든 무기 × 부위 × 거리 × 방어구를 기대값 계산(oracle.js)과 대 본다.
+//   3) 게임 안: 무기마다 실제로 쏘거나 휘둘러, 맞은 일의 피해와 남은 내구도가 기대값과 같은지 본다.
 // 피해 계산(거리 감소, 부위 배율, 방탄복, 헬멧)을 손으로 셈한 숫자와 대 본다.
 // 무기 수치표가 바뀌어도 깨지지 않게, 계산 시험은 숫자를 정해 둔 가짜 무기로 한다. 실행: npm test
 import { test } from "node:test";
@@ -7,6 +11,8 @@ import { readFileSync } from "node:fs";
 import { TARGET } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
 import { armorBlock, falloffMultiplier, rawDamage } from "../src/sim/damage.js";
+import { blastDamage } from "../src/sim/grenade.js";
+import { expectedBlast, expectedHit, expectedRaw, expectedThroughArmor, same } from "./oracle.js";
 import { createTargets, damageTarget, stepTargets } from "../src/sim/targets.js";
 import { createGame, stepGame, eyePosition } from "../src/sim/game.js";
 
@@ -161,4 +167,90 @@ test("멀리서 쏘면 거리 감소율대로 덜 아프다", () => {
   assert.ok(far.dist > close.dist + 4, `${close.dist} → ${far.dist}`);
   near(far.damage / close.damage, RIFLE.falloff ** ((far.dist - close.dist) / 10));
   assert.ok(far.damage < close.damage);
+});
+
+test("폭발 피해 = damage × (1 - 거리 / radius), radius 밖은 0 (숫자로)", () => {
+  const blast = { damage: 100, radius: 5 };
+  assert.equal(blastDamage(blast, 0), 100);
+  assert.equal(blastDamage(blast, 2.5), 50);
+  near(blastDamage(blast, 4), 20);
+  assert.equal(blastDamage(blast, 5), 0);
+  assert.equal(blastDamage(blast, 9), 0);
+});
+
+// ------------------------------------------------------------ 전수 대조 (기대값 계산과)
+
+const GEARS = {
+  없음: { vest: false, helmet: false, armor: 0 },
+  방탄복: { vest: true, helmet: false, armor: 100 },
+  "방탄복(내구도 3)": { vest: true, helmet: false, armor: 3 },
+  헬멧: { vest: false, helmet: true, armor: 0 },
+  둘다: { vest: true, helmet: true, armor: 100 },
+};
+
+test("수치표의 모든 무기 × 부위 × 거리 × 방어구에서 게임 계산이 기대값과 같다", () => {
+  let n = 0;
+  for (const [id, def] of Object.entries(WEAPONS)) {
+    if (def.kind === "grenade") continue;
+    for (const part of Object.keys(TARGET.parts)) {
+      for (const dist of [0, 1, 5, 10, 25, 60]) {
+        const raw = rawDamage(def, part, dist);
+        assert.ok(same(raw, expectedRaw(def, part, dist)), `${id} ${part} ${dist}m: ${raw}`);
+        for (const [name, gear] of Object.entries(GEARS)) {
+          const got = armorBlock(raw, part, gear, def.armorPenetration);
+          const want = expectedThroughArmor(raw, part, gear, def.armorPenetration);
+          assert.ok(same(got.health, want.damage) && same(got.absorbed, want.absorbed), `${id} ${part} ${dist}m ${name}: ${got.health} != ${want.damage}`);
+          n += 1;
+        }
+      }
+    }
+  }
+  assert.ok(n >= 4 * 4 * 6 * 5, `${n} 가지`);
+});
+
+test("폭발도 모든 거리에서 기대값과 같다", () => {
+  for (const id of ["frag"]) {
+    const { blast } = WEAPONS[id];
+    for (let d = 0; d <= blast.radius + 1; d += 0.25) assert.ok(same(blastDamage(blast, d), expectedBlast(blast, d)), `${id} ${d}m`);
+  }
+});
+
+// ------------------------------------------------------------ 게임 안에서 무기마다
+
+// target_03 (17.5, 9.0, 서쪽을 봄) 을 앞에서 쏘거나 휘두른다. 무기를 꺼내고, 부위 가운데를 노린다.
+function fireAt(weaponId, part, gear, distance) {
+  const g = createGame(plan);
+  Object.assign(g.player, { x: 17.5 - distance, y: 9.0 });
+  const t = g.targets.find((x) => x.id === "target_03");
+  Object.assign(t, gear);
+  const z = (TARGET.parts[part].z[0] + TARGET.parts[part].z[1]) / 2;
+  const side = TARGET.parts[part].side ?? 0;
+  const aimAt = [17.5, 9.0 + side, z];
+  const [ex, ey, ez] = eyePosition(g.player);
+  const look = { yaw: Math.atan2(-(aimAt[0] - ex), aimAt[1] - ey), pitch: Math.atan2(aimAt[2] - ez, Math.hypot(aimAt[0] - ex, aimAt[1] - ey)) };
+  const slot = WEAPONS[weaponId].slot;
+  stepGame(g, { ...look, slot });
+  if (g.weapon.id !== weaponId) stepGame(g, { ...look, slot }); // 주무기 칸의 둘째 (저격총)
+  while (g.tick < g.weapon.drawEndTick) stepGame(g, look);
+  if (WEAPONS[weaponId].scope) stepGame(g, { ...look, aim: true });
+  stepGame(g, look);
+  const ev = stepGame(g, { ...look, fire: true });
+  return { hit: ev.find((e) => e.type === "hit"), t };
+}
+
+test("게임에서 무기마다 부위와 방어구를 바꿔 쏘면, 맞은 일의 피해와 남은 내구도가 기대값과 같다", () => {
+  for (const [id, def] of Object.entries(WEAPONS)) {
+    if (def.kind === "grenade") continue;
+    const distance = def.kind === "melee" ? 1.2 : 2.5;
+    for (const part of ["head", "body", "arms", "legs"]) {
+      for (const [name, gear] of Object.entries(GEARS)) {
+        const { hit, t } = fireAt(id, part, gear, distance);
+        assert.ok(hit, `${id} ${part} ${name}: 안 맞음`);
+        assert.equal(hit.part, part, `${id} ${part} ${name}`);
+        const want = expectedHit(def, part, hit.dist, gear);
+        assert.ok(same(hit.damage, want.damage), `${id} ${part} ${name}: ${hit.damage} != ${want.damage}`);
+        assert.ok(same(t.armor, want.armorLeft), `${id} ${part} ${name} 내구도: ${t.armor} != ${want.armorLeft}`);
+      }
+    }
+  }
 });

@@ -85,7 +85,7 @@ export function createTargetViews(scene, targets) {
     }
 
     scene.add(root);
-    return { pivot, vest, helmet, flash, mats: [cloth, sleeve, pants, vestMat] };
+    return { root, pivot, vest, helmet, flash, mats: [cloth, sleeve, pants, vestMat] };
   });
 
   // tick 은 소수점이 있는 게임 시계 (두 틱 사이를 이어 그린다)
@@ -97,6 +97,9 @@ export function createTargetViews(scene, targets) {
       else fallen = 1 - Math.min(1, (tick - t.upTick) / TARGET.fallTicks);
       if (t.upTick === 0 && t.up) fallen = 0;
       v.pivot.rotation.x = -(Math.PI / 2) * easeOut(fallen);
+      // 과녁 자리와 방향은 sim 을 따른다 (하네스가 장면 검사에서 옮긴다)
+      v.root.position.set(t.x, 0, -t.y);
+      v.root.rotation.y = t.yaw;
       v.vest.visible = t.vest;
       v.helmet.visible = t.helmet;
       if (v.flash) v.flash.visible = t.up && t.lastShotTick !== null && tick - t.lastShotTick >= 0 && tick - t.lastShotTick < 3;

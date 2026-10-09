@@ -7,7 +7,7 @@ import { PLAYER, TARGET } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
 import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../src/sim/game.js";
 import { targetColliders, targetHitboxes } from "../src/sim/targets.js";
-import { rawDamage } from "../src/sim/damage.js";
+import { expectedRaw } from "./oracle.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 
@@ -60,7 +60,7 @@ test("머리 한 발이면 쓰러지고, 맞힌 수와 쓰러뜨린 수가 1 이
   const ev = shootOnce(g, aimAt(g, t03("head")));
   const hit = ev.find((e) => e.type === "hit");
   assert.equal(hit.part, "head");
-  assert.equal(hit.damage, rawDamage(RIFLE, "head", hit.dist)); // target_03 은 방어구가 없다
+  assert.equal(hit.damage, expectedRaw(RIFLE, "head", hit.dist)); // target_03 은 방어구가 없다
   assert.equal(hit.killed, true);
   assert.equal(target(g, "target_03").up, false);
   assert.deepEqual(g.stats, { shots: 1, hits: 1, kills: 1 });
@@ -71,7 +71,7 @@ test("몸통은 세 발에 쓰러진다. 두 발 뒤에는 체력이 남는다",
   const aim = aimAt(g, t03("body"));
   // 퍼짐 때문에 발마다 맞은 점, 곧 거리가 조금씩 다르다. 발마다 제 거리로 계산한 피해만큼 준다.
   const two = [shootOnce(g, aim), shootOnce(g, aim)].map((ev) => ev.find((e) => e.type === "hit"));
-  two.forEach((h) => assert.equal(h.damage, rawDamage(RIFLE, "body", h.dist)));
+  two.forEach((h) => assert.equal(h.damage, expectedRaw(RIFLE, "body", h.dist)));
   assert.equal(target(g, "target_03").hp, TARGET.hp - two[0].damage - two[1].damage);
   assert.equal(target(g, "target_03").up, true);
   const hit = shootOnce(g, aim).find((e) => e.type === "hit");
@@ -83,8 +83,8 @@ test("다리는 몸통보다 덜 아프다", () => {
   const g = setup(15.5, 9.0);
   const hit = shootOnce(g, aimAt(g, t03("legs"))).find((e) => e.type === "hit");
   assert.equal(hit.part, "legs");
-  assert.equal(hit.damage, rawDamage(RIFLE, "legs", hit.dist));
-  assert.ok(hit.damage < rawDamage(RIFLE, "body", hit.dist));
+  assert.equal(hit.damage, expectedRaw(RIFLE, "legs", hit.dist));
+  assert.ok(hit.damage < expectedRaw(RIFLE, "body", hit.dist));
 });
 
 test("쓰러진 과녁은 맞지 않고, 탄은 뒤의 담에 맞는다", () => {
@@ -269,7 +269,7 @@ test("부위마다 판정 상자 가운데를 쏘면 그 부위에 맞고, 피�
     const hit = shootOnce(g, aimAt(g, [box.cx, box.cy, (box.zMin + box.zMax) / 2])).find((e) => e.type === "hit");
     assert.ok(hit, `${part}${side} 를 못 맞혔다`);
     assert.equal(hit.part, part, `${part}${side} 를 노렸는데 ${hit.part}`);
-    assert.equal(hit.damage, rawDamage(RIFLE, part, hit.dist));
+    assert.equal(hit.damage, expectedRaw(RIFLE, part, hit.dist));
   }
 });
 
@@ -277,10 +277,10 @@ test("팔은 몸통보다 덜 아프고, 소총으로 팔만 맞히면 정해진
   const g = setup(15.5, 9.0);
   const aim = aimAt(g, t03arm(1));
   const hits = [shootOnce(g, aim).find((e) => e.type === "hit")];
-  const want = Math.ceil(TARGET.hp / rawDamage(RIFLE, "arms", hits[0].dist));
+  const want = Math.ceil(TARGET.hp / expectedRaw(RIFLE, "arms", hits[0].dist));
   while (hits.length < want) hits.push(shootOnce(g, aim).find((e) => e.type === "hit"));
   assert.ok(hits.every((h) => h.part === "arms"), hits.map((h) => h.part).join(","));
-  assert.ok(hits[0].damage < rawDamage(RIFLE, "body", hits[0].dist));
+  assert.ok(hits[0].damage < expectedRaw(RIFLE, "body", hits[0].dist));
   assert.equal(hits.at(-1).killed, true);
   assert.equal(hits.slice(0, -1).some((h) => h.killed), false, `${want}발 전에 쓰러지면 안 된다`);
 });

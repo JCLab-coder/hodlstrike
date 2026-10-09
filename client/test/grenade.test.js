@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 
 import { GRENADE, TARGET, TICK_RATE, TICK_SECONDS } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { blastDamage, clearLine, createGrenade, flashStrength, flashWhite, smokeBlocks, smokeState, stepGrenade } from "../src/sim/grenade.js";
+import { clearLine, createGrenade, flashStrength, flashWhite, smokeBlocks, smokeState, stepGrenade } from "../src/sim/grenade.js";
 import { burst, createGame, eyePosition, stepGame } from "../src/sim/game.js";
+import { expectedBlast, expectedThroughArmor } from "./oracle.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
@@ -122,15 +123,6 @@ test("같은 자리에서 같은 방향으로 던지면 매번 같은 자리, �
 
 // ------------------------------------------------------------ 폭발
 
-test("폭발 피해 = damage × (1 - 거리 / radius), radius 밖은 0 (숫자로)", () => {
-  const blast = { damage: 100, radius: 5 };
-  assert.equal(blastDamage(blast, 0), 100);
-  assert.equal(blastDamage(blast, 2.5), 50);
-  assert.ok(near(blastDamage(blast, 4), 20));
-  assert.equal(blastDamage(blast, 5), 0);
-  assert.equal(blastDamage(blast, 9), 0);
-});
-
 // target_03 (17.5, 9.0) 은 샛골목 문(x 13.9 담, 문 구멍 y 8.55 ~ 9.45) 너머에 있다
 function blastAt(at, gear = {}) {
   const g = createGame(plan);
@@ -144,7 +136,7 @@ function blastAt(at, gear = {}) {
 test("폭발: 가까울수록 크고, 멀수록 작고, radius 밖은 멀쩡하다. 피해는 보이는 가장 가까운 점까지의 거리로", () => {
   const at = (dx) => [17.5 - dx, 9.0, GRENADE.radius];
   const legs = [17.5, 9.0, PART_Z.legs];
-  const want = (p) => blastDamage(FRAG.blast, Math.hypot(legs[0] - p[0], legs[1] - p[1], legs[2] - p[2]));
+  const want = (p) => expectedBlast(FRAG.blast, Math.hypot(legs[0] - p[0], legs[1] - p[1], legs[2] - p[2]));
   const d1 = blastAt(at(1));
   const d3 = blastAt(at(3));
   const d7 = blastAt(at(7));
@@ -171,8 +163,9 @@ test("폭발: 방탄복은 몸통으로 쳐서 관통력만큼만 들어온다",
   const bare = blastAt([16.5, 9.0, GRENADE.radius]);
   const vest = blastAt([16.5, 9.0, GRENADE.radius], { vest: true, armor: 100 });
   assert.ok(near(vest.hit.raw, bare.hit.raw));
-  assert.ok(near(vest.hit.damage, bare.hit.raw * FRAG.armorPenetration));
-  assert.ok(near(vest.t.armor, 100 - bare.hit.raw * (1 - FRAG.armorPenetration)));
+  const want = expectedThroughArmor(bare.hit.raw, "body", { vest: true, helmet: false, armor: 100 }, FRAG.armorPenetration);
+  assert.ok(near(vest.hit.damage, want.damage));
+  assert.ok(near(vest.t.armor, want.armorLeft));
 });
 
 // ------------------------------------------------------------ 섬광

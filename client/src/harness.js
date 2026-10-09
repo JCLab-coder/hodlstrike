@@ -9,6 +9,7 @@ import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { flashWhite, smokeState } from "./sim/grenade.js";
 import { hitDirection, restoreHealth } from "./sim/health.js";
 import { createWeapon } from "./sim/weapon.js";
+import { burst } from "./sim/game.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
 const rad = (d) => (d * Math.PI) / 180;
@@ -20,6 +21,8 @@ const LOG_SIZE = 500;
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
 export function installHarness({ game, input, prev, control, runTick, overlay, camera }) {
+  // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
+  const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
@@ -257,6 +260,31 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         t.shoots = on && t.shootsInPlan;
         t.seenTick = null;
       }
+    },
+
+    // 과녁을 옮긴다 (장면 검사용). yaw 는 도. 일으켜 세우고 체력을 채운다.
+    moveTarget(id, { x, y, yaw }) {
+      const t = game.targets.find((t) => t.id === id);
+      Object.assign(t, { x, y });
+      if (yaw !== undefined) t.yaw = rad(yaw);
+      api.reviveTargets([id]);
+    },
+
+    // 과녁을 모두 처음 자리와 방어구로 되돌리고 되살린다 (되쏘기 켬 끔은 그대로)
+    resetTargets() {
+      for (const t0 of targetsAtStart) {
+        const t = game.targets.find((t) => t.id === t0.id);
+        Object.assign(t, { x: t0.x, y: t0.y, yaw: t0.yaw, vest: t0.vest, helmet: t0.helmet });
+      }
+      api.reviveTargets();
+    },
+
+    // 정한 자리에서 수류탄을 바로 터뜨린다 (장면 검사용, 던지지 않고). 일어난 일을 돌려준다.
+    detonate(type, [x, y, z]) {
+      const events = [];
+      burst(game, { id: game.nextGrenadeId++, type, x, y, z }, game.tick, events);
+      for (const ev of events) log.push(compact(ev, game.tick));
+      return events.map((ev) => compact(ev, game.tick));
     },
 
     // 과녁에 방어구를 입히거나 벗긴다. ids 가 없으면 모두. vest, helmet 가운데 준 것만 바꾼다.

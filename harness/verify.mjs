@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { HEALTH, MOVE, PLAYER, SHOOTER, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
-import { rawDamage } from "../client/src/sim/damage.js";
+import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5199;
@@ -28,7 +28,7 @@ const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 const RIFLE = WEAPONS.rifle;
 const { sniper: SNIPER, pistol: PISTOL, knife: KNIFE, frag: FRAG, flash: FLASH, smoke: SMOKE } = WEAPONS;
 // 맞은 일의 피해가 수치표대로인지: 방어구 없는 과녁에 맞은 거리의 거리 감소까지 곱한 값과 같아야 한다
-const tableDamage = (e) => rawDamage(RIFLE, e.part, e.dist);
+const tableDamage = (e) => expectedRaw(RIFLE, e.part, e.dist);
 const nearDmg = (a, b) => Math.abs(a - b) < 1e-9;
 
 // ------------------------------------------------------------ 단계 기록
@@ -309,7 +309,7 @@ async function run(plainPage) {
       const r = await shootUntilDown(target.id, "arms", side);
       const dmg = tableDamage(r.hits[0]);
       const want = Math.ceil(TARGET.hp / dmg);
-      const bodyDmg = rawDamage(RIFLE, "body", r.hits[0].dist);
+      const bodyDmg = expectedRaw(RIFLE, "body", r.hits[0].dist);
       check("쓰러졌다", r.down, r.down);
       check("모두 팔에 맞았다", r.hits.length === r.shots && r.hits.every((e) => e.part === "arms"), r.hits.map((e) => e.part).join(","));
       check(`한 발 피해가 수치표대로 ${f2(dmg)} 쯤이다 (거리 감소 포함)`, r.hits.every((e) => nearDmg(e.damage, tableDamage(e))), r.hits.map((e) => f2(e.damage)).join(","));
@@ -777,6 +777,118 @@ async function run(plainPage) {
     check("그냥 걸으면 발소리가 난다 (2m 마다)", run.steps >= 3 && run.steps === Math.floor(run.moved / 2), `${f2(run.moved)}m, ${run.steps}번`);
     check("Shift 로 천천히 걸으면 안 난다", slow.steps === 0 && slow.moved > 2, `${f2(slow.moved)}m, ${slow.steps}번`);
     check("앉아 걸으면 안 난다", low.steps === 0 && low.moved > 2, `${f2(low.moved)}m, ${low.steps}번`);
+  });
+
+  // ------------------------------------------------------------ 장면 검사: 기대값 계산(client/test/oracle.js)과 대 본다
+
+  // target_03 앞 distance m 에서 무기를 꺼내 (저격총은 확대하고) 부위 가운데를 한 번 쏘거나 휘두른다
+  const sceneShot = (weaponId, part, gear, distance) =>
+    H(
+      ({ weaponId, slot, scope, part, z, gear, distance, at }) => {
+        const h = window.__harness;
+        h.resetTargets();
+        h.resetWeapon();
+        h.resetHealth();
+        h.setGear(["target_03"], gear);
+        h.placePlayer({ x: at[0] - distance, y: at[1], yaw: 270 });
+        for (let i = 0; i < 2 && h.state().weapon.id !== weaponId; i++) {
+          h.selectSlot(slot);
+          h.step(1);
+        }
+        h.step(Math.max(0, h.state().weapon.drawEndTick - h.state().tick));
+        if (scope) {
+          h.aim();
+          h.step(1);
+        }
+        h.aimAt([at[0], at[1], z]);
+        h.shoot();
+        const hit = h.step(1).find((e) => e.type === "hit");
+        return { hit, weapon: h.state().weapon.id, t: h.state().targets.find((t) => t.id === "target_03") };
+      },
+      { weaponId, slot: WEAPONS[weaponId].slot, scope: !!WEAPONS[weaponId].scope, part, z: PART_Z[part], gear, distance, at: target.at },
+    );
+  const SCENE_WEAPONS = ["rifle", "pistol", "sniper", "knife"];
+  const sceneDistance = (id) => (WEAPONS[id].kind === "melee" ? 1.2 : 2.5);
+  const gearOf = (o) => ({ vest: !!o.vest, helmet: !!o.helmet, armor: o.vest ? TARGET.armor.vestDurability : 0 });
+
+  await stage("장면: 머리 한 방", async (check, snap) => {
+    // 무기마다 헬멧 없이, 헬멧 쓰고 머리를 한 번. 피해가 기대값과 같고, 기대값이 체력 이상일 때만 쓰러진다.
+    for (const id of SCENE_WEAPONS) {
+      for (const helmet of [false, true]) {
+        const r = await sceneShot(id, "head", { vest: false, helmet }, sceneDistance(id));
+        const want = r.hit ? expectedHit(WEAPONS[id], "head", r.hit.dist, gearOf({ helmet })) : null;
+        const kill = want && want.damage >= TARGET.hp;
+        check(
+          `${WEAPONS[id].name}, ${helmet ? "헬멧" : "맨머리"}: 머리 피해 ${want ? f2(want.damage) : "-"}, ${kill ? "한 방에 쓰러짐" : "안 쓰러짐"}`,
+          r.weapon === id && r.hit?.part === "head" && same(r.hit.damage, want.damage) && r.hit.killed === kill,
+          r.hit ? `${f2(r.hit.damage)} @${f2(r.hit.dist)}m, 쓰러짐 ${r.hit.killed}` : `안 맞음 (${r.weapon})`,
+        );
+        if (id === "sniper" && helmet) await snap("저격총-헬멧-머리");
+      }
+    }
+  });
+
+  await stage("장면: 방탄복", async (check, snap) => {
+    // 무기마다 몸통을 방탄복 없이, 입고 한 번. 입으면 관통력만큼만 들어오고 막은 만큼 내구도가 준다.
+    for (const id of SCENE_WEAPONS) {
+      const bare = await sceneShot(id, "body", { vest: false, helmet: false }, sceneDistance(id));
+      const vest = await sceneShot(id, "body", { vest: true, helmet: false }, sceneDistance(id));
+      const want = vest.hit ? expectedHit(WEAPONS[id], "body", vest.hit.dist, gearOf({ vest: true })) : null;
+      check(
+        `${WEAPONS[id].name}: 몸통 ${f2(bare.hit?.damage)} → 방탄복 ${want ? f2(want.damage) : "-"} (관통력 ${WEAPONS[id].armorPenetration}), 내구도 ${want ? f2(want.armorLeft) : "-"}`,
+        bare.hit && vest.hit && same(bare.hit.damage, expectedHit(WEAPONS[id], "body", bare.hit.dist).damage) && same(vest.hit.damage, want.damage) && same(vest.t.armor, want.armorLeft),
+        `${f2(bare.hit?.damage)} → ${f2(vest.hit?.damage)}, 내구도 ${f2(vest.t.armor)}`,
+      );
+    }
+  });
+
+  await stage("장면: 수류탄 범위", async (check, snap) => {
+    // 마당 (6, 2) 바닥에서 폭발 수류탄을 터뜨린다. 과녁을 1m, 3m, 5m, 6.6m(반지름 밖)에 세운다.
+    const at = [6.0, 2.0, 0.05];
+    const spots = { target_01: [7.0, 2.0], target_02: [6.0, 5.0], target_05: [1.0, 2.0], target_04: [7.5, 8.4] };
+    await H(({ spots }) => {
+      const h = window.__harness;
+      h.resetTargets();
+      h.resetHealth();
+      h.setGear(null, { vest: false, helmet: false });
+      for (const [id, [x, y]] of Object.entries(spots)) h.moveTarget(id, { x, y, yaw: 0 });
+      h.placePlayer({ x: 1.5, y: 7.0 }); // 두 폭발에서 모두 6m 넘게 떨어져 있다
+      h.aimAt([5.5, 3.5, 0.6]); // 과녁들 쪽을 본다
+    }, { spots });
+    await snap("세움");
+    const evs = await H((at) => window.__harness.detonate("frag", at), at);
+    await H(() => window.__harness.step(2));
+    await snap("터짐");
+    const s = await state();
+    for (const id of Object.keys(spots)) {
+      const [x, y] = spots[id];
+      const hit = evs.find((e) => e.type === "hit" && e.targetId === id);
+      const t = s.targets.find((t) => t.id === id);
+      const reach = Math.hypot(x - at[0], y - at[1]);
+      if (reach >= FRAG.blast.radius) {
+        check(`${id} (${f2(reach)}m, 반지름 밖): 멀쩡하다`, !hit && t.hp === TARGET.hp, `체력 ${t.hp}`);
+      } else {
+        const want = hit ? expectedBlast(FRAG.blast, hit.dist) : null;
+        check(`${id} (${f2(reach)}m): 피해 = 140 × (1 - 거리/6) = ${want ? f2(want) : "-"}`, hit && same(hit.damage, want) && (t.down || same(t.hp, TARGET.hp - hit.damage)), hit ? `${f2(hit.damage)} @${f2(hit.dist)}m${t.down ? " 쓰러짐" : ""}` : "안 맞음");
+      }
+    }
+    const near1 = evs.find((e) => e.type === "hit" && e.targetId === "target_01");
+    check("1m 과녁은 쓰러진다", near1?.killed, near1?.killed);
+    check("나는 반지름 밖이라 멀쩡하다", s.health.hp === HEALTH.hp && !evs.some((e) => e.type === "playerHit"), s.health.hp);
+
+    // 샛골목 담(x 14) 서쪽 담 밑에서 터뜨린다. 담 동쪽 1.3m 의 target_03 은 담에 막혀 멀쩡하다.
+    await H(() => {
+      const h = window.__harness;
+      h.resetTargets();
+      h.moveTarget("target_03", { x: 14.6, y: 8.3, yaw: 90 });
+    });
+    const evs2 = await H(() => window.__harness.detonate("frag", [13.26, 8.18, 0.05]));
+    const t3 = (await state()).targets.find((t) => t.id === "target_03");
+    check("담 바로 뒤(1.3m) 과녁은 멀쩡하다", !evs2.some((e) => e.type === "hit" && e.targetId === "target_03") && t3.hp === TARGET.hp, `체력 ${t3.hp}`);
+    await H(() => {
+      window.__harness.resetTargets();
+      window.__harness.resetHealth();
+    });
   });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {
