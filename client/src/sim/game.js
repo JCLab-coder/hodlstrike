@@ -6,7 +6,7 @@ import { PLAYER, WEAPON } from "../config.js";
 import { buildColliders } from "./collision.js";
 import { createPlayer, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
-import { createTargets, damageTarget, stepTargets, targetHitboxes } from "./targets.js";
+import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, stepWeapon } from "./weapon.js";
 
 export function createGame(plan, seed = 1) {
@@ -28,7 +28,8 @@ export function stepGame(g, input) {
   const tick = g.tick;
   const events = [];
 
-  stepPlayer(g.player, input, g.boxes);
+  // 서 있는 과녁도 벽처럼 몸을 막는다
+  stepPlayer(g.player, input, g.boxes.concat(targetColliders(g.targets)));
 
   for (const id of stepTargets(g.targets, tick)) {
     events.push({ type: "targetUp", targetId: id });

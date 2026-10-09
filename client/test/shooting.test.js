@@ -102,6 +102,34 @@ test("쓰러진 과녁은 정확히 respawnTicks 뒤에 체력을 채우고 일�
   assert.deepEqual(ev.filter((e) => e.type === "targetUp").map((e) => [e.targetId, e.tick]), [["target_03", down + TARGET.respawnTicks]]);
 });
 
+test("서 있는 과녁은 몸으로 지나가지 못하고, 쓰러지면 지나간다", () => {
+  const g = setup(15.5, 9.0);
+  const t = target(g, "target_03");
+  const east = { yaw: -Math.PI / 2, pitch: 0 };
+  hold(g, 60, { ...east, forward: true });
+  const front = t.x - TARGET.parts.body.depth / 2 - PLAYER.radius; // 과녁은 서쪽을 보므로 두께가 x 방향
+  assert.ok(Math.abs(g.player.x - front) < 0.01, `x=${g.player.x}`);
+  assert.equal(t.up, true);
+
+  shootOnce(g, aimAt(g, t03("head")));
+  assert.equal(t.up, false);
+  hold(g, 60, { ...east, forward: true });
+  assert.ok(g.player.x > t.x + PLAYER.radius, `x=${g.player.x}`);
+});
+
+test("과녁이 일어날 때 그 자리에 서 있으면 밀려난다", () => {
+  const g = setup(15.5, 9.0);
+  const t = target(g, "target_03");
+  shootOnce(g, aimAt(g, t03("head")));
+  g.player.x = t.x;
+  g.player.y = t.y;
+  // 일어나는 틱에는 몸이 먼저 움직인 뒤라, 그다음 틱에 밀려난다
+  hold(g, t.downTick + TARGET.respawnTicks - g.tick + 2, {});
+  assert.equal(t.up, true);
+  const gap = Math.max(Math.abs(g.player.x - t.x) - TARGET.parts.body.depth / 2, Math.abs(g.player.y - t.y) - TARGET.parts.body.width / 2);
+  assert.ok(gap >= PLAYER.radius - 0.01, `(${g.player.x}, ${g.player.y})`);
+});
+
 test("건물 뒤의 과녁은 맞지 않는다", () => {
   // 마당에서 남동쪽 건물 너머의 샛골목 과녁을 노린다
   const g = setup(5.0, 6.0);

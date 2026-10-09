@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-import { PLAYER, TARGET, WEAPON } from "../client/src/config.js";
+import { PLAYER, TARGET, VIEW, WEAPON } from "../client/src/config.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const CLIENT = join(ROOT, "client");
@@ -26,6 +26,10 @@ mkdirSync(OUT, { recursive: true });
 
 // 부위별 판정 상자의 가운데 높이
 const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
+// 머리와 바로 뒤 벽의 색 차이(CIELAB 의 ΔE, 1976 식)가 이보다 커야 머리가 벽 앞에서 보인다고 친다.
+// 2 쯤이면 나란히 놓고 겨우 구별하고, 50 이 넘으면 다른 색으로 보인다.
+const HEAD_MIN_DELTA_E = 40;
+const VIEWPORT = { width: 1280, height: 720 };
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 const f2 = (v) => (typeof v === "number" ? v.toFixed(2) : String(v));
 
@@ -56,6 +60,7 @@ async function startServer() {
 
 const results = [];
 let page;
+let measurePage; // 화면 사진의 색을 재는 빈 페이지
 const consoleErrors = [];
 
 // 한 단계를 돌리고, 끝에 화면 사진과 상태를 남긴다
@@ -67,11 +72,12 @@ async function stage(name, fn) {
     const n = String(results.length + 1).padStart(2, "0");
     const base = `${n}-${label}`;
     await page.evaluate(() => window.__harness.frame());
-    await page.screenshot({ path: join(OUT, `${base}.png`) });
+    const png = await page.screenshot({ path: join(OUT, `${base}.png`) });
     const state = await page.evaluate(() => window.__harness.state());
     writeFileSync(join(OUT, `${base}.json`), JSON.stringify({ stage: name, state, hud: await readHud() }, null, 2));
     r.shots.push(`${base}.png`);
-    return state;
+    // 사진 자체가 필요한 단계(색 재기)를 위해 png 도 붙여 돌려준다
+    return Object.assign(state, { png });
   };
   try {
     await fn(check, snap);
@@ -121,6 +127,59 @@ async function shootUntilDown(targetId, part, maxShots = 10) {
     { targetId, z: PART_Z[part], maxShots },
   );
 }
+
+// ------------------------------------------------------------ 화면 사진의 색 재기
+
+// 평면도 좌표의 점이 화면 몇 번째 픽셀에 찍히는지 (state 의 눈 위치와 시점으로)
+function project(s, [x, y, z]) {
+  const yaw = (s.player.yaw * Math.PI) / 180;
+  const pitch = (s.player.pitch * Math.PI) / 180;
+  const f = [-Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const r = [Math.cos(yaw), Math.sin(yaw), 0];
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  const d = [x - s.player.x, y - s.player.y, z - s.player.eyeZ];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const focal = VIEWPORT.height / 2 / Math.tan(((VIEW.fov / 2) * Math.PI) / 180);
+  const depth = dot(d, f);
+  return { px: VIEWPORT.width / 2 + (dot(d, r) / depth) * focal, py: VIEWPORT.height / 2 - (dot(d, u) / depth) * focal, depth, focal };
+}
+
+// PNG 의 네모 구역마다 평균 색 [r, g, b] 를 잰다. 구역: { x, y, size } (가운데와 한 변 픽셀)
+async function averageColors(png, areas) {
+  return measurePage.evaluate(
+    async ({ b64, areas }) => {
+      const img = new Image();
+      img.src = `data:image/png;base64,${b64}`;
+      await img.decode();
+      const c = document.createElement("canvas");
+      c.width = img.width;
+      c.height = img.height;
+      const ctx = c.getContext("2d");
+      ctx.drawImage(img, 0, 0);
+      return areas.map(({ x, y, size }) => {
+        const h = Math.floor(size / 2);
+        const d = ctx.getImageData(Math.round(x) - h, Math.round(y) - h, size, size).data;
+        const sum = [0, 0, 0];
+        for (let i = 0; i < d.length; i += 4) for (let k = 0; k < 3; k++) sum[k] += d[i + k];
+        return sum.map((v) => v / (d.length / 4));
+      });
+    },
+    { b64: png.toString("base64"), areas },
+  );
+}
+
+// sRGB 0~255 를 CIELAB 으로 (D65)
+function lab([r, g, b]) {
+  const lin = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+  const [R, G, B] = [lin(r), lin(g), lin(b)];
+  const X = (0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047;
+  const Y = 0.2126 * R + 0.7152 * G + 0.0722 * B;
+  const Z = (0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883;
+  const f = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+  return [116 * f(Y) - 16, 500 * (f(X) - f(Y)), 200 * (f(Y) - f(Z))];
+}
+const deltaE = (a, b) => Math.hypot(...lab(a).map((v, i) => v - lab(b)[i]));
+const hex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("");
 
 // ------------------------------------------------------------ 단계들
 
@@ -235,6 +294,82 @@ async function run(plainPage) {
     check("쓰러졌다", r.down, r.down);
     check("머리에 맞았다", r.hits.length > 0 && r.hits.every((e) => e.part === "head"), r.hits.map((e) => e.part).join(","));
     check("몸통보다 적은 발로 쓰러졌다", bodyShots !== null && r.shots < bodyShots, `머리 ${r.shots}발, 몸통 ${bodyShots}발`);
+  });
+
+  await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {
+    // 과녁 정면 2m 앞에서 과녁 쪽으로 1.5초 달린다
+    const blocked = await H(
+      ({ f, id }) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.placePlayer(f);
+        h.hold("forward", 90);
+        h.step(90);
+        return { s: h.state(), t: h.state().targets.find((t) => t.id === id) };
+      },
+      { f: front, id: target.id },
+    );
+    // 과녁은 서쪽을 보므로 두께가 x 방향이다
+    const stopX = target.at[0] - Math.max(...Object.values(TARGET.parts).map((p) => p.depth)) / 2 - PLAYER.radius;
+    check("과녁 앞에서 멈췄다", near(blocked.s.player.x, stopX, 0.01), `x=${f2(blocked.s.player.x)} (멈출 자리 ${f2(stopX)})`);
+    check("과녁은 서 있고 다치지 않았다", !blocked.t.down && blocked.t.hp === TARGET.hp, `hp=${blocked.t.hp}`);
+    await H(() => window.__harness.look(270, -30));
+    await snap("과녁-앞에서-막힘");
+
+    // 쓰러뜨리면 그 자리를 지나간다
+    const passed = await H(
+      ({ id, z }) => {
+        const h = window.__harness;
+        const t = h.state().targets.find((t) => t.id === id);
+        h.aimAt([t.x, t.y, z]);
+        h.shoot();
+        h.step(30);
+        const down = h.state().targets.find((t) => t.id === id).down;
+        h.look(270, 0);
+        h.hold("forward", 60);
+        h.step(60);
+        return { down, x: h.state().player.x };
+      },
+      { id: target.id, z: PART_Z.head },
+    );
+    check("쓰러뜨렸다", passed.down, passed.down);
+    check("쓰러진 과녁 자리는 지나간다", passed.x > target.at[0] + PLAYER.radius, `x=${f2(passed.x)}`);
+  });
+
+  await stage("과녁 머리가 벽 앞에서 보인다", async (check, snap) => {
+    // 과녁마다 정면 2m 앞에서 몸통을 조준하고 사진을 찍는다. 조준점은 몸통에 있어 머리를 가리지 않는다.
+    for (const id of ["target_03", "target_01"]) {
+      const t = plan.targets.find((t) => t.id === id);
+      const yaw = ((t.yaw ?? 0) * Math.PI) / 180;
+      const facing = [-Math.sin(yaw), Math.cos(yaw)]; // 과녁이 보는 쪽
+      await H(
+        ({ p, aim }) => {
+          const h = window.__harness;
+          h.reviveTargets();
+          h.placePlayer(p);
+          h.aimAt(aim);
+        },
+        { p: { x: t.at[0] + facing[0] * 2, y: t.at[1] + facing[1] * 2 }, aim: [t.at[0], t.at[1], PART_Z.body] },
+      );
+      const s = await snap(`머리-${id}`);
+      const png = s.png;
+      // 머리 가운데, 그리고 같은 높이에서 과녁 옆으로 0.45m (머리, 팔에서 벗어난 뒤 벽)
+      const head = project(s, [t.at[0], t.at[1], PART_Z.head]);
+      const side = [Math.cos(yaw), Math.sin(yaw)];
+      const wall = project(s, [t.at[0] + side[0] * 0.45, t.at[1] + side[1] * 0.45, PART_Z.head]);
+      const size = Math.max(3, Math.floor(((TARGET.parts.head.width * 0.5) / head.depth) * head.focal) | 1);
+      const [headColor, wallColor] = await averageColors(png, [
+        { x: head.px, y: head.py, size },
+        { x: wall.px, y: wall.py, size },
+      ]);
+      const dE = deltaE(headColor, wallColor);
+      check(
+        `${id}: 머리와 뒤 벽의 색 차이 ΔE ${HEAD_MIN_DELTA_E} 이상`,
+        dE >= HEAD_MIN_DELTA_E,
+        `ΔE ${dE.toFixed(1)} (머리 ${hex(headColor)}, 벽 ${hex(wallColor)}, ${size}px 네모)`,
+      );
+    }
   });
 
   await stage("30발 쏘고 재장전", async (check, snap) => {
@@ -401,7 +536,8 @@ try {
     headless: true,
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
-  page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
+  page = await browser.newPage({ viewport: VIEWPORT });
+  measurePage = await browser.newPage();
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(`${m.text()} ${m.location().url ?? ""}`.trim());
   });

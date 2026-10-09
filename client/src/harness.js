@@ -77,10 +77,12 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
 
     // ---------------------------------------------------- 2) 입력 넣기 (마우스 잠금 없이)
 
-    // 시점을 각도로 정한다
+    // 시점을 각도로 정한다. 다음 틱을 기다리지 않고 state() 와 화면에 바로 나온다.
     look(yaw, pitch = 0) {
       input.yaw = rad(yaw);
       input.pitch = Math.max(-rad(89), Math.min(rad(89), rad(pitch)));
+      game.player.yaw = input.yaw;
+      game.player.pitch = input.pitch;
       return { yaw, pitch };
     },
 
@@ -145,8 +147,6 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
       p.grounded = z === 0;
       api.releaseAll();
       api.look(yaw, pitch);
-      p.yaw = input.yaw;
-      p.pitch = input.pitch;
       Object.assign(prev, { x, y, z });
     },
 

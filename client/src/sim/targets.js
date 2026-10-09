@@ -35,6 +35,15 @@ export function targetHitboxes(target) {
   }));
 }
 
+// 서 있는 과녁이 몸을 막는 상자들. 부위별 판정 상자를 모두 덮는 기둥 하나로 둔다. 쓰러진 과녁은 막지 않는다.
+export function targetColliders(targets) {
+  const parts = Object.values(TARGET.parts);
+  const hx = Math.max(...parts.map((p) => p.width)) / 2;
+  const hy = Math.max(...parts.map((p) => p.depth)) / 2;
+  const zMax = Math.max(...parts.map((p) => p.z[1]));
+  return targets.filter((t) => t.up).map((t) => ({ cx: t.x, cy: t.y, hx, hy, yaw: t.yaw, zMin: 0, zMax }));
+}
+
 // 한 발을 맞힌다. 준 피해와 쓰러졌는지를 돌려준다.
 export function damageTarget(target, part, baseDamage, tick) {
   const damage = baseDamage * TARGET.multiplier[part];

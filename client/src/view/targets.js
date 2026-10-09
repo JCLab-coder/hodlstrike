@@ -8,7 +8,8 @@ const HIT_FLASH_TICKS = 6;
 
 export function createTargetViews(scene, targets) {
   const { legs, body, head } = TARGET.parts;
-  const skin = new THREE.MeshStandardMaterial({ color: 0xd9a066, roughness: 0.8 });
+  // 머리는 모래색 벽 앞에서도 바로 보이게 어둡고 차가운 남색으로 칠한다 (살구색은 벽과 섞였다)
+  const headMat = new THREE.MeshStandardMaterial({ color: 0x1f3c78, roughness: 0.7 });
   const views = targets.map((t) => {
     const cloth = new THREE.MeshStandardMaterial({ color: 0xc8582e, roughness: 0.85 });
     const pants = new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.9 });
@@ -39,7 +40,7 @@ export function createTargetViews(scene, targets) {
     add(0.09, bodyH * 0.9, 0.12, body.z[0] + bodyH * 0.5, cloth, -(body.width / 2 + 0.05));
     add(0.09, bodyH * 0.9, 0.12, body.z[0] + bodyH * 0.5, cloth, body.width / 2 + 0.05);
     const headH = head.z[1] - head.z[0];
-    add(head.width, headH, head.depth, head.z[0] + headH / 2, skin);
+    add(head.width, headH, head.depth, head.z[0] + headH / 2, headMat);
 
     scene.add(root);
     return { pivot, cloth, pants };
