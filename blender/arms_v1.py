@@ -1,0 +1,830 @@
+"""1인칭 손 v1: 받은 PSX First Person Arms(Drillimpact, CC0)에 장갑과 군복 소매를 입히고, 무기 일곱마다 쥐는 자세를 만든다.
+
+받은 원본: assets/imported/drillimpact_psx_arms/ (arms_rig.glb, 텍스처, 라이선스 근거 LICENSE_page.txt)
+
+하는 일:
+1. 원본을 불러와 쓰지 않는 공(Icosphere)과 원본 동작을 지운다. 뼈대가 -y 를 보므로 180도 돌리고,
+   눈 뼈(camera) 머리가 원점에 오게 옮긴다. 그러면 무기 스크립트와 같이 +y 가 앞, +x 가 오른쪽, 원점이 눈이다.
+2. 팔 늘이기: 위팔을 1.25배, 아래팔을 1.5배 늘인다(손과 손가락 크기는 그대로). 실제 팔 길이로는 총을 눈 가까이
+   끌어와야 손이 닿아 총이 화면을 덮는다. 그 시절 1인칭 손처럼 팔을 길게 해 총을 멀리, 오른쪽 아래에 둔다.
+3. 텍스처: 손 부분은 손가락까지 덮는 검은 가죽 장갑으로, 팔 부분은 국방색 군복 천으로 새로 칠한다
+   (원본 장갑 텍스처의 명암을 살리고 색을 바꾼다). assets/textures/arms_soldier_512.jpg
+4. 소매: 손이 아닌 팔 정점을 법선 방향으로 6mm 부풀려 천 두께를 내고, 손목에 소매 끝단 고리를 붙인다.
+5. 무기마다 쥐는 자세 (동작 hold_<무기 id>, 한 틀):
+   - 무기 glb(assets/<id>_v1.glb)를 1인칭 자리(viewOffset, viewTilt, viewYaw)에 놓는다.
+   - 손바닥 가운데를 무기의 grip_r, grip_l 점에, 손바닥이 GRIPS 의 방향을 보게 손 뼈를 놓는다.
+   - 어깨(뿌리 뼈)는 눈보다 18cm 아래, 화면 밖에 둔다. 총을 겨눌 때처럼 상체를 돌리고(왼어깨가 앞으로) 조금
+     앞으로 당겨, 두 손 모두 팔꿈치를 굽힌 채(뻗은 길이의 55~92%) 닿는 각도와 거리를 찾는다.
+     두 뼈 IK 를 직접 풀어 팔꿈치를 아래 바깥으로 둔다.
+   - 손가락: 마디마다 그 마디가 무기 겉면(장갑 두께 8mm)에 닿을 때까지 3도씩 굽힌다. 엄지도 같다.
+   - 확인: 손바닥이 무기에서 떠 있지 않은지, 깊이 파묻히지 않았는지, 몇 손가락이 닿았는지 잰다.
+6. assets/arms_v1.glb (뼈대, 메시, 동작 일곱), assets/arms_v1.blend 로 낸다.
+   harness-output/arms_v1/<id>_eye.png (눈에서 본 모습), <id>_side.png (오른쪽 옆) 을 그린다.
+
+실행 (weapons_v1.py 를 먼저 돌려 둔다):
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/arms_v1.py
+  MCP: runpy.run_path("<프로젝트>/blender/arms_v1.py", run_name="not_main")["build"]()
+  (MCP 로 부르면 지금 열린 파일을 비우고 새로 시작한다. 저장하지 않은 작업이 있으면 먼저 저장한다.)
+  ARMS_ONLY_FRAMES=1 을 주면 텍스처와 손의 기준 틀까지만 만들고 멈춘다 (자세, 내보내기 없음. 기준 틀을 볼 때).
+
+프로젝트 폴더 밖의 파일은 읽거나 쓰지 않는다. 인터넷에 접속하지 않는다.
+"""
+
+import json
+import math
+import os
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils.bvhtree import BVHTree
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def project_path(*parts):
+    path = os.path.realpath(os.path.join(ROOT, *parts))
+    if not path.startswith(ROOT + os.sep):
+        raise RuntimeError(f"프로젝트 폴더 밖 경로는 쓰지 않는다: {path}")
+    return path
+
+
+SRC_DIR = project_path("assets", "imported", "drillimpact_psx_arms")
+GLB_OUT = project_path("assets", "arms_v1.glb")
+BLEND_OUT = project_path("assets", "arms_v1.blend")
+TEX_OUT = project_path("assets", "textures", "arms_soldier_512.jpg")
+RENDER_DIR = project_path("harness-output", "arms_v1")
+WEAPON_IDS = ("rifle", "pistol", "sniper", "knife", "frag", "flash", "smoke")
+
+SLEEVE_THICKNESS = 0.006  # 소매 천 두께 (m)
+ARM_STRETCH = {"upper_arm": 1.25, "forearm": 1.5}  # 팔 늘이기 배율
+FINGER_RADIUS = 0.0095  # 장갑 낀 손가락 반지름(마디가 굵은 곳). 무기 겉면에서 이만큼 안이면 닿은 것으로 본다
+# 쥔 자세 기준. 하나라도 어기면 build() 가 멈춘다.
+GRIP_RULES = {"palm_gap_max_m": 0.005, "inside_ratio_max": 0.05, "touching_min": 4}
+PALM_CLEARANCE = 0.003  # 손바닥 가운데를 무기의 grip 점에서 손바닥 반대쪽으로 이만큼 띄운다
+REACH = (0.55, 0.92)  # 어깨에서 손목까지 거리 / 팔을 다 뻗은 길이 (이 사이, 0.78 에 가깝게)
+SHOULDER_DROP = -0.22  # 어깨를 눈보다 얼마나 더 내리는지 (m). 화면 아래 밖에 둔다
+VIEW_FOV = 75  # 게임의 세로 시야각 (client/src/config.js 의 VIEW.fov)
+
+# 무기마다 손의 방향 (무기 좌표). p: 손바닥이 보는 쪽(무기 쪽), t: 새끼에서 집게 쪽.
+# 손가락이 뻗는 쪽은 오른손 p × t, 왼손 t × p 다. 손바닥 가운데 자리는 무기의 grip_r, grip_l 점.
+RAKE = (0.0, math.sin(math.radians(18)), math.cos(math.radians(18)))  # 손잡이 축 (위가 앞으로 18도)
+GRIPS = {
+    "rifle": {"R": ((-1, 0, 0), RAKE), "L": ((0, 0, 1), (0, 1, 0))},
+    "pistol": {"R": ((-1, 0, 0), RAKE), "L": ((1, 0, 0), RAKE)},
+    # 저격총 손목은 곧아서 막대를 옆으로 쥐듯 집게가 앞(방아쇠 쪽), 손가락은 아래로 감싼다
+    "sniper": {"R": ((-1, 0, 0), (0.0, 0.95, 0.3)), "L": ((0, 0, 1), (0, 1, 0))},
+    "knife": {"R": ((-1, 0, 0), (0, 1, 0))},
+    "frag": {"R": ((-1, 0, 0), (0, 0, 1))},
+    "flash": {"R": ((-1, 0, 0), (0, 0, 1))},
+    "smoke": {"R": ((-1, 0, 0), (0, 0, 1))},
+}
+# 팔꿈치가 향하는 쪽 (눈 좌표)
+POLE = {"R": Vector((0.35, -0.15, -0.92)), "L": Vector((-0.45, 0.0, -0.89))}
+# 한 손 무기일 때 쉬는 손: 어깨에서 이만큼 (화면 아래 밖)
+IDLE_HAND = {"L": Vector((-0.05, 0.2, -0.4))}
+
+FINGERS = ("thumb", "f_index", "f_middle", "f_ring", "f_pinky")
+
+
+def is_hand_group(name):
+    return name.startswith(("hand.", "palm.", "f_", "thumb."))
+
+
+# ---------------------------------------------------------------- 불러오기와 정리
+
+
+def load_source():
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=project_path(SRC_DIR, "arms_rig.glb"))
+    rig = bpy.data.objects["ArmsRig"]
+    mesh = bpy.data.objects["ArmsMesh"]
+    for o in list(bpy.context.scene.objects):
+        if o not in (rig, mesh):
+            bpy.data.objects.remove(o)
+    rig.animation_data_clear()
+    for a in list(bpy.data.actions):
+        bpy.data.actions.remove(a)
+    # 180도 돌려 +y 를 앞으로, 눈 뼈 머리를 원점으로
+    eye = rig.data.bones["camera"].head_local.copy()
+    rig.matrix_world = Matrix.Rotation(math.pi, 4, "Z") @ Matrix.Translation(-eye)
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in (rig, mesh):
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+    rig.name = "arms_v1"
+    rig.data.name = "arms_v1_rig"
+    mesh.name = "arms_v1_mesh"
+    mesh.data.name = "arms_v1_mesh"
+    for pb in rig.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+    return rig, mesh
+
+
+# ---------------------------------------------------------------- 팔 늘이기
+
+
+def lengthen_arms(rig, mesh):
+    """위팔과 아래팔을 ARM_STRETCH 배로 늘인다. 뼈는 편집 모드에서, 정점은 붙은 뼈의 무게만큼 같이 옮긴다."""
+    bones = rig.data.bones
+    disp = {}  # 무리 이름 -> 정점 자리 -> 옮길 양
+    for side in ("R", "L"):
+        up, fo = bones[f"upper_arm.{side}"], bones[f"forearm.{side}"]
+        d1 = (up.tail_local - up.head_local) * (ARM_STRETCH["upper_arm"] - 1)
+        d2 = (fo.tail_local - fo.head_local) * (ARM_STRETCH["forearm"] - 1)
+        uh, ut, fh, ft = up.head_local.copy(), up.tail_local.copy(), fo.head_local.copy(), fo.tail_local.copy()
+
+        def along(co, h, t):
+            v = t - h
+            return max(0.0, min(1.0, (co - h).dot(v) / v.length_squared))
+
+        disp[up.name] = lambda co, d1=d1, uh=uh, ut=ut: d1 * along(co, uh, ut)
+        disp[fo.name] = lambda co, d1=d1, d2=d2, fh=fh, ft=ft: d1 + d2 * along(co, fh, ft)
+        for b in bones[f"hand.{side}"].children_recursive + [bones[f"hand.{side}"]]:
+            disp[b.name] = lambda co, d=d1 + d2: d
+        disp[f"_bones_{side}"] = (up.name, fo.name, d1, d2)
+    # 정점
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    for v in mesh.data.vertices:
+        total, move = 0.0, Vector()
+        for g in v.groups:
+            total += g.weight
+            fn = disp.get(groups[g.group])
+            if fn:
+                move += fn(v.co) * g.weight
+        if total > 0:
+            v.co += move / total
+    # 뼈
+    bpy.context.view_layer.objects.active = rig
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = rig.data.edit_bones
+    for side in ("R", "L"):
+        up_name, fo_name, d1, d2 = disp[f"_bones_{side}"]
+        hand_names = [b.name for b in eb[f"hand.{side}"].children_recursive] + [f"hand.{side}"]
+        for n in hand_names:
+            eb[n].head += d1 + d2
+            eb[n].tail += d1 + d2
+        eb[fo_name].tail += d1 + d2
+        eb[fo_name].head += d1
+        eb[up_name].tail += d1
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return {s: round(bones[f"upper_arm.{s}"].length + bones[f"forearm.{s}"].length, 3) for s in ("R", "L")}
+
+
+# ---------------------------------------------------------------- 텍스처: 장갑과 군복
+
+
+def sleeve_boundary_v(mesh):
+    """팔 띠(손이 아닌 면)의 UV 가 차지하는 v 의 위 끝. 이보다 아래가 소매, 위가 손이다."""
+    me = mesh.data
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    hand_w = [sum(g.weight for g in v.groups if is_hand_group(groups[g.group])) for v in me.vertices]
+    uv = me.uv_layers.active.data
+    top = 0.0
+    for poly in me.polygons:
+        if all(hand_w[me.loops[i].vertex_index] < 0.01 for i in poly.loop_indices):
+            top = max(top, max(uv[i].uv.y for i in poly.loop_indices))
+    return top
+
+
+def blur(a, r):
+    """가로세로 (2r+1) 칸 평균 (가장자리는 이어 붙인다)"""
+    for axis in (0, 1):
+        pad = np.concatenate([a.take(range(-r, 0), axis=axis), a, a.take(range(r), axis=axis)], axis=axis)
+        c = np.cumsum(pad, axis=axis)
+        c = np.concatenate([np.zeros_like(c.take([0], axis=axis)), c], axis=axis)
+        n = a.shape[axis]
+        a = (c.take(range(2 * r + 1, 2 * r + 1 + n), axis=axis) - c.take(range(0, n), axis=axis)) / (2 * r + 1)
+    return a
+
+
+def make_texture(mesh):
+    size = 512
+    # 파일에 적힌 값(sRGB) 그대로 다루려고 읽고 쓸 때 모두 Non-Color 로 둔다.
+    # sRGB 로 두면 Blender 가 읽을 때는 선형으로 바꿔 주고 쓸 때는 그대로 써서 밝기가 어긋난다 (2026-10-10 확인).
+    src = bpy.data.images.load(project_path(SRC_DIR, "arms_gloves_01.png"))
+    src.colorspace_settings.name = "Non-Color"
+    px = np.empty(size * size * 4, dtype=np.float32)
+    src.pixels.foreach_get(px)
+    bpy.data.images.remove(src)
+    px = px.reshape(size, size, 4)  # 아래 줄부터
+    rgb = px[..., :3]
+    lum = rgb @ np.array([0.3, 0.59, 0.11], dtype=np.float32)
+    rng = np.random.default_rng(20261010)
+    out = np.zeros_like(px)
+    out[..., 3] = 1.0
+    boundary = int(round(sleeve_boundary_v(mesh) * size)) + 2
+
+    # 손: 맨살(빨강이 파랑보다 꽤 큰 곳)을 검은 가죽으로. 원래 장갑은 그대로. 명암은 원본에서 가져온다.
+    skin = np.clip(((rgb[..., 0] - rgb[..., 2]) - 0.03) / 0.06, 0.0, 1.0)[..., None]
+    leather = (0.16 + (lum[..., None] - 0.6) * 0.45 + rng.normal(0, 0.008, (size, size, 1))) * np.array([1.0, 0.97, 0.94])
+    glove = 0.1 + rgb * 0.9  # 원래 장갑의 검은 가죽도 명암이 보이게 조금 밝힌다
+    hand = glove * (1 - skin) + np.clip(leather, 0.04, 0.32) * skin
+    # 소매: 국방색 천. 원본 팔의 근육 명암을 주름처럼 약하게, 실 무늬와 얼룩을 더한다.
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    weave = 0.012 * np.sin(xx * math.pi / 1.5) * np.sin(yy * math.pi / 1.5)
+    blotch = blur(np.kron(rng.normal(0, 1, (size // 16, size // 16)), np.ones((16, 16))), 24)
+    blotch = (blotch - blotch.mean()) / (blotch.std() + 1e-6) * 0.015
+    fabric = np.array([0.30, 0.32, 0.21], dtype=np.float32) * (1 + (lum[..., None] - lum[:boundary].mean()) * 0.9)
+    fabric = fabric + (weave + blotch)[..., None] + rng.normal(0, 0.01, (size, size, 1))
+    # 띠의 위아래 가장자리 근처에 박음질 줄
+    for row in (6, boundary - 8):
+        fabric[row:row + 2] *= 0.7
+    out[..., :3] = np.where((yy < boundary)[..., None], np.clip(fabric, 0, 1), np.clip(hand, 0, 1))
+
+    img = bpy.data.images.new("arms_soldier_512", size, size, alpha=False)
+    img.colorspace_settings.name = "Non-Color"
+    img.pixels.foreach_set(out.ravel())
+    img.filepath_raw = TEX_OUT
+    img.file_format = "JPEG"
+    bpy.context.scene.render.image_settings.quality = 88
+    img.save()
+    bpy.data.images.remove(img)
+    img = bpy.data.images.load(TEX_OUT)
+    img.name = "arms_soldier_512"
+
+    mat = mesh.data.materials[0]
+    mat.name = "arms_soldier"
+    nt = mat.node_tree
+    for n in nt.nodes:
+        if n.type == "TEX_IMAGE":
+            n.image = img
+        if n.type == "BSDF_PRINCIPLED":
+            n.inputs["Roughness"].default_value = 0.85
+            n.inputs["Metallic"].default_value = 0.0
+    return boundary / size
+
+
+# ---------------------------------------------------------------- 소매 두께와 끝단
+
+
+def inflate_sleeves(mesh):
+    me = mesh.data
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    moved = 0
+    for v in me.vertices:
+        hand_w = sum(g.weight for g in v.groups if is_hand_group(groups[g.group]))
+        k = max(0.0, min(1.0, 1.0 - hand_w * 4))
+        if k > 0:
+            v.co += v.normal * SLEEVE_THICKNESS * k
+            moved += 1
+    return moved
+
+
+def add_cuffs(rig, mesh, v_sleeve):
+    """손목 소매 끝단: 아래팔 뼈 88~93% 자리에 아래팔보다 조금 굵은 고리. 아래팔 뼈에 붙는다."""
+    me = mesh.data
+    bm = bmesh.new()
+    bm.from_mesh(me)
+    deform = bm.verts.layers.deform.verify()
+    uv = bm.loops.layers.uv.active
+    groups = {g.name: g.index for g in mesh.vertex_groups}
+    added = 0
+    new_faces = []
+    for side in ("R", "L"):
+        bone = rig.data.bones[f"forearm.{side}"]
+        e, w = bone.head_local, bone.tail_local
+        axis = (w - e).normalized()
+        # 그 자리의 팔 굵기
+        radius = 0.0
+        for v in me.vertices:
+            t = (v.co - e).dot(axis) / (w - e).length
+            if 0.82 < t < 0.95:
+                radius = max(radius, ((v.co - e) - axis * (v.co - e).dot(axis)).length)
+        r_out, r_in = radius + 0.004, radius - 0.002
+        side_vec = axis.orthogonal().normalized()
+        up_vec = axis.cross(side_vec)
+        seg = 10
+        rings = []
+        for t, r in ((0.87, r_out), (0.93, r_out), (0.93, r_in), (0.87, r_in)):
+            c = e + (w - e) * t
+            ring = []
+            for i in range(seg):
+                a = 2 * math.pi * i / seg
+                vert = bm.verts.new(c + (side_vec * math.cos(a) + up_vec * math.sin(a)) * r)
+                vert[deform][groups[f"forearm.{side}"]] = 1.0
+                ring.append(vert)
+            rings.append(ring)
+        for k in range(4):
+            a_ring, b_ring = rings[k], rings[(k + 1) % 4]
+            for i in range(seg):
+                j = (i + 1) % seg
+                f = bm.faces.new((a_ring[i], a_ring[j], b_ring[j], b_ring[i]))
+                new_faces.append(f)
+                for li, loop in enumerate(f.loops):
+                    # 소매 천 가운데쯤의 UV
+                    loop[uv].uv = (0.3 + 0.02 * ((i + (li in (1, 2))) % seg), v_sleeve * (0.4 + 0.1 * (li in (2, 3))))
+                added += 1
+    bmesh.ops.recalc_face_normals(bm, faces=new_faces)
+    bm.to_mesh(me)
+    bm.free()
+    return added * 2
+
+
+# ---------------------------------------------------------------- 손의 기준 틀 (쉬는 자세)
+
+
+def hand_rest_frames(rig, mesh, v_sleeve):
+    """손마다: 손목 W, 손바닥 겉면 가운데 S, 손바닥이 보는 쪽 n, 손가락 쪽 f, 새끼에서 집게 쪽 r (쉬는 자세)"""
+    me = mesh.data
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    uvs = {}
+    for poly in me.polygons:
+        for li in poly.loop_indices:
+            uvs.setdefault(me.loops[li].vertex_index, []).append(me.uv_layers.active.data[li].uv.copy())
+    frames = {}
+    for side in ("R", "L"):
+        bones = rig.data.bones
+        W = bones[f"hand.{side}"].head_local.copy()
+        K = bones[f"f_middle.01.{side}"].head_local.copy()
+        r = (bones[f"f_index.01.{side}"].head_local - bones[f"f_pinky.01.{side}"].head_local).normalized()
+        f = (K - W).normalized()
+        # 손바닥: 텍스처의 오른쪽 섬(손금이 있는 쪽)에 놓인, 이 손의 손바닥 뼈 정점
+        pts, idx, nrm = [], [], Vector()
+        for v in me.vertices:
+            names = {groups[g.group]: g.weight for g in v.groups}
+            if sum(w for n, w in names.items() if n.startswith("palm.") and n.endswith(side)) < 0.5:
+                continue
+            us = uvs.get(v.index, [])
+            if not us or min(u.x for u in us) < 0.5 or min(u.y for u in us) < v_sleeve:
+                continue
+            pts.append(v.co.copy())
+            idx.append(v.index)
+            nrm += v.normal
+        S = sum(pts, Vector()) / len(pts)
+        n = (nrm - f * nrm.dot(f)).normalized()
+        frames[side] = {"W": W, "S": S, "f": f, "n": n, "r": r, "palm_count": len(pts), "palm_idx": idx}
+    return frames
+
+
+def basis(f, n, r_sign_vec):
+    """f 를 첫 축, n 을 f 에 직교하게 다듬어 둘째 축, 셋째 축은 f × n (r 쪽 부호 확인)"""
+    f = f.normalized()
+    n = (n - f * n.dot(f)).normalized()
+    third = f.cross(n)
+    if third.dot(r_sign_vec) < 0:
+        third = -third
+    return Matrix((f, n, third)).transposed()
+
+
+# ---------------------------------------------------------------- 자세 잡기
+
+
+def reset_pose(rig):
+    for pb in rig.pose.bones:
+        pb.location = (0, 0, 0)
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        pb.scale = (1, 1, 1)
+    bpy.context.view_layer.update()
+
+
+def place_weapon(weapon_id):
+    """무기 glb 를 불러와 눈 좌표의 1인칭 자리에 둔다. 돌려주는 것: 맨 위 물체, 불러온 물체들"""
+    before = set(bpy.data.objects)
+    bpy.ops.import_scene.gltf(filepath=project_path("assets", f"{weapon_id}_v1.glb"))
+    objs = [o for o in bpy.data.objects if o not in before]
+    root = bpy.data.objects[f"{weapon_id}_v1"]
+    vx, vy, vz = root["viewOffset"]
+    tilt = math.radians(root.get("viewTilt", 0.0))
+    yaw = math.radians(root.get("viewYaw", 0.0))
+    # 게임(main.js)과 같은 순서: 먼저 tilt(x 축), 그다음 yaw(위 축). three.js 에서는 Euler(tilt, yaw, 0, "YXZ")
+    root.matrix_world = Matrix.Translation((vx, -vz, vy)) @ Matrix.Rotation(yaw, 4, "Z") @ Matrix.Rotation(tilt, 4, "X")
+    bpy.context.view_layer.update()
+    return root, objs
+
+
+def world_bvh(objs, extra=None):
+    deps = bpy.context.evaluated_depsgraph_get()
+    verts, polys = [], []
+    for o in objs:
+        if o.type != "MESH":
+            continue
+        ev = o.evaluated_get(deps)
+        m = ev.to_mesh()
+        base = len(verts)
+        verts += [o.matrix_world @ v.co for v in m.vertices]
+        polys += [[base + i for i in p.vertices] for p in m.polygons]
+        ev.to_mesh_clear()
+    if extra:
+        base = len(verts)
+        verts += extra[0]
+        polys += [[base + i for i in p] for p in extra[1]]
+    return BVHTree.FromPolygons(verts, polys)
+
+
+def root_matrix(rig, yaw_deg, oy):
+    """뿌리 뼈: 머리를 축으로 yaw 만큼 돌리고(음수면 왼어깨가 앞으로) 앞으로 oy, 아래로 SHOULDER_DROP 옮긴다"""
+    rest = rig.data.bones["root"].matrix_local
+    h = rest.translation
+    return Matrix.Translation(Vector((0, oy, SHOULDER_DROP)) + h) @ Matrix.Rotation(math.radians(yaw_deg), 4, "Z") @ Matrix.Translation(-h) @ rest
+
+
+def solve_root(rig, wrists):
+    """손마다 어깨에서 손목까지가 REACH 안에 들고 0.78 에 가장 가깝게 하는 (yaw, oy). 못 찾으면 가장 덜 어긋난 것."""
+    bones = rig.data.bones
+    best = None
+    for yaw in (range(-50, 1, 2) if len(wrists) > 1 else (0,)):  # 한 손 무기는 상체를 돌리지 않는다
+        for k in range(0, 26):
+            oy = k * 0.01
+            m = root_matrix(rig, yaw, oy) @ bones["root"].matrix_local.inverted()
+            score, worst = 0.0, 0.0
+            for side, W in wrists.items():
+                A = m @ bones[f"upper_arm.{side}"].head_local
+                L = bones[f"upper_arm.{side}"].length + bones[f"forearm.{side}"].length
+                r = (W - A).length / L
+                score += (r - 0.78) ** 2
+                worst = max(worst, max(0.0, r - REACH[1], REACH[0] - r))
+            key = (worst > 0, worst, score + 0.00002 * abs(yaw))
+            if best is None or key < best[0]:
+                best = (key, yaw, oy)
+    return best[1], best[2]
+
+
+def set_bone_world(rig, name, matrix):
+    rig.pose.bones[name].matrix = matrix
+    bpy.context.view_layer.update()
+
+
+def bone_frame(y_axis, x_hint):
+    y = y_axis.normalized()
+    x = (x_hint - y * x_hint.dot(y)).normalized()
+    z = x.cross(y)
+    return Matrix((x, y, z)).transposed()
+
+
+def solve_arm(rig, side, W, hand_rot):
+    """두 뼈 IK 를 직접 푼다: 어깨 A, 손목 W, 팔꿈치는 POLE 쪽. 위팔, 아래팔, 손 뼈의 자세를 정한다."""
+    bones = rig.data.bones
+    up, fo = bones[f"upper_arm.{side}"], bones[f"forearm.{side}"]
+    A = rig.pose.bones[f"upper_arm.{side}"].head.copy()
+    L1, L2 = up.length, fo.length
+    d = W - A
+    D = min(d.length, (L1 + L2) * 0.999)
+    u = d.normalized()
+    cos_a = (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)
+    sin_a = math.sqrt(max(0.0, 1 - cos_a * cos_a))
+    q = POLE[side]
+    v = (q - u * q.dot(u)).normalized()
+    E = A + (u * cos_a + v * sin_a) * L1
+    # 위팔: 쉬는 자세의 x 축을 최소 회전으로 옮긴 것을 힌트로
+    rest_up = up.matrix_local.to_3x3()
+    rot = rest_up.col[1].rotation_difference((E - A).normalized()).to_matrix()
+    set_bone_world(rig, up.name, Matrix.Translation(A) @ bone_frame(E - A, rot @ rest_up.col[0]).to_4x4())
+    # 아래팔: 손을 따라 비틀리게 (손의 쉬는 x 축을 손과 함께 돌린 것을 힌트로)
+    rest_fo = fo.matrix_local.to_3x3()
+    rest_hand = bones[f"hand.{side}"].matrix_local.to_3x3()
+    hint = hand_rot @ rest_hand.inverted() @ rest_fo.col[0]
+    set_bone_world(rig, fo.name, Matrix.Translation(E) @ bone_frame(W - E, hint).to_4x4())
+    set_bone_world(rig, f"hand.{side}", Matrix.Translation(W) @ hand_rot.to_4x4())
+    # 팔꿈치가 화면 안에 보이는지: 눈 앞(y>0)이고 아래로 시야각 반보다 덜 내려갔으면 보인다
+    below = math.degrees(math.atan2(-E.z, E.y)) if E.y > 0 else 90.0
+    return {"elbow": [round(c, 3) for c in E], "reach": round(d.length / (L1 + L2), 3),
+            "elbow_below_view_deg": round(below - VIEW_FOV / 2, 1)}
+
+
+def chain(side, finger):
+    return [f"{finger}.0{i}.{side}" for i in (1, 2, 3)]
+
+
+def contact_points(rig, names):
+    pts = []
+    for n in names:
+        pb = rig.pose.bones[n]
+        pts += [rig.matrix_world @ ((pb.head + pb.tail) / 2), rig.matrix_world @ pb.tail]
+    return pts
+
+
+RAY_DIRS = (Vector((0.577, 0.577, 0.577)), Vector((-0.6, 0.48, -0.64)), Vector((0.1, -0.7, 0.707)))
+
+
+def is_inside(bvh, p):
+    """p 에서 세 방향으로 광선을 쏘아 겉면을 지나는 횟수가 홀수인 방향이 둘 이상이면 안쪽 (얇은 부품 근처에서도 맞다)"""
+    odd = 0
+    for d in RAY_DIRS:
+        n, origin = 0, p.copy()
+        for _ in range(64):
+            loc, _, _, _ = bvh.ray_cast(origin, d)
+            if loc is None:
+                break
+            n += 1
+            origin = loc + d * 1e-5
+        odd += n % 2
+    return odd >= 2
+
+
+def touching(bvh, pts, radius):
+    for p in pts:
+        loc, normal, _, dist = bvh.find_nearest(p)
+        if loc is None:
+            continue
+        if dist < radius or is_inside(bvh, p):
+            return True
+    return False
+
+
+def tip_distance(bvh, rig, name):
+    p = rig.matrix_world @ rig.pose.bones[name].tail
+    loc, normal, _, dist = bvh.find_nearest(p)
+    return dist if (p - loc).dot(normal) >= 0 else -dist
+
+
+def curl_fingers(rig, side, bvh):
+    """마디마다: 끝이 무기에 가까워지는 쪽(손가락은 ±x, 엄지는 ±x, ±z 축)을 고르고, 그 마디가 무기에 닿을 때까지
+    3도씩 굽힌다. 처음부터 닿아 있으면 그 마디는 굽히지 않는다."""
+    result = {}
+    for finger in FINGERS:
+        names = chain(side, finger)
+        limit = 50 if finger == "thumb" else 95
+        joints = []
+        for name in names:
+            pb = rig.pose.bones[name]
+            base_q = pb.rotation_quaternion.copy()
+            axes = [Vector((1, 0, 0)), Vector((-1, 0, 0))]
+            if finger == "thumb":
+                axes += [Vector((0, 0, 1)), Vector((0, 0, -1))]
+            best = None
+            for axis in axes:
+                pb.rotation_quaternion = base_q @ Quaternion(axis, math.radians(6))
+                bpy.context.view_layer.update()
+                dd = tip_distance(bvh, rig, names[-1])
+                if best is None or dd < best[0]:
+                    best = (dd, axis)
+            angle = 0
+
+            def inside_count():
+                return sum(is_inside(bvh, q) for q in contact_points(rig, names[len(joints):]))
+
+            # 처음부터 이 마디나 그 끝 마디가 무기 안에 있으면(쉬는 자세의 엄지가 그렇다), 네 방향 가운데
+            # 가장 잘 빠지는 쪽으로 3도씩 돌려 끝까지 꺼낸다 (60도까지)
+            if inside_count():
+                trial = []
+                for axis in (Vector((1, 0, 0)), Vector((-1, 0, 0)), Vector((0, 0, 1)), Vector((0, 0, -1))):
+                    pb.rotation_quaternion = base_q @ Quaternion(axis, math.radians(15))
+                    bpy.context.view_layer.update()
+                    trial.append((inside_count(), axis))
+                out_axis = min(trial, key=lambda t: t[0])[1]
+                k = 0
+                pb.rotation_quaternion = base_q
+                bpy.context.view_layer.update()
+                while k < 60 and inside_count():
+                    k += 3
+                    pb.rotation_quaternion = base_q @ Quaternion(out_axis, math.radians(k))
+                    bpy.context.view_layer.update()
+                joints.append(-k)
+                continue
+            if angle == 0:
+                while angle < limit:
+                    pb.rotation_quaternion = base_q @ Quaternion(best[1], math.radians(angle))
+                    bpy.context.view_layer.update()
+                    if touching(bvh, contact_points(rig, [name]), FINGER_RADIUS):
+                        angle = max(0, angle - 3) if angle else 0
+                        break
+                    angle += 3
+            pb.rotation_quaternion = base_q @ Quaternion(best[1], math.radians(angle))
+            bpy.context.view_layer.update()
+            joints.append(angle)
+        touched = touching(bvh, contact_points(rig, names), FINGER_RADIUS + 0.004)
+        result[finger] = {"touch": touched, "curl_deg": joints}
+    return result
+
+
+def hand_mesh_check(mesh, side, bvh):
+    """손 정점(장갑) 가운데 무기 겉면 안으로 4mm 넘게 들어간 수, 손바닥에서 무기까지 가장 가까운 거리"""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = mesh.evaluated_get(deps)
+    m = ev.to_mesh()
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    inside, total, palm_min, where, deepest = 0, 0, 1.0, {}, 0.0
+    for v, ov in zip(m.vertices, mesh.data.vertices):
+        names = {groups[g.group]: g.weight for g in ov.groups}
+        hand_w = sum(w for n, w in names.items() if is_hand_group(n) and n.endswith(side))
+        if hand_w < 0.5:
+            continue
+        total += 1
+        p = mesh.matrix_world @ v.co
+        loc, normal, _, dist = bvh.find_nearest(p)
+        depth = dist if is_inside(bvh, p) else -dist
+        if depth > 0.004:
+            inside += 1
+            top = max(names.items(), key=lambda kv: kv[1])[0]
+            where[top.split(".")[0]] = where.get(top.split(".")[0], 0) + 1
+            deepest = max(deepest, depth)
+        if sum(w for n, w in names.items() if n.startswith("palm.") and n.endswith(side)) > 0.5:
+            palm_min = min(palm_min, max(0.0, (p - loc).dot(normal)) if depth <= 0 else 0.0)
+    ev.to_mesh_clear()
+    return {"hand_verts": total, "inside_4mm": inside, "inside_where": where, "deepest_m": round(deepest, 4), "palm_gap_m": round(palm_min, 4)}
+
+
+def palm_after(mesh, side, frames):
+    """자세를 잡은 뒤 손바닥 정점(쉬는 자세에서 고른 것)의 가운데와 평균 법선"""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = mesh.evaluated_get(deps)
+    m = ev.to_mesh()
+    idx = frames[side]["palm_idx"]
+    c = sum((mesh.matrix_world @ m.vertices[i].co for i in idx), Vector()) / len(idx)
+    n = sum((m.vertices[i].normal for i in idx), Vector()).normalized()
+    ev.to_mesh_clear()
+    return c, n
+
+
+def hand_mesh_polys(mesh, side):
+    """한 손(장갑)의 변형된 면 (권총 왼손이 오른손 손가락 위를 감쌀 때 부딪칠 것으로 쓴다)"""
+    deps = bpy.context.evaluated_depsgraph_get()
+    ev = mesh.evaluated_get(deps)
+    m = ev.to_mesh()
+    groups = {g.index: g.name for g in mesh.vertex_groups}
+    keep = set()
+    for ov in mesh.data.vertices:
+        if sum(g.weight for g in ov.groups if is_hand_group(groups[g.group]) and groups[g.group].endswith(side)) > 0.5:
+            keep.add(ov.index)
+    verts = [mesh.matrix_world @ v.co for v in m.vertices]
+    polys = [list(p.vertices) for p in m.polygons if all(i in keep for i in p.vertices)]
+    ev.to_mesh_clear()
+    return verts, polys
+
+
+def pose_for(rig, mesh, frames, weapon_id):
+    reset_pose(rig)
+    root, objs = place_weapon(weapon_id)
+    R_root = root.matrix_world.to_3x3()
+    spec = GRIPS[weapon_id]
+    targets = {}
+    for side, (p, t) in spec.items():
+        S = bpy.data.objects[f"grip_{side.lower()}_{weapon_id}"].matrix_world.translation.copy()
+        p = (R_root @ Vector(p)).normalized()
+        t = (R_root @ Vector(t)).normalized()
+        f = p.cross(t) if side == "R" else t.cross(p)
+        fr = frames[side]
+        B_rest = basis(fr["f"], fr["n"], fr["r"])
+        B_tgt = basis(f, p, t)
+        delta = B_tgt @ B_rest.inverted()
+        hand_rot = delta @ rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
+        W = S - p * PALM_CLEARANCE - delta @ (fr["S"] - fr["W"])
+        targets[side] = (W, hand_rot, S, p)
+    # 어깨 돌리기와 당기기
+    yaw, oy = solve_root(rig, {s: v[0] for s, v in targets.items()})
+    set_bone_world(rig, "root", root_matrix(rig, yaw, oy))
+    info = {"shoulder_yaw_deg": yaw, "shoulder_forward_m": round(oy, 3), "hands": {}}
+    for side in ("R", "L"):
+        if side in targets:
+            W, hand_rot = targets[side][:2]
+        else:
+            A = rig.pose.bones[f"upper_arm.{side}"].head.copy()
+            W = A + IDLE_HAND[side]
+            hand_rot = rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
+        info["hands"][side] = solve_arm(rig, side, W, hand_rot)
+    bvh = world_bvh(objs)
+    for side in ("R", "L"):
+        if side not in targets:
+            continue
+        c, n = palm_after(mesh, side, frames)
+        S, p = targets[side][2], targets[side][3]
+        info["hands"][side]["palm_error_m"] = round((c - S).length, 4)
+        info["hands"][side]["palm_facing"] = round(n.dot(p), 3)
+        b = bvh
+        if weapon_id == "pistol" and side == "L":
+            b = world_bvh(objs, hand_mesh_polys(mesh, "R"))
+        info["hands"][side]["fingers"] = curl_fingers(rig, side, b)
+        info["hands"][side].update(hand_mesh_check(mesh, side, bvh))
+        info["hands"][side]["touching"] = sum(v["touch"] for v in info["hands"][side]["fingers"].values())
+    return root, objs, info
+
+
+def bake(rig, weapon_id):
+    act = bpy.data.actions.new(f"hold_{weapon_id}")
+    rig.animation_data_create()
+    rig.animation_data.action = act
+    for pb in rig.pose.bones:
+        for path in ("location", "rotation_quaternion", "scale"):
+            pb.keyframe_insert(path, frame=1)
+    act.use_fake_user = True
+    rig.animation_data.action = None
+    return act
+
+
+# ---------------------------------------------------------------- 그림
+
+
+def setup_render():
+    scene = bpy.context.scene
+    engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
+    world = bpy.data.worlds.new("arms_render_world")
+    world.use_nodes = True
+    world.node_tree.nodes["Background"].inputs["Color"].default_value = (0.55, 0.57, 0.6, 1.0)
+    world.node_tree.nodes["Background"].inputs["Strength"].default_value = 1.0
+    scene.world = world
+    sun = bpy.data.objects.new("arms_render_sun", bpy.data.lights.new("arms_render_sun", "SUN"))
+    sun.data.energy = 4.0
+    sun.rotation_euler = Euler((math.radians(50), math.radians(-20), math.radians(30)))
+    fill = bpy.data.objects.new("arms_render_fill", bpy.data.lights.new("arms_render_fill", "SUN"))
+    fill.data.energy = 2.0
+    fill.rotation_euler = Euler((math.radians(-60), 0, math.radians(200)))
+    scene.collection.objects.link(fill)
+    scene.collection.objects.link(sun)
+    cam = bpy.data.objects.new("arms_render_cam", bpy.data.cameras.new("arms_render_cam"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    return cam
+
+
+def render_views(cam, weapon_id, root):
+    scene = bpy.context.scene
+    files = []
+    # 눈: 게임과 같은 세로 시야각, 16:9
+    cam.data.type = "PERSP"
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.angle = math.radians(VIEW_FOV)
+    cam.data.clip_start = 0.01
+    cam.location = (0, 0, 0)
+    cam.rotation_euler = Euler((math.radians(90), 0, 0))
+    scene.render.resolution_x, scene.render.resolution_y = 960, 540
+    scene.render.filepath = os.path.join(RENDER_DIR, f"{weapon_id}_eye.png")
+    bpy.ops.render.render(write_still=True)
+    files.append(os.path.relpath(scene.render.filepath, ROOT))
+    # 오른쪽 옆: 쥔 손 가까이
+    c = bpy.data.objects[f"grip_r_{weapon_id}"].matrix_world.translation
+    cam.data.type = "ORTHO"
+    cam.data.sensor_fit = "AUTO"
+    cam.data.ortho_scale = 0.6 if weapon_id in ("rifle", "sniper") else 0.3
+    cam.location = c + Vector((1.0, 0.1 if weapon_id in ("rifle", "sniper") else 0.0, 0.0))
+    cam.rotation_euler = Euler((math.radians(90), 0, math.radians(90)))
+    scene.render.resolution_x, scene.render.resolution_y = 800, 600
+    scene.render.filepath = os.path.join(RENDER_DIR, f"{weapon_id}_side.png")
+    bpy.ops.render.render(write_still=True)
+    files.append(os.path.relpath(scene.render.filepath, ROOT))
+    return files
+
+
+# ---------------------------------------------------------------- 만들기
+
+
+def build():
+    os.makedirs(RENDER_DIR, exist_ok=True)
+    rig, mesh = load_source()
+    arm_length = lengthen_arms(rig, mesh)
+    v_sleeve = make_texture(mesh)
+    inflated = inflate_sleeves(mesh)
+    cuff_tris = add_cuffs(rig, mesh, v_sleeve)
+    frames = hand_rest_frames(rig, mesh, v_sleeve)
+    cam = setup_render()
+    result = {"arm_length_m": arm_length, "sleeve_verts": inflated, "cuff_tris": cuff_tris, "palm_verts": {s: f["palm_count"] for s, f in frames.items()},
+              "rest_frames": {s: {k: [round(c, 3) for c in v] for k, v in f.items() if k not in ("palm_count", "palm_idx")} for s, f in frames.items()},
+              "weapons": {}}
+    if os.environ.get("ARMS_ONLY_FRAMES"):
+        return result
+    for weapon_id in WEAPON_IDS:
+        root, objs, info = pose_for(rig, mesh, frames, weapon_id)
+        bake(rig, weapon_id)
+        info["renders"] = render_views(cam, weapon_id, root)
+        result["weapons"][weapon_id] = info
+        for o in objs:
+            bpy.data.objects.remove(o)
+        for coll in (bpy.data.meshes, bpy.data.materials, bpy.data.images):
+            for b in [b for b in coll if b.users == 0 and b.name != "arms_soldier_512"]:
+                coll.remove(b)
+    failures = []
+    for w, info in result["weapons"].items():
+        for side, h in info["hands"].items():
+            if "fingers" not in h:
+                continue
+            if h["palm_gap_m"] > GRIP_RULES["palm_gap_max_m"]:
+                failures.append(f"{w} {side}: 손바닥이 {h['palm_gap_m']}m 떠 있다")
+            if h["inside_4mm"] > GRIP_RULES["inside_ratio_max"] * h["hand_verts"]:
+                failures.append(f"{w} {side}: 장갑 정점 {h['inside_4mm']}/{h['hand_verts']} 가 4mm 넘게 파묻혔다")
+            if h["touching"] < GRIP_RULES["touching_min"]:
+                failures.append(f"{w} {side}: 무기에 닿은 손가락이 {h['touching']} 개뿐이다")
+    if failures:
+        raise RuntimeError("쥔 자세 기준을 어겼다:\n" + "\n".join(failures))
+    result["grip_rules"] = GRIP_RULES
+    reset_pose(rig)
+    for o in (cam, bpy.data.objects["arms_render_sun"], bpy.data.objects["arms_render_fill"]):
+        bpy.data.objects.remove(o)
+
+    # 내보내기: 뼈대와 메시, 동작 일곱
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in (rig, mesh):
+        o.select_set(True)
+    bpy.context.view_layer.objects.active = rig
+    rig["hodl_kind"] = "arms"
+    rig["eye"] = "origin"
+    rig["forward"] = "+y in Blender, -z in three.js"
+    rig["poses"] = [f"hold_{w}" for w in WEAPON_IDS]
+    bpy.ops.export_scene.gltf(
+        filepath=GLB_OUT, export_format="GLB", use_selection=True, export_yup=True, export_apply=False,
+        export_extras=True, export_cameras=False, export_lights=False, export_image_format="AUTO",
+        export_animations=True, export_animation_mode="ACTIONS", export_skins=True,
+        export_force_sampling=True, export_frame_range=False,
+    )
+    bpy.context.preferences.filepaths.save_version = 0  # 덮어쓸 때 .blend1 백업을 남기지 않는다
+    bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT, compress=True, relative_remap=True)
+    mesh.data.calc_loop_triangles()
+    result["triangles"] = len(mesh.data.loop_triangles)
+    result["glb_bytes"] = os.path.getsize(GLB_OUT)
+    return result
+
+
+if __name__ == "__main__":
+    print("arms_v1:", json.dumps(build(), ensure_ascii=False))

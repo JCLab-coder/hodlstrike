@@ -20,7 +20,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -298,6 +298,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         }
         if (helmet !== undefined) t.helmet = helmet;
       }
+    },
+
+    // 1인칭 손과 총을 그릴지. 사진 검사에서 손과 총이 화면 어디를 덮는지 재려고 끄고 켠다 (판정과는 상관없다)
+    showViewmodel(on) {
+      viewScene.visible = on;
     },
 
     // 무기를 모두 처음 상태(탄창 가득, 퍼짐 최소, 확대 안 함)로 되돌리고, 시작 무기를 꺼낸 채로 든다

@@ -1,0 +1,7 @@
+PSX First Person Arms (Drillimpact) 의 라이선스 근거. zip 안에는 라이선스 파일이 없다.
+배포 페이지 https://drillimpact.itch.io/psx-first-person-arms-free 를 2026-10-10 에 받아 적힌 문구를 그대로 옮겼다.
+
+- Asset license Creative Commons Zero v1.0 Universal
+- License: This asset is released under CC0 (Public Domain).
+- 댓글: What's the license? / Drillimpact: The asset is free for commercial use. No credit is required. / 8bitprodigy: Right, but what's the license? CC0? / Drillimpact: Yes CC0
+- 받은 파일: psx-first-person-arms-free-game-assets.zip (3.8 MB, SHA-256 13689348acce167599db2b7190214aa4dbe914f5547f74e1877ff61361fc8cb8). 저장소에는 arms_rig.glb 와 텍스처 셋만 옮겼다.

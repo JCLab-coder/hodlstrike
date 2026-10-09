@@ -61,7 +61,7 @@ function findByPrefix(root, prefix) {
   return found;
 }
 
-// guns: { 무기 id: 1인칭 장면에 놓인 무기 노드 }. 지금 든 무기 하나만 보인다.
+// guns: { 무기 id: 1인칭 장면에 놓인 무기 묶음(무기와 쥔 손) }. 지금 든 무기 하나만 보인다.
 export function createEffects(scene, guns) {
   const views = Object.fromEntries(
     Object.entries(guns).map(([id, root]) => {
@@ -76,7 +76,8 @@ export function createEffects(scene, guns) {
         flash.visible = false;
         muzzle.add(flash);
       }
-      return [id, { root, base: root.position.clone(), flash, magazine, magBase: magazine?.position.clone() }];
+      const item = root.userData.item ?? root;
+      return [id, { root, item, base: root.position.clone(), flash, magazine, magBase: magazine?.position.clone() }];
     }),
   );
 
@@ -157,7 +158,7 @@ export function createEffects(scene, guns) {
         } else {
           raise = Math.max(raise, 1 - easeOut((throwP - 0.4) / 0.6));
         }
-        v.root.visible = v.root.visible && !(throwP > 0.3 && throwP < 0.5);
+        v.item.visible = !(throwP > 0.3 && throwP < 0.5); // 손을 떠난 수류탄만 잠깐 숨긴다
       }
       // 재장전: 총을 내려 기울이고, 탄창을 뺐다 끼운다
       let dip = 0;

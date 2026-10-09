@@ -4,6 +4,7 @@
 
 import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 import { Sky } from "three/addons/objects/Sky.js";
 
 import plan from "../../maps/map_block.json";
@@ -15,6 +16,7 @@ import knifeUrl from "../../assets/knife_v1.glb?url";
 import fragUrl from "../../assets/frag_v1.glb?url";
 import flashUrl from "../../assets/flash_v1.glb?url";
 import smokeUrl from "../../assets/smoke_v1.glb?url";
+import armsUrl from "../../assets/arms_v1.glb?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
@@ -157,7 +159,9 @@ const updateTargets = createTargetViews(scene, game.targets);
 const loader = new GLTFLoader();
 
 async function loadAssets() {
-  const [map, ...guns] = await Promise.all([mapUrl, ...WEAPON_ORDER.map((id) => WEAPON_MODELS[id].url)].map((u) => loader.loadAsync(u)));
+  const [map, arms, ...guns] = await Promise.all(
+    [mapUrl, armsUrl, ...WEAPON_ORDER.map((id) => WEAPON_MODELS[id].url)].map((u) => loader.loadAsync(u)),
+  );
 
   map.scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -167,15 +171,36 @@ async function loadAssets() {
   });
   scene.add(map.scene);
 
-  // 무기 원점은 쥔 손의 가운데. 카메라 기준 자리는 무기 파일에 적힌 viewOffset 을 쓴다.
+  // 무기마다 1인칭 묶음: 카메라 기준 viewOffset 자리에 무기(viewTilt, viewYaw 만큼 돌림)와 그 무기를 쥔 손.
+  // 손 파일(blender/arms_v1.py)은 원점이 눈이고, 무기마다 쥔 자세 hold_<id> 를 동작으로 가진다.
+  // 손을 묶음 안에 눈 자리(-viewOffset)로 두어, 반동과 재장전으로 묶음이 움직이면 손도 같이 움직인다.
   const views = {};
   const thrown = {}; // 던진 수류탄 모양 (맵 장면에 복제해 쓴다)
   WEAPON_ORDER.forEach((id, i) => {
     const root = guns[i].scene.getObjectByName(WEAPON_MODELS[id].root);
     if (!root) throw new Error(`${id} 모양 파일에 ${WEAPON_MODELS[id].root} 가 없다`);
-    guns[i].scene.position.fromArray(root.userData.viewOffset);
-    viewScene.add(guns[i].scene);
-    views[id] = guns[i].scene;
+    const view = new THREE.Group();
+    view.name = `view_${id}`;
+    view.position.fromArray(root.userData.viewOffset);
+    const pivot = new THREE.Group();
+    // 앞을 viewTilt 만큼 들고 총구를 viewYaw 만큼 안쪽으로 (blender/arms_v1.py 가 손을 같은 순서로 맞춘다)
+    pivot.rotation.set(THREE.MathUtils.degToRad(root.userData.viewTilt ?? 0), THREE.MathUtils.degToRad(root.userData.viewYaw ?? 0), 0, "YXZ");
+    pivot.add(guns[i].scene);
+    view.add(pivot);
+    const hands = cloneSkinned(arms.scene);
+    hands.position.fromArray(root.userData.viewOffset).negate();
+    const clip = arms.animations.find((a) => a.name === `hold_${id}`);
+    if (!clip) throw new Error(`손 파일에 hold_${id} 자세가 없다`);
+    const mixer = new THREE.AnimationMixer(hands);
+    mixer.clipAction(clip).play();
+    mixer.update(0);
+    hands.traverse((o) => {
+      if (o.isMesh) o.frustumCulled = false; // 뼈로 움직인 손은 처음 상자와 자리가 달라 잘못 잘릴 수 있다
+    });
+    view.add(hands);
+    view.userData.item = guns[i].scene; // 손에 든 물건만 (던지는 동안 수류탄만 숨긴다)
+    viewScene.add(view);
+    views[id] = view;
     if (weaponDef(id).kind === "grenade") thrown[id] = root;
   });
   effects = createEffects(scene, views);
@@ -398,7 +423,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene }),
       );
     }
   })

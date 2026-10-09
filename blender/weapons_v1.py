@@ -10,16 +10,16 @@ v0(상자와 원통 조립)을 갈아 치운다. 실제 크기와 부품(총열,
   MCP: runpy.run_path("<프로젝트>/blender/weapons_v1.py", run_name="not_main")["build"]()
 
 좌표 (v0 과 같다):
-- 단위는 m. 원점은 오른손이 손잡이를 쥔 가운데 (수류탄은 몸 가운데).
+- 단위는 m. 원점은 손잡이 근처다 (수류탄은 몸 가운데, 저격총은 손목 아래). 손이 닿는 자리는 grip_r, grip_l 표시가 정한다.
 - 앞(총구, 칼끝)은 Blender 의 +y, three.js 의 -z. 위는 Blender 의 +z, three.js 의 +y. 오른쪽은 +x.
-- 맨 위 물체(<id>_v1)의 extras 에 1인칭 화면에서 놓을 자리(viewOffset, three.js 좌표)를 적는다.
+- 맨 위 물체(<id>_v1)의 extras 에 1인칭 화면에서 놓을 자리(viewOffset, three.js 좌표), 앞을 들어 올리는 각도(viewTilt, 도, x 축 둘레), 총구를 안쪽으로 돌리는 각도(viewYaw, 도, 위 축 둘레)를 적는다.
 
 다음 수업의 손 동작에 쓰려고 따로 움직이는 부품 (모두 맨 위 물체의 자식, 이름 뒤에 _<id>):
 - magazine_<id> : 탄창. 원점은 탄창 윗면 가운데. 빼면 travel 방향으로 내려간다.
 - bolt_<id>     : 노리쇠 (소총은 장전 손잡이, 권총은 슬라이드, 저격총은 노리쇠 손잡이). 원점이 움직이는 기준.
 - trigger_<id>  : 방아쇠. 원점이 도는 축.
 - lever_<id>, pin_<id> : 수류탄의 손잡이 쇠와 안전핀.
-- grip_r_<id>, grip_l_<id> : 오른손, 왼손이 쥘 자리를 나타내는 빈 물체.
+- grip_r_<id>, grip_l_<id> : 오른손, 왼손 손바닥 가운데가 닿는 점을 나타내는 빈 물체 (blender/arms_v1.py 가 손을 여기에 맞춘다).
 - muzzle_<id>   : 총구 끝 빈 물체 (총구 불꽃). 칼은 tip_knife.
 부품의 extras: role(무엇인지), travel(다 움직였을 때 원점이 옮겨 가는 양, three.js 좌표 m), turn(도는 각도, 도).
 
@@ -73,14 +73,21 @@ def glb_path(weapon_id):
 
 # 1인칭 화면에서 카메라에 대한 무기 원점의 자리 (three.js 좌표, m)
 VIEW_OFFSET = {
-    "rifle": (0.19, -0.25, -0.52),  # 몸통과 덮개, 가늠쇠까지 보이게. 개머리는 화면 아래로 나간다
-    "pistol": (0.16, -0.19, -0.38),
-    "sniper": (0.2, -0.27, -0.64),  # 소총보다 길어서 더 앞
-    "knife": (0.15, -0.18, -0.32),
-    "frag": (0.2, -0.17, -0.36),  # 수류탄은 셋 다 같은 자리에 오른손으로 든다
-    "flash": (0.2, -0.17, -0.36),
-    "smoke": (0.2, -0.17, -0.36),
+    "rifle": (0.19, -0.22, -0.46),  # 몸통과 덮개, 가늠쇠가 보이고 개머리는 화면 오른쪽 아래 밖으로 나간다
+    "pistol": (0.15, -0.18, -0.38),
+    "sniper": (0.19, -0.24, -0.5),  # 소총보다 길어서 조금 더 앞
+    "knife": (0.17, -0.2, -0.36),
+    "frag": (0.19, -0.18, -0.38),  # 수류탄은 셋 다 같은 자리에 오른손으로 든다
+    "flash": (0.19, -0.18, -0.38),
+    "smoke": (0.19, -0.18, -0.38),
 }
+
+
+# 1인칭 화면에서 무기 앞을 들어 올리는 각도 (도, x 축 둘레). 칼은 날이 앞위로 서게 쥔다.
+VIEW_TILT = {"knife": 37.0, "rifle": 3.0, "sniper": 3.0}
+# 1인칭 화면에서 총구를 안쪽(왼쪽)으로 돌리는 각도 (도, 위 축 둘레). 개머리가 화면 오른쪽 아래 밖으로 빠진다.
+# 돌리는 순서: 먼저 viewTilt, 그다음 viewYaw (Blender Rz·Rx, three.js Euler 'YXZ').
+VIEW_YAW = {"rifle": 6.0, "sniper": 6.0, "pistol": 3.0}
 
 
 def three(v):
@@ -409,6 +416,8 @@ def mark_root(root, weapon_id):
     root["origin"] = "grip" if weapon_id not in ("frag", "flash", "smoke") else "body"
     root["forward"] = "+y in Blender, -z in three.js"
     root["viewOffset"] = list(VIEW_OFFSET[weapon_id])
+    root["viewTilt"] = VIEW_TILT.get(weapon_id, 0.0)
+    root["viewYaw"] = VIEW_YAW.get(weapon_id, 0.0)
 
 
 def arc(cy, cz, r, a0, a1, n):
@@ -517,8 +526,8 @@ def build_rifle(coll, g):
     trig.hull([(0.046, 0.046), (0.054, 0.046), (0.052, 0.03), (0.046, 0.016), (0.04, 0.018), (0.045, 0.031)], 0.006, g["steel"])
     parts.append(trig.finish("trigger_rifle", coll, root, role="trigger", turn=-12))
 
-    empty("grip_r_rifle", coll, root, (0.0, -0.01, -0.012), "right hand")
-    empty("grip_l_rifle", coll, root, (0.0, 0.33, AX - 0.03), "left hand")
+    empty("grip_r_rifle", coll, root, (0.017, -0.02, -0.005), "right palm (right side of the grip)")
+    empty("grip_l_rifle", coll, root, (-0.01, 0.33, 0.048), "left palm (under the handguard)")
     marker = empty("muzzle_rifle", coll, root, (0.0, 0.65, AX), "muzzle")
     return root, parts, marker
 
@@ -589,8 +598,8 @@ def build_pistol(coll, g):
     trig.hull([(0.038, 0.05), (0.046, 0.05), (0.047, 0.038), (0.042, 0.026), (0.036, 0.028), (0.04, 0.038)], 0.006, g["steel"])
     parts.append(trig.finish("trigger_pistol", coll, root, role="trigger", turn=-10))
 
-    empty("grip_r_pistol", coll, root, (0.0, -0.012, 0.0), "right hand")
-    empty("grip_l_pistol", coll, root, (-0.03, -0.01, -0.015), "left hand (cups the right)")
+    empty("grip_r_pistol", coll, root, (0.018, -0.028, -0.003), "right palm (right side of the grip)")
+    empty("grip_l_pistol", coll, root, (-0.038, -0.028, -0.012), "left palm (cups the right fingers)")
     marker = empty("muzzle_pistol", coll, root, (0.0, 0.15, AX), "muzzle")
     return root, parts, marker
 
@@ -603,14 +612,15 @@ def build_sniper(coll, g):
     AX = 0.1
     body = Part()
     # 통짜 개머리 (앞 덮개, 손목, 개머리): 손목 아래가 손잡이처럼 내려온다
-    stock = [(0.52, AX + 0.005), (0.52, AX - 0.03), (0.3, AX - 0.045), (0.12, AX - 0.052), (0.05, AX - 0.06),
-             (0.02, AX - 0.085), (0.0, AX - 0.118), (-0.03, AX - 0.13), (-0.065, AX - 0.115), (-0.15, AX - 0.108),
-             (-0.4, AX - 0.14), (-0.4, AX + 0.035), (-0.2, AX + 0.04), (-0.12, AX + 0.01), (-0.09, AX + 0.005)]
+    # 손목(오른손이 감싸는 곳, y -0.03 ~ -0.1)은 높이 7cm 로 가늘고, 그 뒤로 개머리가 내려간다
+    stock = [(0.52, AX + 0.005), (0.52, AX - 0.03), (0.3, AX - 0.045), (0.12, AX - 0.052), (0.04, AX - 0.058),
+             (-0.04, AX - 0.066), (-0.11, AX - 0.074), (-0.4, AX - 0.14), (-0.4, AX + 0.035), (-0.22, AX + 0.035),
+             (-0.13, AX - 0.005), (-0.095, AX - 0.005), (-0.09, AX + 0.005)]
 
     def stock_w(y, z):
-        if y > 0.1:
+        if y > 0.06:
             return 0.05
-        if y > -0.08:
+        if y > -0.12:
             return 0.036
         return 0.044
 
@@ -618,7 +628,7 @@ def build_sniper(coll, g):
     # 개머리판 (고분자)
     body.hull([(-0.4, AX - 0.137), (-0.418, AX - 0.14), (-0.418, AX + 0.04), (-0.4, AX + 0.037)], 0.048, g["polymer"])
     # 볼받침 (고분자, 개머리 위)
-    body.hull([(-0.12, AX + 0.012), (-0.34, AX + 0.038), (-0.34, AX + 0.058), (-0.15, AX + 0.034)], 0.03, g["polymer"])
+    body.hull([(-0.22, AX + 0.034), (-0.36, AX + 0.034), (-0.36, AX + 0.054), (-0.25, AX + 0.05)], 0.03, g["polymer"])
     # 몸통 (둥근 쇠)과 총열 (끝으로 가며 가늘어짐), 총구 덮개
     body.tube(-0.095, 0.2, 0.018, g["steel"], z=AX + 0.002)
     body.tube(0.2, 0.74, 0.013, g["steel"], z=AX, r1=0.0095)
@@ -642,7 +652,7 @@ def build_sniper(coll, g):
         body.box((0.0, y, AX + 0.045), (0.016, 0.018, 0.04), g["steel"])
         body.tube(y - 0.009, y + 0.009, 0.018, g["steel"], z=SZ, seg=8)
     # 방아쇠울 (쇠)
-    guard = guard_loop(0.0, 0.085, AX - 0.056, AX - 0.098, 0.018)
+    guard = guard_loop(-0.03, 0.05, AX - 0.056, AX - 0.098, 0.018)
     body.ring(guard, offset_loop(guard, 0.007), 0.013, g["steel"])
     root = body.finish("sniper_v1", coll)
     mark_root(root, "sniper")
@@ -664,13 +674,13 @@ def build_sniper(coll, g):
     mag.hull([(0.074, AX - 0.08), (0.146, AX - 0.08), (0.146, AX - 0.088), (0.074, AX - 0.088)], 0.034, g["polymer"])
     parts.append(mag.finish("magazine_sniper", coll, root, role="magazine", travel=three((0.0, 0.0, -0.2))))
 
-    pivot = (0.0, 0.042, AX - 0.056)
+    pivot = (0.0, 0.012, AX - 0.056)
     trig = Part(origin=pivot)
-    trig.hull([(0.038, AX - 0.056), (0.046, AX - 0.056), (0.045, AX - 0.072), (0.038, AX - 0.084), (0.033, AX - 0.082), (0.038, AX - 0.07)], 0.006, g["steel"])
+    trig.hull([(0.008, AX - 0.056), (0.016, AX - 0.056), (0.015, AX - 0.072), (0.008, AX - 0.084), (0.003, AX - 0.082), (0.008, AX - 0.07)], 0.006, g["steel"])
     parts.append(trig.finish("trigger_sniper", coll, root, role="trigger", turn=-10))
 
-    empty("grip_r_sniper", coll, root, (0.0, -0.012, -0.004), "right hand")
-    empty("grip_l_sniper", coll, root, (0.0, 0.36, AX - 0.06), "left hand")
+    empty("grip_r_sniper", coll, root, (0.02, -0.06, AX - 0.035), "right palm (right side of the wrist)")
+    empty("grip_l_sniper", coll, root, (-0.01, 0.36, AX - 0.044), "left palm (under the forend)")
     marker = empty("muzzle_sniper", coll, root, (0.0, 0.78, AX), "muzzle")
     return root, parts, marker
 
@@ -700,7 +710,7 @@ def build_knife(coll, g):
     body.xtube(-0.011, 0.011, 0.003, g["dark"], y=-0.079, z=0.0, seg=6)
     root = body.finish("knife_v1", coll)
     mark_root(root, "knife")
-    empty("grip_r_knife", coll, root, (0.0, -0.015, 0.0), "right hand")
+    empty("grip_r_knife", coll, root, (0.013, -0.012, 0.012), "right palm (right side of the handle)")
     tip = empty("tip_knife", coll, root, (0.0, 0.226, 0.004), "tip")
     return root, [root], tip
 
@@ -746,7 +756,7 @@ def build_frag(coll, n):
     root = body.finish("frag_v1", coll)
     mark_root(root, "frag")
     parts = [root] + lever_and_pin(coll, n, root, "frag", 0.039, 0.033)
-    empty("grip_r_frag", coll, root, (0.0, 0.0, 0.0), "right hand")
+    empty("grip_r_frag", coll, root, (0.034, -0.01, 0.0), "right palm")
     return root, parts, empty("fuse_frag", coll, root, (0.0, 0.0, 0.06), "fuse")
 
 
@@ -765,7 +775,7 @@ def build_flash(coll, n):
     root = body.finish("flash_v1", coll)
     mark_root(root, "flash")
     parts = [root] + lever_and_pin(coll, n, root, "flash", 0.04, 0.022)
-    empty("grip_r_flash", coll, root, (0.0, 0.0, 0.0), "right hand")
+    empty("grip_r_flash", coll, root, (0.025, -0.01, -0.01), "right palm")
     return root, parts, empty("fuse_flash", coll, root, (0.0, 0.0, 0.06), "fuse")
 
 
@@ -782,7 +792,7 @@ def build_smoke(coll, n):
     root = body.finish("smoke_v1", coll)
     mark_root(root, "smoke")
     parts = [root] + lever_and_pin(coll, n, root, "smoke", 0.04, 0.027)
-    empty("grip_r_smoke", coll, root, (0.0, 0.0, 0.0), "right hand")
+    empty("grip_r_smoke", coll, root, (0.029, -0.01, -0.01), "right palm")
     return root, parts, empty("fuse_smoke", coll, root, (0.0, 0.0, 0.06), "fuse")
 
 
