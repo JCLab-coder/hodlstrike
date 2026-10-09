@@ -41,6 +41,8 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
     assert.ok(s.base <= s.max, at("spread.base <= spread.max"));
     assert.ok(Array.isArray(w.recoil.pattern) && isNum(w.recoil.recoverPerTick), at("recoil"));
     for (const step of w.recoil.pattern) assert.ok(step.length === 2 && step.every(isNum), at("recoil.pattern"));
+    assert.ok(w.recoil.recoverPerTick > 0, at("recoil.recoverPerTick 는 0 보다 크다 (다른 무기로 바꿔도 시점이 돌아오게)"));
+    if (w.kind === "gun") assert.ok(w.recoil.pattern.length > 0, at("총은 반동 패턴이 있다"));
     assert.ok(isNum(w.falloff) && w.falloff > 0 && w.falloff <= 1, at("falloff 는 0 보다 크고 1 이하"));
     assert.ok(isNum(w.armorPenetration) && w.armorPenetration >= 0 && w.armorPenetration <= 1, at("armorPenetration 은 0 이상 1 이하"));
     assert.ok(isNum(w.moveSpeedMultiplier) && w.moveSpeedMultiplier > 0, at("moveSpeedMultiplier"));

@@ -2,10 +2,11 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { PLAYER } from "../config.js";
+import { PLAYER, VIEW } from "../config.js";
 import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { rawDamage } from "./damage.js";
+import { createRecoil, kick, recover } from "./recoil.js";
 import { createPlayer, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
@@ -23,6 +24,7 @@ export function createGame(plan, seed = 1) {
     weapon: inventory[DEFAULT_WEAPON], // 지금 든 무기 (inventory 안의 하나)
     targets: createTargets(plan),
     stats: { shots: 0, hits: 0, kills: 0 },
+    recoil: createRecoil(), // 반동으로 시점이 어긋난 각도 (sim/recoil.js)
     rng: seed >>> 0, // 퍼짐에 쓰는 난수 상태. 같은 seed 면 같은 결과가 나온다.
   };
 }
@@ -49,25 +51,30 @@ export function stepGame(g, input) {
     events.push({ type: "draw", weapon: next });
   }
 
+  const def = weaponDef(g.weapon.id);
+  let attacked = false;
   for (const ev of stepWeapon(g.weapon, input, tick)) {
     if (ev.type !== "shot" && ev.type !== "swing") {
       events.push(ev);
       continue;
     }
+    attacked = true;
     g.stats.shots += 1;
     const origin = eyePosition(g.player);
+    // 쏘는 곳 = 마우스로 정한 시점 + 반동 어긋남. 이번 발의 반동은 쏜 뒤에 더해진다.
+    const aim = aimAngles(g);
     let dir;
     let hit;
     if (ev.type === "shot") {
-      dir = spreadDirection(aimDirection(g.player.yaw, g.player.pitch), g.player.yaw, ev.spread, g);
+      dir = spreadDirection(aimDirection(aim.yaw, aim.pitch), aim.yaw, ev.spread, g);
       hit = traceShot(g, origin, dir);
     } else {
-      ({ dir, hit } = traceSwing(g, origin));
+      ({ dir, hit } = traceSwing(g, origin, aim));
     }
-    events.push({ type: ev.type, weapon: g.weapon.id, origin, dir, hit });
+    kick(g.recoil, def.recoil.pattern);
+    events.push({ type: ev.type, weapon: g.weapon.id, origin, aim, dir, hit });
 
     if (hit && hit.kind === "target") {
-      const def = weaponDef(g.weapon.id);
       const target = g.targets.find((t) => t.id === hit.targetId);
       const raw = rawDamage(def, hit.part, hit.dist);
       const { damage, absorbed, armor, killed } = damageTarget(target, hit.part, raw, def.armorPenetration, tick);
@@ -77,8 +84,18 @@ export function stepGame(g, input) {
     }
   }
 
+  // 쏘다 멈추면 반동이 돌아온다: 이번 틱에 쏘지 않았고, 방아쇠를 놓았거나 쏠 수 있는데도 안 나갔으면.
+  // 방아쇠를 누른 채 다음 발을 기다리는 동안(연사 중)에는 돌아오지 않는다.
+  if (!attacked && (!input.fire || tick >= g.weapon.nextFireTick)) recover(g.recoil, def.recoil.recoverPerTick);
+
   g.tick += 1;
   return events;
+}
+
+// 실제로 보는 곳이자 쏘는 곳: 마우스로 정한 시점 + 반동 어긋남. 위아래는 고개를 드는 한계 안으로.
+export function aimAngles(g) {
+  const pitch = g.player.pitch + g.recoil.pitch;
+  return { yaw: g.player.yaw + g.recoil.yaw, pitch: Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, pitch)) };
 }
 
 export function eyePosition(player) {
@@ -109,8 +126,7 @@ export function chooseWeapon(current, input) {
 
 // 근접 무기 판정. 눈에서 range 안의 가운데 줄을 먼저 보고, 과녁에 안 닿으면 위아래 좌우로 cone 만큼 벌린 줄을 본다.
 // 과녁에 처음 닿은 줄을 쓰고, 어느 줄도 과녁에 안 닿으면 가운데 줄의 결과(벽이나 없음)를 쓴다.
-export function traceSwing(g, origin) {
-  const { yaw, pitch } = g.player;
+export function traceSwing(g, origin, { yaw, pitch } = g.player) {
   const { cone } = weaponDef(g.weapon.id);
   const tries = [
     [yaw, pitch],

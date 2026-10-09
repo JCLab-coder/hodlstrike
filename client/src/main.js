@@ -118,7 +118,7 @@ viewScene.add(new THREE.HemisphereLight(0xbfd6ff, 0x8a7356, 0.4));
 
 const game = createGame(plan, 1);
 const player = game.player;
-const prev = { x: player.x, y: player.y, z: player.z };
+const prev = { x: player.x, y: player.y, z: player.z, recoilYaw: 0, recoilPitch: 0 };
 const clock = createClock();
 // 게임 시계 손잡이. 하네스가 시계를 멈추고 틱을 직접 넘길 때 쓴다 (평소에는 그대로 둔다).
 const control = { paused: false, beforeTick: null, afterTick: null };
@@ -249,6 +249,8 @@ function runTick() {
   prev.x = player.x;
   prev.y = player.y;
   prev.z = player.z;
+  prev.recoilYaw = game.recoil.yaw;
+  prev.recoilPitch = game.recoil.pitch;
   const tick = game.tick;
   control.beforeTick?.(tick);
   const events = stepGame(game, {
@@ -283,7 +285,10 @@ function frame(nowMs) {
   const y = prev.y + (player.y - prev.y) * alpha;
   const z = prev.z + (player.z - prev.z) * alpha;
   camera.position.set(x, z + PLAYER.eyeHeight, -y);
-  camera.rotation.set(input.pitch, input.yaw, 0);
+  // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
+  const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha;
+  const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha;
+  camera.rotation.set(Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, input.pitch + rp)), input.yaw + ry, 0);
   updateZoom();
 
   // 총 장면의 해는 카메라에서 본 방향으로 돌려 맵의 해와 같은 쪽에서 비추게 한다

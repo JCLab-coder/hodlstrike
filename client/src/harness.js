@@ -85,9 +85,12 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         },
         // 무기마다 남은 탄
         inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
-        // 그려진 화면의 세로 시야각(도)과 마우스 감도 배율. 조준경으로 확대하면 준다.
-        view: { fov: camera.fov, sensitivityScale: input.sensitivityScale },
+        // 그려진 화면: 세로 시야각(도), 마우스 감도 배율(조준경으로 확대하면 준다),
+        // 카메라가 실제로 보는 yaw, pitch(도, 마우스 시점 + 반동). 화면을 그린 뒤(frame) 읽는다.
+        view: { fov: camera.fov, sensitivityScale: input.sensitivityScale, yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x) },
         stats: { ...game.stats },
+        // 반동으로 시점이 어긋난 각도(도, yaw 는 왼쪽이 +)와 이번 연사에서 튄 발 수
+        recoil: { yaw: deg(game.recoil.yaw), pitch: deg(game.recoil.pitch), shots: game.recoil.shots },
         targets: game.targets.map((t) => ({
           id: t.id,
           x: t.x,
@@ -234,6 +237,8 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     resetWeapon() {
       for (const [id, w] of Object.entries(game.inventory)) Object.assign(w, createWeapon(id));
       game.weapon = game.inventory[DEFAULT_WEAPON];
+      Object.assign(game.recoil, { yaw: 0, pitch: 0, shots: 0 });
+      Object.assign(prev, { recoilYaw: 0, recoilPitch: 0 });
     },
   };
 
@@ -246,7 +251,8 @@ function compact(ev, tick) {
   const out = { tick, type: ev.type };
   if (ev.type === "shot" || ev.type === "swing") {
     out.weapon = ev.weapon;
-    out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist } : null;
+    out.aim = { yaw: deg(ev.aim.yaw), pitch: deg(ev.aim.pitch) };
+    out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist, point: ev.hit.point } : null;
   }
   if (ev.type === "draw") out.weapon = ev.weapon;
   if (ev.type === "scope") out.scoped = ev.scoped;

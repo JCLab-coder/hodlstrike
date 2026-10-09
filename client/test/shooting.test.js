@@ -220,7 +220,11 @@ test("쏠수록 퍼짐이 커지고, 멈추면 처음으로 돌아온다", () =>
   const g = createGame(plan);
   const spreads = hold(g, 10 * RIFLE.fireIntervalTicks, { fire: true })
     .filter((e) => e.type === "shot")
-    .map((e) => Math.acos(Math.min(1, e.dir[0] * 0 + e.dir[1] * 1 + e.dir[2] * 0)));
+    // 반동으로 조준이 옮겨 가므로, 발마다 그 발의 조준(마우스 시점 + 반동) 방향에서 벗어난 각도를 잰다
+    .map((e) => {
+      const want = aimDirection(e.aim.yaw, e.aim.pitch);
+      return Math.acos(Math.min(1, e.dir.reduce((sum, v, i) => sum + v * want[i], 0)));
+    });
   // 퍼짐 상한이 점점 커진다
   assert.ok(g.weapon.spread > RIFLE.spread.base + 5 * RIFLE.spread.perShot);
   // 실제 탄도 상한 안에 있다

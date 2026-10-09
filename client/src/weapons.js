@@ -11,11 +11,16 @@
 //   semiAuto    true 면 방아쇠를 한 번 당길 때 한 발 (누르고 있어도 더 나가지 않는다)
 //   scope       조준경 { fov: 확대한 세로 시야각(도), unscopedSpread: 확대하지 않고 쏠 때 가장 작은 퍼짐 } 또는 null
 //   cone        근접 무기의 판정 너비: 가운데 줄이 빗나가면 위아래 좌우로 이 각도만큼 벌린 줄도 본다
+//   recoil      반동 { pattern: 연사 n 번째 발 뒤에 시점이 튀는 [오른쪽, 위] 각도 목록 (다 쓰면 마지막 칸을 되풀이),
+//                     recoverPerTick: 쏘지 않는 틱마다 원래 자리로 돌아오는 각도 }. sim/recoil.js 가 쓴다.
 
 import { ticks } from "./config.js";
 
-// 반동 (아직 안 씀): 연사 n 번째 발마다 조준이 튀는 [좌우, 위] 각도, 쏘지 않는 틱마다 돌아오는 양. 빈 목록이면 튀지 않는다.
-const NO_RECOIL = { pattern: [], recoverPerTick: 0 };
+// 튀지 않는 무기(칼). 다른 무기로 쏘다 바꿔 들어도 시점은 돌아와야 하니 돌아오는 양은 둔다.
+const NO_RECOIL = { pattern: [], recoverPerTick: 0.0015 };
+
+// 칸을 n 번 되풀이한다 (패턴을 읽기 쉽게 적으려고)
+const times = (n, step) => Array.from({ length: n }, () => step);
 
 export const WEAPONS = {
   // 소총: 기본 주무기, 중간 거리
@@ -35,13 +40,24 @@ export const WEAPONS = {
     range: 200, // 탄이 닿는 거리
     armorPenetration: 0.8, // 관통력: 방탄복이나 헬멧을 맞았을 때 뚫고 들어가는 피해 비율. 나머지(1 - 이 값)를 막는다.
     // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
+    // 반동이 생겨 퍼짐은 작게 둔다: 패턴을 익혀 끌어내리면 10m 머리를 맞힐 수 있게
     spread: {
       base: 0.002, // 첫 발
-      perShot: 0.004, // 한 발 쏠 때마다 더해지는 양
-      max: 0.05, // 아무리 쏴도 이보다 커지지 않는다
+      perShot: 0.0008, // 한 발 쏠 때마다 더해지는 양
+      max: 0.015, // 아무리 쏴도 이보다 커지지 않는다
       recoverPerTick: 0.003, // 쏘지 않는 틱마다 줄어드는 양
     },
-    recoil: NO_RECOIL,
+    // 처음 8발은 곧게 위로 (합 0.106 rad, 10m 에서 1m 쯤), 그다음은 오른쪽, 왼쪽, 오른쪽, 왼쪽으로 흔들리며 조금씩 오른다
+    recoil: {
+      pattern: [
+        [0, 0.012], [0, 0.014], [0, 0.016], [0, 0.016], [0, 0.015], [0, 0.013], [0, 0.011], [0, 0.009],
+        ...times(4, [0.007, 0.003]),
+        ...times(7, [-0.008, 0.002]),
+        ...times(7, [0.008, 0.001]),
+        ...times(4, [-0.007, 0.001]),
+      ],
+      recoverPerTick: 0.0015, // 1초에 0.09 rad. 30발 다 오른 것(0.14 rad)이 1.6초쯤에 돌아온다
+    },
     // 거리 감소율: 10m 갈 때마다 피해가 이 비율만큼 남는다. 피해 × falloff^(거리 / 10). 1 이면 줄지 않는다.
     falloff: 0.98,
     moveSpeedMultiplier: 1, // 들고 있을 때 이동 속도 배율 (아직 안 씀)
@@ -63,7 +79,8 @@ export const WEAPONS = {
     range: 200,
     armorPenetration: 0.95,
     spread: { base: 0.0005, perShot: 0, max: 0.0005, recoverPerTick: 0.003 },
-    recoil: NO_RECOIL,
+    // 한 발에 크게 튀고, 다음 발(1.5초)까지는 돌아온다
+    recoil: { pattern: [[0.004, 0.05]], recoverPerTick: 0.0012 },
     falloff: 0.99,
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
@@ -84,7 +101,8 @@ export const WEAPONS = {
     range: 200,
     armorPenetration: 0.5,
     spread: { base: 0.003, perShot: 0.01, max: 0.04, recoverPerTick: 0.004 },
-    recoil: NO_RECOIL,
+    // 발마다 위로 튀며 좌우로 조금씩 엇갈린다
+    recoil: { pattern: [[0.003, 0.018], [-0.004, 0.02], [0.005, 0.02], [-0.005, 0.022], [0.006, 0.022], [-0.006, 0.024]], recoverPerTick: 0.002 },
     falloff: 0.93,
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
