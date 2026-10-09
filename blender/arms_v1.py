@@ -13,9 +13,11 @@
 5. 무기마다 쥐는 자세 (동작 hold_<무기 id>, 한 틀):
    - 무기 glb(assets/<id>_v1.glb)를 1인칭 자리(viewOffset, viewTilt, viewYaw)에 놓는다.
    - 손바닥 가운데를 무기의 grip_r, grip_l 점에, 손바닥이 GRIPS 의 방향을 보게 손 뼈를 놓는다.
-   - 어깨(뿌리 뼈)는 눈보다 18cm 아래, 화면 밖에 둔다. 총을 겨눌 때처럼 상체를 돌리고(왼어깨가 앞으로) 조금
-     앞으로 당겨, 두 손 모두 팔꿈치를 굽힌 채(뻗은 길이의 55~92%) 닿는 각도와 거리를 찾는다.
-     두 뼈 IK 를 직접 풀어 팔꿈치를 아래 바깥으로 둔다.
+   - 소총, 저격총, 권총(ARMS_FROM_HANDS)은 팔을 손에서부터 놓는다: 아래팔은 손목이 자연스럽게 휘는 만큼만
+     꺾여 아래 뒤로 빠지고, 팔꿈치에서 위팔이 뻗은 끝에 어깨를 양쪽 따로 둔다(화면 밖). 그래서 왼팔은 덮개 밑
+     손 아래로 짧게만 보이고 권총 손목이 위로 꺾이지 않는다.
+   - 칼과 수류탄은 어깨(뿌리 뼈)를 눈보다 22cm 아래에 두고 두 손 모두 팔꿈치를 굽힌 채(뻗은 길이의 55~92%)
+     닿는 앞당김을 찾는다. 두 뼈 IK 를 직접 풀어 팔꿈치를 아래 바깥으로 둔다.
    - 손가락: 마디마다 그 마디가 무기 겉면(장갑 두께 8mm)에 닿을 때까지 3도씩 굽힌다. 엄지도 같다.
    - 확인: 손바닥이 무기에서 떠 있지 않은지, 깊이 파묻히지 않았는지, 몇 손가락이 닿았는지 잰다.
 6. assets/arms_v1.glb (뼈대, 메시, 동작 일곱), assets/arms_v1.blend 로 낸다.
@@ -62,6 +64,9 @@ ARM_STRETCH = {"upper_arm": 1.25, "forearm": 1.5}  # 팔 늘이기 배율
 FINGER_RADIUS = 0.0095  # 장갑 낀 손가락 반지름(마디가 굵은 곳). 무기 겉면에서 이만큼 안이면 닿은 것으로 본다
 # 쥔 자세 기준. 하나라도 어기면 build() 가 멈춘다.
 GRIP_RULES = {"palm_gap_max_m": 0.005, "inside_ratio_max": 0.05, "touching_min": 4}
+# 총(소총, 저격총, 권총)의 1인칭 모습 기준: 거의 앞을 보고 총구가 조준점 아래를 향한다. 손목은 오른손 45도,
+# 손바닥을 위로 한 왼손 80도(손바닥 쪽 굽힘) 안으로 꺾인다. 하나라도 어기면 build() 가 멈춘다.
+GUN_VIEW_RULES = {"aim_down_deg": (2.0, 10.0), "aim_side_max_deg": 8.0, "wrist_max_deg": {"R": 45.0, "L": 80.0}}
 PALM_CLEARANCE = 0.003  # 손바닥 가운데를 무기의 grip 점에서 손바닥 반대쪽으로 이만큼 띄운다
 REACH = (0.55, 0.92)  # 어깨에서 손목까지 거리 / 팔을 다 뻗은 길이 (이 사이, 0.78 에 가깝게)
 SHOULDER_DROP = -0.22  # 어깨를 눈보다 얼마나 더 내리는지 (m). 화면 아래 밖에 둔다
@@ -70,17 +75,36 @@ VIEW_FOV = 75  # 게임의 세로 시야각 (client/src/config.js 의 VIEW.fov)
 # 무기마다 손의 방향 (무기 좌표). p: 손바닥이 보는 쪽(무기 쪽), t: 새끼에서 집게 쪽.
 # 손가락이 뻗는 쪽은 오른손 p × t, 왼손 t × p 다. 손바닥 가운데 자리는 무기의 grip_r, grip_l 점.
 RAKE = (0.0, math.sin(math.radians(18)), math.cos(math.radians(18)))  # 손잡이 축 (위가 앞으로 18도)
+# 덮개를 받친 왼손: 손바닥이 위, 손가락은 앞 오른쪽으로 비스듬히 뻗어 덮개 오른쪽을 감싼다 (집게가 왼쪽 앞)
+SUPPORT_L = ((0, 0, 1), (-0.8, 0.55, 0.0))
 GRIPS = {
-    "rifle": {"R": ((-1, 0, 0), RAKE), "L": ((0, 0, 1), (0, 1, 0))},
+    "rifle": {"R": ((-1, 0, 0), RAKE), "L": SUPPORT_L},
     "pistol": {"R": ((-1, 0, 0), RAKE), "L": ((1, 0, 0), RAKE)},
-    # 저격총 손목은 곧아서 막대를 옆으로 쥐듯 집게가 앞(방아쇠 쪽), 손가락은 아래로 감싼다
-    "sniper": {"R": ((-1, 0, 0), (0.0, 0.95, 0.3)), "L": ((0, 0, 1), (0, 1, 0))},
+    # 저격총 손목도 권총 손잡이처럼 손가락이 앞아래(20도)로 감싼다
+    "sniper": {"R": ((-1, 0, 0), (0.0, 0.34, 0.94)), "L": SUPPORT_L},
     "knife": {"R": ((-1, 0, 0), (0, 1, 0))},
     "frag": {"R": ((-1, 0, 0), (0, 0, 1))},
     "flash": {"R": ((-1, 0, 0), (0, 0, 1))},
     "smoke": {"R": ((-1, 0, 0), (0, 0, 1))},
 }
-# 팔꿈치가 향하는 쪽 (눈 좌표)
+# 팔을 손에서부터 놓는 무기 (눈 좌표). 아래팔은 손가락 반대쪽(-f)에서 toward 쪽으로 bend 도까지만 꺾어 손목이
+# 자연스럽게 휘고, 팔꿈치에서 위팔은 upper 쪽으로 뻗는다. 어깨는 그 끝에 양쪽 따로 둔다(화면 밖).
+# 그 시절 화면처럼 아래팔이 손에서 바로 아래 뒤로 빠져 왼팔은 거의 보이지 않고, 권총 손목이 위로 꺾이지 않는다.
+ARMS_FROM_HANDS = {
+    "rifle": {
+        "R": {"bend": 30, "toward": (0.45, -0.35, -0.82), "upper": (0.55, -0.5, -0.67)},
+        # 왼 아래팔은 덮개 밑 손에서 거의 곧장 아래로 떨어져 손 아래 짧은 소매만 보인다.
+        # 손바닥이 위라 손목을 손바닥 쪽으로 80도까지 굽힐 수 있다 (손바닥을 위로 한 손목 굽힘)
+        "L": {"bend": 80, "toward": (-0.3, -0.35, -0.89), "upper": (-0.3, -0.6, -0.75)},
+    },
+    # 권총: 두 아래팔이 화면 아래에서 비스듬히 올라오고, 손목은 40도까지만 아래로 꺾는다 (위로 꺾여 보이지 않게)
+    "pistol": {
+        "R": {"bend": 40, "toward": (0.3, -0.8, -0.5), "upper": (0.4, -0.5, -0.77)},
+        "L": {"bend": 40, "toward": (-0.3, -0.8, -0.5), "upper": (-0.4, -0.5, -0.77)},
+    },
+}
+ARMS_FROM_HANDS["sniper"] = ARMS_FROM_HANDS["rifle"]
+# 팔꿈치가 향하는 쪽 (눈 좌표, ARMS_FROM_HANDS 에 없는 무기)
 POLE = {"R": Vector((0.35, -0.15, -0.92)), "L": Vector((-0.45, 0.0, -0.89))}
 # 한 손 무기일 때 쉬는 손: 어깨에서 이만큼 (화면 아래 밖)
 IDLE_HAND = {"L": Vector((-0.05, 0.2, -0.4))}
@@ -454,8 +478,25 @@ def bone_frame(y_axis, x_hint):
     return Matrix((x, y, z)).transposed()
 
 
-def solve_arm(rig, side, W, hand_rot):
-    """두 뼈 IK 를 직접 푼다: 어깨 A, 손목 W, 팔꿈치는 POLE 쪽. 위팔, 아래팔, 손 뼈의 자세를 정한다."""
+def rotate_towards(v, target, max_deg):
+    """v 를 target 쪽으로 max_deg 도까지만 돌린다"""
+    v, target = v.normalized(), target.normalized()
+    ang = v.angle(target)
+    if ang <= math.radians(max_deg):
+        return target
+    axis = v.cross(target).normalized()
+    return (Matrix.Rotation(math.radians(max_deg), 3, axis) @ v).normalized()
+
+
+def place_shoulder(rig, side, A):
+    """위팔 머리가 A 에 오게 어깨 뼈를 옮긴다 (돌리지 않고). 어깨 살이 위팔과 떨어지지 않는다."""
+    rest_head = rig.data.bones[f"upper_arm.{side}"].head_local
+    sh = rig.data.bones[f"shoulder.{side}"]
+    set_bone_world(rig, sh.name, Matrix.Translation(A - rest_head) @ rig.pose.bones[sh.name].matrix)
+
+
+def solve_arm(rig, side, W, hand_rot, pole=None):
+    """두 뼈 IK 를 직접 푼다: 어깨 A, 손목 W, 팔꿈치는 pole(없으면 POLE) 쪽. 위팔, 아래팔, 손 뼈의 자세를 정한다."""
     bones = rig.data.bones
     up, fo = bones[f"upper_arm.{side}"], bones[f"forearm.{side}"]
     A = rig.pose.bones[f"upper_arm.{side}"].head.copy()
@@ -465,7 +506,7 @@ def solve_arm(rig, side, W, hand_rot):
     u = d.normalized()
     cos_a = (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D)
     sin_a = math.sqrt(max(0.0, 1 - cos_a * cos_a))
-    q = POLE[side]
+    q = POLE[side] if pole is None else pole
     v = (q - u * q.dot(u)).normalized()
     E = A + (u * cos_a + v * sin_a) * L1
     # 위팔: 쉬는 자세의 x 축을 최소 회전으로 옮긴 것을 힌트로
@@ -480,8 +521,27 @@ def solve_arm(rig, side, W, hand_rot):
     set_bone_world(rig, f"hand.{side}", Matrix.Translation(W) @ hand_rot.to_4x4())
     # 팔꿈치가 화면 안에 보이는지: 눈 앞(y>0)이고 아래로 시야각 반보다 덜 내려갔으면 보인다
     below = math.degrees(math.atan2(-E.z, E.y)) if E.y > 0 else 90.0
+    # 손목 꺾임: 아래팔이 뻗는 쪽(팔꿈치→손목)과 손이 뻗는 쪽(손목→가운뎃손가락 뿌리)의 각도
+    knuckle = hand_rot @ rig.data.bones[f"hand.{side}"].matrix_local.to_3x3().inverted() @ (
+        rig.data.bones[f"f_middle.01.{side}"].head_local - rig.data.bones[f"hand.{side}"].head_local)
+    wrist = math.degrees((W - E).angle(knuckle))
     return {"elbow": [round(c, 3) for c in E], "reach": round(d.length / (L1 + L2), 3),
-            "elbow_below_view_deg": round(below - VIEW_FOV / 2, 1)}
+            "elbow_below_view_deg": round(below - VIEW_FOV / 2, 1), "wrist_bend_deg": round(wrist, 1),
+            "arm_on_screen_m": round(on_screen_length([A, E, W]), 3)}
+
+
+def on_screen_length(points):
+    """A→E→W 선 가운데 화면(눈에서 본 시야각 안)에 드는 길이. 가려지는 것은 따지지 않는다."""
+    tv = math.tan(math.radians(VIEW_FOV / 2))
+    th = tv * 16 / 9
+    total = 0.0
+    for a, b in zip(points, points[1:]):
+        n = 50
+        for i in range(n):
+            p = a.lerp(b, (i + 0.5) / n)
+            if p.y > 0.01 and abs(p.x / p.y) < th and abs(p.z / p.y) < tv:
+                total += (b - a).length / n
+    return total
 
 
 def chain(side, finger):
@@ -663,18 +723,35 @@ def pose_for(rig, mesh, frames, weapon_id):
         hand_rot = delta @ rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
         W = S - p * PALM_CLEARANCE - delta @ (fr["S"] - fr["W"])
         targets[side] = (W, hand_rot, S, p)
-    # 어깨 돌리기와 당기기
-    yaw, oy = solve_root(rig, {s: v[0] for s, v in targets.items()})
-    set_bone_world(rig, "root", root_matrix(rig, yaw, oy))
-    info = {"shoulder_yaw_deg": yaw, "shoulder_forward_m": round(oy, 3), "hands": {}}
-    for side in ("R", "L"):
-        if side in targets:
-            W, hand_rot = targets[side][:2]
-        else:
-            A = rig.pose.bones[f"upper_arm.{side}"].head.copy()
-            W = A + IDLE_HAND[side]
-            hand_rot = rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
-        info["hands"][side] = solve_arm(rig, side, W, hand_rot)
+    d = R_root @ Vector((0, 1, 0))
+    aim = {"right_deg": round(math.degrees(math.atan2(d.x, d.y)), 1), "up_deg": round(math.degrees(math.atan2(d.z, math.hypot(d.x, d.y))), 1)}
+    info = {"gun_aim": aim, "hands": {}}
+    if weapon_id in ARMS_FROM_HANDS:
+        # 손에서부터: 아래팔 방향 → 팔꿈치 → 위팔 방향 → 어깨
+        info["arms"] = "from_hands"
+        for side, (W, hand_rot, S, p) in targets.items():
+            a = ARMS_FROM_HANDS[weapon_id][side]
+            bones = rig.data.bones
+            knuckle_dir = (hand_rot @ bones[f"hand.{side}"].matrix_local.to_3x3().inverted()
+                           @ (bones[f"f_middle.01.{side}"].head_local - bones[f"hand.{side}"].head_local)).normalized()
+            fore = rotate_towards(-knuckle_dir, Vector(a["toward"]), a["bend"])
+            E = W + fore * bones[f"forearm.{side}"].length
+            A = E + Vector(a["upper"]).normalized() * bones[f"upper_arm.{side}"].length
+            place_shoulder(rig, side, A)
+            info["hands"][side] = solve_arm(rig, side, W, hand_rot, pole=E - (A + W) / 2)
+    else:
+        # 어깨 돌리기와 당기기
+        yaw, oy = solve_root(rig, {s: v[0] for s, v in targets.items()})
+        set_bone_world(rig, "root", root_matrix(rig, yaw, oy))
+        info.update({"arms": "from_shoulders", "shoulder_yaw_deg": yaw, "shoulder_forward_m": round(oy, 3)})
+        for side in ("R", "L"):
+            if side in targets:
+                W, hand_rot = targets[side][:2]
+            else:
+                A = rig.pose.bones[f"upper_arm.{side}"].head.copy()
+                W = A + IDLE_HAND[side]
+                hand_rot = rig.data.bones[f"hand.{side}"].matrix_local.to_3x3()
+            info["hands"][side] = solve_arm(rig, side, W, hand_rot)
     bvh = world_bvh(objs)
     for side in ("R", "L"):
         if side not in targets:
@@ -786,6 +863,15 @@ def build():
             for b in [b for b in coll if b.users == 0 and b.name != "arms_soldier_512"]:
                 coll.remove(b)
     failures = []
+    for w in ARMS_FROM_HANDS:
+        info = result["weapons"][w]
+        down, side = -info["gun_aim"]["up_deg"], info["gun_aim"]["right_deg"]
+        lo, hi = GUN_VIEW_RULES["aim_down_deg"]
+        if not (lo <= down <= hi) or abs(side) > GUN_VIEW_RULES["aim_side_max_deg"]:
+            failures.append(f"{w}: 총이 조준점에서 오른쪽 {side}도, 아래 {down}도를 향한다")
+        for hand_side, h in info["hands"].items():
+            if h["wrist_bend_deg"] > GUN_VIEW_RULES["wrist_max_deg"][hand_side]:
+                failures.append(f"{w} {hand_side}: 손목이 {h['wrist_bend_deg']}도 꺾였다")
     for w, info in result["weapons"].items():
         for side, h in info["hands"].items():
             if "fingers" not in h:
@@ -797,8 +883,10 @@ def build():
             if h["touching"] < GRIP_RULES["touching_min"]:
                 failures.append(f"{w} {side}: 무기에 닿은 손가락이 {h['touching']} 개뿐이다")
     if failures:
+        print("arms_v1:", json.dumps(result, ensure_ascii=False))  # 무엇이 어긋났는지 숫자로 보이게 먼저 찍는다
         raise RuntimeError("쥔 자세 기준을 어겼다:\n" + "\n".join(failures))
     result["grip_rules"] = GRIP_RULES
+    result["gun_view_rules"] = GUN_VIEW_RULES
     reset_pose(rig)
     for o in (cam, bpy.data.objects["arms_render_sun"], bpy.data.objects["arms_render_fill"]):
         bpy.data.objects.remove(o)

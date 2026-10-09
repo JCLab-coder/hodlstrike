@@ -73,9 +73,11 @@ def glb_path(weapon_id):
 
 # 1인칭 화면에서 카메라에 대한 무기 원점의 자리 (three.js 좌표, m)
 VIEW_OFFSET = {
-    "rifle": (0.19, -0.22, -0.46),  # 몸통과 덮개, 가늠쇠가 보이고 개머리는 화면 오른쪽 아래 밖으로 나간다
-    "pistol": (0.15, -0.18, -0.38),
-    "sniper": (0.19, -0.24, -0.5),  # 소총보다 길어서 조금 더 앞
+    # 소총, 저격총, 권총은 화면 목표 자리에 맞춰 찾았다: 총구가 조준점 오른쪽 아래(가로 61%, 세로 67%),
+    # 덮개 밑 왼손이 가로 67%, 세로 78% 근처, 몸통 뒤는 오른쪽 아래 구석, 개머리 끝은 화면 밖 (harness/fit_view.py 로 찾음, docs/하네스.md 7장)
+    "rifle": (0.3, -0.32, -0.4),
+    "pistol": (0.11, -0.21, -0.4),
+    "sniper": (0.3, -0.32, -0.38),
     "knife": (0.17, -0.2, -0.36),
     "frag": (0.19, -0.18, -0.38),  # 수류탄은 셋 다 같은 자리에 오른손으로 든다
     "flash": (0.19, -0.18, -0.38),
@@ -84,10 +86,12 @@ VIEW_OFFSET = {
 
 
 # 1인칭 화면에서 무기 앞을 들어 올리는 각도 (도, x 축 둘레). 칼은 날이 앞위로 서게 쥔다.
-VIEW_TILT = {"knife": 37.0, "rifle": 3.0, "sniper": 3.0}
-# 1인칭 화면에서 총구를 안쪽(왼쪽)으로 돌리는 각도 (도, 위 축 둘레). 개머리가 화면 오른쪽 아래 밖으로 빠진다.
+# 총은 거의 앞을 보고 총구가 조준점 아래쪽을 향하게 조금 숙인다 (음수).
+VIEW_TILT = {"knife": 37.0, "rifle": -7.0, "sniper": -8.0, "pistol": -6.0}
+# 1인칭 화면에서 총구를 돌리는 각도 (도, 위 축 둘레, 양수가 왼쪽). 조금 바깥(오른쪽)으로 돌려 총이 화면을
+# 대각선으로 가로질러 왼쪽 위를 겨누는 것처럼 보이지 않게 한다.
 # 돌리는 순서: 먼저 viewTilt, 그다음 viewYaw (Blender Rz·Rx, three.js Euler 'YXZ').
-VIEW_YAW = {"rifle": 6.0, "sniper": 6.0, "pistol": 3.0}
+VIEW_YAW = {"rifle": -4.0, "sniper": -5.0, "pistol": 0.0}
 
 
 def three(v):
@@ -679,8 +683,8 @@ def build_sniper(coll, g):
     trig.hull([(0.008, AX - 0.056), (0.016, AX - 0.056), (0.015, AX - 0.072), (0.008, AX - 0.084), (0.003, AX - 0.082), (0.008, AX - 0.07)], 0.006, g["steel"])
     parts.append(trig.finish("trigger_sniper", coll, root, role="trigger", turn=-10))
 
-    empty("grip_r_sniper", coll, root, (0.02, -0.06, AX - 0.035), "right palm (right side of the wrist)")
-    empty("grip_l_sniper", coll, root, (-0.01, 0.36, AX - 0.044), "left palm (under the forend)")
+    empty("grip_r_sniper", coll, root, (0.02, -0.085, AX - 0.045), "right palm (right side of the wrist)")
+    empty("grip_l_sniper", coll, root, (-0.01, 0.36, AX - 0.048), "left palm (under the forend)")
     marker = empty("muzzle_sniper", coll, root, (0.0, 0.78, AX), "muzzle")
     return root, parts, marker
 

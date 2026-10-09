@@ -48,7 +48,7 @@ def inspect():
             o.evaluated_get(deps).to_mesh_clear()
         if o.type == "ARMATURE":
             for b in o.data.bones:
-                info["bones"][b.name] = {"parent": b.parent.name if b.parent else None,
+                info["bones"][b.name] = {"parent": b.parent.name if b.parent else None, "connected": b.use_connect,
                                          "head": [round(c, 3) for c in o.matrix_world @ b.head_local],
                                          "tail": [round(c, 3) for c in o.matrix_world @ b.tail_local]}
         info["objects"].append(row)
