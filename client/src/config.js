@@ -97,7 +97,8 @@ export const TARGET = {
 };
 
 export const VIEW = {
-  fov: 75, // 세로 시야각 (도)
+  fov: 75, // 세상을 보는 세로 시야각 (도). 조준과 판정은 이 카메라로 한다
+  viewmodelFov: 40, // 1인칭 손과 총만 그리는 카메라의 세로 시야각 (도). 그 시절 게임처럼 좁게 해 총을 눈에서 떨어뜨려도 크고 덜 일그러진다. blender/arms_v1.py, harness/fit_view.py 와 같은 값
   mouseSensitivity: 0.0022, // 마우스 1픽셀당 도는 각도
   pitchLimit: Math.PI / 2 - 0.01, // 위아래로 고개를 드는 한계
 };

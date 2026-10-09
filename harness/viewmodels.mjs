@@ -10,6 +10,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
@@ -70,6 +71,11 @@ const covers = {};
 let failed = 0;
 try {
   await openHarness(page, server.url);
+  // 세상 카메라와 손과 총 카메라의 시야각: 세상(조준, 판정)은 그대로, 손과 총만 좁다
+  const view = await page.evaluate(() => window.__harness.state().view);
+  const fovOk = view.fov === VIEW.fov && view.viewmodelFov === VIEW.viewmodelFov && VIEW.viewmodelFov < VIEW.fov;
+  if (!fovOk) failed++;
+  rows.push(["시야각", `세상 ${view.fov}도`, `손과 총 ${view.viewmodelFov}도`, "", "", "", "", fovOk ? "통과" : "실패", ""]);
   const spawn = plan.spawns[0];
   await page.evaluate(([x, y]) => window.__harness.placePlayer({ x, y, yaw: 0, pitch: -4 }), spawn.at);
   for (const [id, presses] of STEPS) {

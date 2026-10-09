@@ -89,7 +89,8 @@ camera.rotation.order = "YXZ";
 
 // 총은 따로 된 장면에 두고 맵 위에 덧그린다. 벽에 붙어도 총이 벽을 파고들지 않는다.
 const viewScene = new THREE.Scene();
-const viewCamera = new THREE.PerspectiveCamera(VIEW.fov, 1, 0.01, 10);
+// 손과 총은 세상과 다른 좁은 시야각으로 그린다 (조준경 확대는 세상 카메라에만 걸린다)
+const viewCamera = new THREE.PerspectiveCamera(VIEW.viewmodelFov, 1, 0.01, 10);
 
 // ------------------------------------------------------------ 하늘과 햇빛
 
@@ -425,7 +426,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera }),
       );
     }
   })

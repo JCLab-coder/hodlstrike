@@ -1,4 +1,4 @@
-"""1인칭 총 자리 찾기: 무기의 주요 점을 게임 화면(세로 시야각 75도, 16:9)에 투영해, 화면 목표 자리에 가장
+"""1인칭 총 자리 찾기: 무기의 주요 점을 게임 화면(손과 총을 그리는 카메라, 세로 시야각 40도, 16:9)에 투영해, 화면 목표 자리에 가장
 가깝게 하는 viewOffset, viewTilt, viewYaw, viewRoll 을 격자로 찾는다. 찾은 값은 blender/weapons_v1.py 에 손으로 옮긴다.
 
   python3 harness/fit_view.py            # 소총, 저격총, 권총
@@ -18,12 +18,13 @@ import sys
 
 import numpy as np
 
-TV = math.tan(math.radians(75 / 2))
+VIEWMODEL_FOV = 40  # client/src/config.js 의 VIEW.viewmodelFov (세상은 75도)
+TV = math.tan(math.radians(VIEWMODEL_FOV / 2))
 TH = TV * 16 / 9
 
 LONG_TARGET = {"muzzle": (0.58, 0.58), "handguard": (0.65, 0.68), "mag_bottom": (0.73, 0.93),
                "grip_bottom": (0.87, 0.94), "rear_top": (1.0, 0.68)}
-LONG_GRID = dict(x=(0.12, 0.36), y=(-0.30, -0.10), z=(-0.50, -0.20), tilt=(-8, 2), yaw=(-6, 0), roll=(0, 24), step=0.01)  # 안쪽 돌림은 막는다 (총구가 조준점 오른쪽 아래를 향하게)
+LONG_GRID = dict(x=(0.25, 0.75), y=(-0.5, -0.15), z=(-1.2, -0.5), tilt=(-8, -2), yaw=(-6, 12), roll=(0, 24), step=0.01)  # 안쪽 돌림은 12도까지(arms_v1.py 의 총 방향 기준 좌우 12도 안). 좁은 시야각은 원근이 약해 앞을 보는 총을 끝에서 보게 되므로, 총열 길이가 보이게 안쪽으로 돌린다 (좁은 시야각은 원근이 약해 총구 끝을 가운데 쪽에 두려면 조금 돌려야 한다)
 SIDE_MIN = 0.7  # 총몸 왼쪽 옆면이 눈을 마주 보는 정도(옆면 법선과 눈 쪽 방향의 내적)의 아래 끝
 GUNS = {
     "rifle": {
@@ -47,7 +48,7 @@ GUNS = {
         "target": {"muzzle": (0.57, 0.66), "grip_bottom": (0.61, 0.95)},
         "offscreen": [],
         # 권총은 두 번째 판에서 좋다는 판정을 받았다. 그때 찾은 간격(앞뒤 0.02)으로 그대로 다시 나온다
-        "grid": dict(x=(0.05, 0.24), y=(-0.30, -0.09), z=(-0.60, -0.30), tilt=(-10, -2), yaw=(-6, 0), roll=(0, 0), step=0.01, zstep=0.02),
+        "grid": dict(x=(0.08, 0.45), y=(-0.5, -0.15), z=(-1.2, -0.6), tilt=(-10, -2), yaw=(-6, 0), roll=(0, 0), step=0.01, zstep=0.02),
     },
 }
 
