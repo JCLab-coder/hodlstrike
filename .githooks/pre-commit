@@ -2,7 +2,8 @@
 # 커밋 전 검사. 사람이 하든 Claude 가 하든 git commit 이면 돈다. 하나라도 실패하면 커밋하지 않는다.
 #  1) 전역 훅(git config --global core.hooksPath 의 pre-commit, 이 맥에서는 비밀키 검사)
 #  2) 단위 시험 (client 의 npm test)
-#  3) 실사용 검증 (harness 의 npm run verify, 화면 없는 크롬, 30초쯤)
+#  3) 화풍 검사 (harness 의 npm run art, 재료의 삼각형, 텍스처, 용량과 첫 로딩, 몇 초)
+#  4) 실사용 검증 (harness 의 npm run verify, 화면 없는 크롬, 30초쯤)
 #
 # 이 저장소는 core.hooksPath 를 .githooks 로 둔다. 처음 받은 뒤 한 번: git config core.hooksPath .githooks
 # 그러면 전역 훅 폴더는 이 저장소에서 쓰이지 않으므로, 1) 에서 직접 불러 이어 준다.
@@ -22,14 +23,14 @@ fail() {
 GLOBAL_HOOKS="$(git config --global --get core.hooksPath 2>/dev/null || true)"
 GLOBAL_HOOKS="${GLOBAL_HOOKS/#\~/$HOME}"
 if [ -n "$GLOBAL_HOOKS" ] && [ -x "$GLOBAL_HOOKS/pre-commit" ] && [ "$(cd "$GLOBAL_HOOKS" && pwd)" != "$ROOT/.githooks" ]; then
-  echo "[커밋 전 검사 1/3] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
+  echo "[커밋 전 검사 1/4] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
   "$GLOBAL_HOOKS/pre-commit" || fail "전역 pre-commit 훅이 실패했다"
 fi
 
 [ -d client/node_modules ] || fail "client/node_modules 가 없다. cd client && npm install"
 [ -d harness/node_modules ] || fail "harness/node_modules 가 없다. cd harness && npm install"
 
-echo "[커밋 전 검사 2/3] 단위 시험" >&2
+echo "[커밋 전 검사 2/4] 단위 시험" >&2
 LOG="$(mktemp)"
 (cd client && npm test --silent >"$LOG" 2>&1) || {
   grep -A40 "failing tests" "$LOG" >&2 || tail -40 "$LOG" >&2
@@ -38,7 +39,10 @@ LOG="$(mktemp)"
 }
 rm -f "$LOG"
 
-echo "[커밋 전 검사 3/3] 실사용 검증 (화면 없는 크롬)" >&2
+echo "[커밋 전 검사 3/4] 화풍 검사" >&2
+(cd harness && node art.mjs) >&2 || fail "화풍 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 의 기준표를 본다)"
+
+echo "[커밋 전 검사 4/4] 실사용 검증 (화면 없는 크롬)" >&2
 (cd harness && node verify.mjs) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
 
 echo "커밋 전 검사 통과" >&2

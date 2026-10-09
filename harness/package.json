@@ -6,7 +6,8 @@
   "scripts": {
     "verify": "node verify.mjs",
     "playthrough": "node playthrough.mjs",
-    "spray": "node spray.mjs"
+    "spray": "node spray.mjs",
+    "art": "node art.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"
