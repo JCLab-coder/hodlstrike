@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { PLAYER, TARGET } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
 import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../src/sim/game.js";
+import { targetColliders, targetHitboxes } from "../src/sim/targets.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 
@@ -49,6 +50,9 @@ function shootOnce(g, aim) {
 }
 
 const t03 = (part) => [17.5, 9.0, PART_Z[part]]; // 샛골목 문 너머 과녁, 서쪽을 본다
+// target_03 은 서쪽을 보므로 과녁의 좌우 축이 y 다. 오른쪽(side 1)이 북쪽(+y).
+const ARMS = TARGET.parts.arms;
+const t03arm = (side, off = 0) => [17.5, 9.0 + side * (ARMS.side + off), PART_Z.arms];
 
 test("머리 한 발이면 쓰러지고, 맞힌 수와 쓰러뜨린 수가 1 이 된다", () => {
   const g = setup(15.5, 9.0);
@@ -232,4 +236,70 @@ test("같은 seed 면 같은 판정이 나온다", () => {
   };
   assert.deepEqual(run(7), run(7));
   assert.notDeepEqual(run(7), run(8));
+});
+
+test("팔은 몸통 양옆에 붙고, 몸통 높이 안에 있다", () => {
+  const { body } = TARGET.parts;
+  assert.ok(Math.abs(ARMS.side - ARMS.width / 2 - body.width / 2) < 1e-9, "팔 안쪽 끝 = 몸통 바깥 끝");
+  assert.ok(ARMS.z[0] >= body.z[0] && ARMS.z[1] <= body.z[1], `팔 높이 ${ARMS.z}`);
+  assert.ok(ARMS.depth <= body.depth);
+});
+
+test("판정 상자는 머리, 몸통, 다리 하나씩과 팔 둘이다", () => {
+  const g = createGame(plan);
+  const boxes = targetHitboxes(target(g, "target_03"));
+  assert.deepEqual(boxes.map((b) => `${b.part}${b.side}`).sort(), ["arms-1", "arms1", "body0", "head0", "legs0"]);
+  for (const side of [-1, 1]) {
+    const b = boxes.find((b) => b.part === "arms" && b.side === side).box;
+    assert.ok(Math.abs(b.cx - 17.5) < 1e-9 && Math.abs(b.cy - (9.0 + side * ARMS.side)) < 1e-9, `(${b.cx}, ${b.cy})`);
+  }
+});
+
+test("부위마다 판정 상자 가운데를 쏘면 그 부위에 맞고, 피해는 수치표의 배율대로다", () => {
+  const g0 = createGame(plan);
+  const boxes = targetHitboxes(target(g0, "target_03"));
+  for (const { part, side, box } of boxes) {
+    const g = setup(15.5, 9.0);
+    const hit = shootOnce(g, aimAt(g, [box.cx, box.cy, (box.zMin + box.zMax) / 2])).find((e) => e.type === "hit");
+    assert.ok(hit, `${part}${side} 를 못 맞혔다`);
+    assert.equal(hit.part, part, `${part}${side} 를 노렸는데 ${hit.part}`);
+    assert.equal(hit.damage, RIFLE.damage * RIFLE.partMultiplier[part]);
+  }
+});
+
+test("팔은 몸통보다 덜 아프고, 소총으로 팔만 맞히면 정해진 발 수에 쓰러진다", () => {
+  const g = setup(15.5, 9.0);
+  const aim = aimAt(g, t03arm(1));
+  const want = Math.ceil(TARGET.hp / (RIFLE.damage * RIFLE.partMultiplier.arms));
+  const hits = [];
+  for (let i = 0; i < want; i++) hits.push(shootOnce(g, aim).find((e) => e.type === "hit"));
+  assert.ok(hits.every((h) => h.part === "arms"), hits.map((h) => h.part).join(","));
+  assert.ok(hits[0].damage < RIFLE.damage);
+  assert.equal(hits.at(-1).killed, true);
+  assert.equal(hits.slice(0, -1).some((h) => h.killed), false, `${want}발 전에 쓰러지면 안 된다`);
+});
+
+// 비스듬히 쏘면 앞으로 더 나온 몸통 앞면에 먼저 닿으므로, 그 옆자리에 서서 과녁 쪽(동쪽)으로 똑바로 쏜다
+test("몸통과 팔의 경계: 몸통 끝 안쪽은 몸통, 팔 안쪽 끝은 팔, 팔 바깥은 빗나간다", () => {
+  const { body } = TARGET.parts;
+  const cases = [
+    [body.width / 2 - 0.01, "body"],
+    [body.width / 2 + 0.01, "arms"],
+    [ARMS.side + ARMS.width / 2 - 0.01, "arms"],
+    [ARMS.side + ARMS.width / 2 + 0.02, null],
+  ];
+  for (const side of [-1, 1]) {
+    for (const [d, want] of cases) {
+      const g = setup(15.5, 9.0 + side * d);
+      const shot = shootOnce(g, aimAt(g, [17.5, 9.0 + side * d, PART_Z.arms])).find((e) => e.type === "shot");
+      const got = shot.hit.kind === "target" ? shot.hit.part : null;
+      assert.equal(got, want, `옆으로 ${side * d}m`);
+    }
+  }
+});
+
+test("과녁이 몸을 막는 기둥은 팔까지 덮는다", () => {
+  const g = createGame(plan);
+  const col = targetColliders([target(g, "target_03")])[0];
+  assert.ok(Math.abs(col.hx - (ARMS.side + ARMS.width / 2)) < 1e-9, `hx=${col.hx}`);
 });

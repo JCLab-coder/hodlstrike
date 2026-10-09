@@ -10,7 +10,7 @@ import plan from "../../maps/map_block.json";
 import mapUrl from "../../assets/map_block.glb?url";
 import gunUrl from "../../assets/gun_v0.glb?url";
 
-import { PLAYER, TICK_SECONDS, VIEW } from "./config.js";
+import { PLAYER, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
@@ -22,6 +22,9 @@ import { createTargetViews } from "./view/targets.js";
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
 const SUN_ELEVATION = 50;
 const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
+// 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
+const HEADSHOT_SHOW_TICKS = ticks(0.8);
+const HEADSHOT_FADE_TICKS = ticks(0.2);
 
 const canvas = document.querySelector("#game");
 const overlay = document.querySelector("#overlay");
@@ -32,7 +35,9 @@ const hud = {
   mag: document.querySelector("#mag"),
   hits: document.querySelector("#hits"),
   reloading: document.querySelector("#reloading"),
+  headshot: document.querySelector("#headshot"),
 };
+let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 
 // ------------------------------------------------------------ 그리기 준비
 
@@ -154,7 +159,12 @@ function handleEvent(ev, tick) {
       sounds.reloadEnd();
       break;
     case "hit":
-      sounds.hit(ev.killed);
+      if (ev.part === "head") {
+        sounds.headshot(ev.killed);
+        lastHeadshotTick = tick;
+      } else {
+        sounds.hit(ev.killed);
+      }
       crosshair.classList.remove("hit");
       void crosshair.offsetWidth; // 애니메이션을 처음부터 다시
       crosshair.classList.add("hit");
@@ -162,7 +172,8 @@ function handleEvent(ev, tick) {
   }
 }
 
-function updateHud() {
+// tick 은 소수점이 있는 게임 시계
+function updateHud(tick) {
   const w = game.weapon;
   const { magSize } = weaponDef(w.id);
   hud.ammo.textContent = w.ammo;
@@ -170,6 +181,9 @@ function updateHud() {
   hud.mag.textContent = `/ ${magSize}`;
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
+  const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;
+  hud.headshot.hidden = !(age >= 0 && age < HEADSHOT_SHOW_TICKS);
+  hud.headshot.style.opacity = Math.min(1, (HEADSHOT_SHOW_TICKS - age) / HEADSHOT_FADE_TICKS);
 }
 
 // ------------------------------------------------------------ 화면 크기
@@ -225,7 +239,7 @@ function frame(nowMs) {
 
   updateTargets(tickNow);
   effects.update(tickNow, game.weapon);
-  updateHud();
+  updateHud(tickNow);
 
   renderer.clear();
   renderer.render(scene, camera);

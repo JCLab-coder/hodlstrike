@@ -74,16 +74,27 @@ async function readHud() {
     ammo: document.querySelector("#ammo").textContent,
     hits: document.querySelector("#hits").textContent,
     reloading: !document.querySelector("#reloading").hidden,
+    headshot: !document.querySelector("#headshot").hidden,
   }));
 }
 
+// 과녁 부위 가운데의 평면도 좌표. side 는 팔처럼 좌우 둘인 부위에서 -1 왼쪽, 1 오른쪽 (과녁이 보는 쪽 기준).
+// 과녁 좌우 축은 yaw 를 돌린 x 축이다 (sim/targets.js 와 같다).
+function partPoint(t, part, side = 0) {
+  const off = side * (TARGET.parts[part].side ?? 0);
+  const yaw = (t.yaw * Math.PI) / 180;
+  return [t.x + off * Math.cos(yaw), t.y + off * Math.sin(yaw), PART_Z[part]];
+}
+
 // 과녁 하나를 한 발씩 쏴서 쓰러질 때까지 몇 발이 들었는지 센다. 발마다 퍼짐이 가라앉도록 쉰다.
-async function shootUntilDown(targetId, part, maxShots = 10) {
+// 맞은 일과 그동안 낸 소리 이름도 돌려준다.
+async function shootUntilDown(targetId, part, side = 0, maxShots = 10) {
+  const t = (await state()).targets.find((t) => t.id === targetId);
   return H(
-    ({ targetId, z, maxShots }) => {
+    ({ targetId, point, maxShots }) => {
       const h = window.__harness;
-      const t = h.state().targets.find((t) => t.id === targetId);
-      h.aimAt([t.x, t.y, z]);
+      const from = h.state().tick;
+      h.aimAt(point);
       const hits = [];
       let shots = 0;
       while (shots < maxShots && !h.state().targets.find((t) => t.id === targetId).down) {
@@ -92,9 +103,10 @@ async function shootUntilDown(targetId, part, maxShots = 10) {
         shots += evs.filter((e) => e.type === "shot").length;
         hits.push(...evs.filter((e) => e.type === "hit"));
       }
-      return { shots, hits, down: h.state().targets.find((t) => t.id === targetId).down };
+      const sounds = h.sounds(from).map((e) => e.name);
+      return { shots, hits, sounds, down: h.state().targets.find((t) => t.id === targetId).down };
     },
-    { targetId, z: PART_Z[part], maxShots },
+    { targetId, point: partPoint(t, part, side), maxShots },
   );
 }
 
@@ -248,6 +260,7 @@ async function run(plainPage) {
     check("맞힘 수가 쏜 만큼 늘었다", after.stats.hits - before.stats.hits === r.shots, `${before.stats.hits} → ${after.stats.hits}`);
     const hud = await readHud();
     check("화면의 맞힘 숫자가 맞다", hud.hits === String(after.stats.hits), hud.hits);
+    check("헤드샷 표시와 소리가 없다", !hud.headshot && !r.sounds.includes("headshot"), `표시 ${hud.headshot}, 소리 ${r.sounds.join(",")}`);
     const others = after.targets.filter((t) => t.id !== target.id);
     check("다른 과녁은 그대로다", others.every((t) => !t.down && t.hp === TARGET.hp), others.filter((t) => t.down).length);
   });
@@ -264,7 +277,37 @@ async function run(plainPage) {
     check("쓰러졌다", r.down, r.down);
     check("머리에 맞았다", r.hits.length > 0 && r.hits.every((e) => e.part === "head"), r.hits.map((e) => e.part).join(","));
     check("몸통보다 적은 발로 쓰러졌다", bodyShots !== null && r.shots < bodyShots, `머리 ${r.shots}발, 몸통 ${bodyShots}발`);
+    const hud = await readHud();
+    await snap("헤드샷-표시");
+    check("화면에 '헤드샷' 이 보인다", hud.headshot, hud.headshot);
+    check("헤드샷 소리를 냈고 보통 맞힘 소리는 내지 않았다", r.sounds.includes("headshot") && !r.sounds.includes("hit"), r.sounds.join(","));
   });
+
+  for (const side of [-1, 1]) {
+    const sideName = side < 0 ? "왼팔" : "오른팔";
+    await stage(`${sideName} 쏘기 (${target.id})`, async (check, snap) => {
+      await H((f) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.placePlayer(f);
+        h.step(60); // 앞 단계의 헤드샷 표시가 사라지도록
+      }, front);
+      const t = (await state()).targets.find((t) => t.id === target.id);
+      await H((p) => window.__harness.aimAt(p), partPoint(t, "arms", side));
+      await snap("조준");
+      const r = await shootUntilDown(target.id, "arms", side);
+      const dmg = RIFLE.damage * RIFLE.partMultiplier.arms;
+      const want = Math.ceil(TARGET.hp / dmg);
+      check("쓰러졌다", r.down, r.down);
+      check("모두 팔에 맞았다", r.hits.length === r.shots && r.hits.every((e) => e.part === "arms"), r.hits.map((e) => e.part).join(","));
+      check(`한 발 피해가 수치표대로 ${f2(dmg)} 다`, r.hits.every((e) => e.damage === dmg), r.hits.map((e) => f2(e.damage)).join(","));
+      check("팔은 몸통보다 덜 아프다", dmg < RIFLE.damage * RIFLE.partMultiplier.body, `팔 ${f2(dmg)}, 몸통 ${f2(RIFLE.damage)}`);
+      check(`팔 ${want}발에 쓰러졌다`, r.shots === want, `${r.shots}발`);
+      const hud = await readHud();
+      check("헤드샷 표시와 소리가 없다", !hud.headshot && !r.sounds.includes("headshot") && r.sounds.includes("hit"), `표시 ${hud.headshot}, 소리 ${r.sounds.join(",")}`);
+    });
+  }
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {
     // 과녁 정면 2m 앞에서 과녁 쪽으로 1.5초 달린다

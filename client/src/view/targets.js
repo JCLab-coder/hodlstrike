@@ -1,5 +1,6 @@
 // 과녁 봇의 겉모습. 상태(서 있는지, 쓰러진 틱, 맞은 틱)는 sim/targets.js 가 정하고 여기서는 그리기만 한다.
-// 몸 치수는 판정 상자(config.js 의 TARGET.parts)와 같게 맞춘다.
+// 몸 치수는 판정 상자(config.js 의 TARGET.parts)에서 읽는다. 부위마다 그린 덩어리를 합친 크기가 판정 상자와 같다.
+// 덩어리마다 userData 에 부위(part)와 좌우(side)를 적어 둔다. 시험이 이것으로 그림과 판정 상자를 대 본다.
 
 import * as THREE from "three";
 import { TARGET } from "../config.js";
@@ -7,12 +8,14 @@ import { TARGET } from "../config.js";
 const HIT_FLASH_TICKS = 6;
 
 export function createTargetViews(scene, targets) {
-  const { legs, body, head } = TARGET.parts;
+  const { legs, body, arms, head } = TARGET.parts;
   // 머리는 모래색 벽 앞에서도 바로 보이게 어둡고 차가운 남색으로 칠한다 (살구색은 벽과 섞였다)
   const headMat = new THREE.MeshStandardMaterial({ color: 0x1f3c78, roughness: 0.7 });
   const views = targets.map((t) => {
     const cloth = new THREE.MeshStandardMaterial({ color: 0xc8582e, roughness: 0.85 });
     const pants = new THREE.MeshStandardMaterial({ color: 0x3d4a3a, roughness: 0.9 });
+    // 소매는 몸통보다 어둡게 칠해, 붙어 있어도 팔과 몸통의 경계가 보이게 한다
+    const sleeve = new THREE.MeshStandardMaterial({ color: 0x8e3a1c, roughness: 0.85 });
     const root = new THREE.Group();
     root.position.set(t.x, 0, -t.y);
     root.rotation.y = t.yaw;
@@ -22,8 +25,9 @@ export function createTargetViews(scene, targets) {
     const pivot = new THREE.Group();
     pivot.position.z = -legs.depth / 2;
     root.add(pivot);
-    const add = (w, h, d, y, mat, x = 0) => {
+    const add = (part, side, w, h, d, y, mat, x = 0) => {
       const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      m.userData = { part, side };
       m.position.set(x, y, legs.depth / 2);
       m.castShadow = true;
       m.receiveShadow = true;
@@ -32,18 +36,21 @@ export function createTargetViews(scene, targets) {
     };
     const legH = legs.z[1] - legs.z[0];
     const legW = legs.width * 0.42;
-    add(legW, legH, legs.depth, legH / 2, pants, -legs.width / 2 + legW / 2);
-    add(legW, legH, legs.depth, legH / 2, pants, legs.width / 2 - legW / 2);
+    // 다리 둘은 판정 상자 하나(legs)의 양 끝에 붙여, 둘을 합친 크기가 판정 상자와 같다
+    add("legs", 0, legW, legH, legs.depth, legH / 2, pants, -legs.width / 2 + legW / 2);
+    add("legs", 0, legW, legH, legs.depth, legH / 2, pants, legs.width / 2 - legW / 2);
     const bodyH = body.z[1] - body.z[0];
-    add(body.width, bodyH, body.depth, body.z[0] + bodyH / 2, cloth);
-    // 팔은 판정에 들어가지 않는 장식이라 몸통 옆에 얇게 붙인다
-    add(0.09, bodyH * 0.9, 0.12, body.z[0] + bodyH * 0.5, cloth, -(body.width / 2 + 0.05));
-    add(0.09, bodyH * 0.9, 0.12, body.z[0] + bodyH * 0.5, cloth, body.width / 2 + 0.05);
+    add("body", 0, body.width, bodyH, body.depth, body.z[0] + bodyH / 2, cloth);
+    // 팔은 몸통 양옆에 붙는다. three.js 의 x 는 평면도에서 과녁의 좌우 축과 같은 쪽이다.
+    const armH = arms.z[1] - arms.z[0];
+    for (const side of [-1, 1]) {
+      add("arms", side, arms.width, armH, arms.depth, arms.z[0] + armH / 2, sleeve, side * arms.side);
+    }
     const headH = head.z[1] - head.z[0];
-    add(head.width, headH, head.depth, head.z[0] + headH / 2, headMat);
+    add("head", 0, head.width, headH, head.depth, head.z[0] + headH / 2, headMat);
 
     scene.add(root);
-    return { pivot, cloth, pants };
+    return { pivot, mats: [cloth, sleeve, pants] };
   });
 
   // tick 은 소수점이 있는 게임 시계 (두 틱 사이를 이어 그린다)
@@ -57,8 +64,7 @@ export function createTargetViews(scene, targets) {
       v.pivot.rotation.x = -(Math.PI / 2) * easeOut(fallen);
 
       const flash = t.lastHitTick !== null && tick - t.lastHitTick < HIT_FLASH_TICKS ? 1 - (tick - t.lastHitTick) / HIT_FLASH_TICKS : 0;
-      v.cloth.emissive.setRGB(flash, flash * 0.2, flash * 0.1);
-      v.pants.emissive.setRGB(flash, flash * 0.2, flash * 0.1);
+      for (const m of v.mats) m.emissive.setRGB(flash, flash * 0.2, flash * 0.1);
     });
   };
 }

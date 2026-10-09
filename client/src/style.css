@@ -42,6 +42,22 @@ body {
   }
 }
 
+/* 머리를 맞히면 조준점 아래에 잠깐 뜨는 표시. 보이는 시간과 옅어지기는 main.js 가 게임 시계로 정한다. */
+#headshot {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 26px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  color: #ffd23f;
+  font-size: 1.1rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-shadow:
+    0 0 2px #000,
+    0 1px 3px #000;
+}
+
 /* 왼쪽 아래 화면 정보: 맞힌 수, 남은 탄 */
 #hud {
   position: fixed;

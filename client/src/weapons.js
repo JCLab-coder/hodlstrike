@@ -10,8 +10,8 @@ export const WEAPONS = {
   rifle: {
     name: "참매",
     damage: 34, // 몸통 한 발 피해
-    // 부위별 피해 배율. 한 발 피해 = damage × 배율
-    partMultiplier: { head: 4, body: 1, legs: 0.75 },
+    // 부위별 피해 배율. 한 발 피해 = damage × 배율. 과녁의 부위(config.js 의 TARGET.parts)마다 하나씩 둔다.
+    partMultiplier: { head: 4, body: 1, arms: 0.8, legs: 0.75 },
     fireIntervalTicks: ticks(0.1), // 연사 간격 (1초에 10발)
     magSize: 30, // 탄창
     reloadTicks: ticks(2.0), // 재장전에 걸리는 시간

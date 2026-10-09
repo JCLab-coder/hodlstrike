@@ -29,10 +29,14 @@ export const TARGET = {
   hp: 100,
   respawnTicks: ticks(3.0), // 쓰러진 뒤 다시 일어나기까지
   fallTicks: ticks(0.35), // 쓰러지거나 일어나는 동작 길이 (그림에만 쓴다)
-  // 부위별 판정 상자. 과녁이 바라보는 방향 기준 폭(width), 앞뒤 두께(depth), 바닥에서 높이 [아래, 위]
+  // 부위별 판정 상자. 과녁이 바라보는 방향 기준 폭(width), 앞뒤 두께(depth), 바닥에서 높이 [아래, 위].
+  // side 가 있으면 가운데에서 좌우로 side 만큼 떨어진 자리에 하나씩, 두 개를 둔다.
+  // 과녁 그림(view/targets.js)도 이 치수로 그린다. 부위별 피해 배율은 무기 수치표(weapons.js)에 있다.
   parts: {
     legs: { width: 0.4, depth: 0.22, z: [0, 0.85] },
     body: { width: 0.5, depth: 0.28, z: [0.85, 1.5] },
+    // 팔: 몸통 양옆에 붙는다. side = 몸통 반폭 + 팔 반폭
+    arms: { width: 0.1, depth: 0.14, z: [0.88, 1.47], side: 0.3 },
     head: { width: 0.22, depth: 0.24, z: [1.5, 1.78] },
   },
 };

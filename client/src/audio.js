@@ -53,6 +53,20 @@ function thump({ at = 0, from, to, gain, decay }) {
   osc.stop(t + decay + 0.05);
 }
 
+// 사인파나 삼각파 한 음: 바로 울리고 decay 동안 줄어든다
+function tone({ at = 0, type = "sine", freq, gain, decay }) {
+  const t = ctx.currentTime + at;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.value = freq;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(gain, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + decay);
+  osc.connect(g).connect(master);
+  osc.start(t);
+  osc.stop(t + decay + 0.05);
+}
+
 function click(at, freq, gain = 0.5) {
   burst({ at, type: "bandpass", freq, q: 8, gain, attack: 0.001, decay: 0.025 });
 }
@@ -83,18 +97,17 @@ export const sounds = {
     burst({ type: "bandpass", freq: 1600, sweepTo: 3000, q: 4, gain: 0.25, attack: 0.01, decay: 0.08 });
     click(0.1, 2600, 0.6);
   },
-  // 과녁을 맞혔을 때 짧은 '틱'
+  // 과녁(머리 말고)을 맞혔을 때 짧은 '틱'
   hit(killed) {
     if (!ctx) return;
-    const t = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    osc.type = "triangle";
-    osc.frequency.value = killed ? 660 : 1200;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.15, t);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + (killed ? 0.25 : 0.06));
-    osc.connect(g).connect(master);
-    osc.start(t);
-    osc.stop(t + 0.3);
+    tone({ type: "triangle", freq: killed ? 660 : 1200, gain: 0.15, decay: killed ? 0.25 : 0.06 });
+  },
+  // 머리를 맞혔을 때: 쇠를 친 듯 높게 울리는 '팅'. 쓰러뜨렸으면 한 옥타브 아래 음이 뒤따른다.
+  headshot(killed) {
+    if (!ctx) return;
+    tone({ freq: 1760, gain: 0.16, decay: 0.32 });
+    tone({ freq: 2650, gain: 0.07, decay: 0.2 }); // 쇠 울림의 맞지 않는 배음
+    burst({ type: "highpass", freq: 5000, gain: 0.2, attack: 0.001, decay: 0.02 }); // 맞는 순간의 '딱'
+    if (killed) tone({ at: 0.07, type: "triangle", freq: 880, gain: 0.14, decay: 0.3 });
   },
 };

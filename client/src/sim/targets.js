@@ -18,27 +18,33 @@ export function createTargets(plan) {
 }
 
 // 서 있는 과녁의 부위별 판정 상자. 쓰러진 과녁은 맞지 않는다.
+// side 는 과녁이 보는 쪽에서 -1 왼쪽, 0 가운데, 1 오른쪽 (side 칸이 있는 부위만 좌우 둘).
 export function targetHitboxes(target) {
   if (!target.up) return [];
-  return Object.entries(TARGET.parts).map(([part, p]) => ({
-    part,
-    box: {
-      cx: target.x,
-      cy: target.y,
-      // yaw 0 은 북쪽을 본다. 폭은 x 방향, 두께는 y 방향.
-      hx: p.width / 2,
-      hy: p.depth / 2,
-      yaw: target.yaw,
-      zMin: p.z[0],
-      zMax: p.z[1],
-    },
-  }));
+  // yaw 0 은 북쪽을 본다. 폭은 과녁 기준 좌우(yaw 0 이면 x 방향), 두께는 앞뒤.
+  const c = Math.cos(target.yaw);
+  const s = Math.sin(target.yaw);
+  return Object.entries(TARGET.parts).flatMap(([part, p]) =>
+    (p.side ? [-1, 1] : [0]).map((side) => ({
+      part,
+      side,
+      box: {
+        cx: target.x + side * (p.side ?? 0) * c,
+        cy: target.y + side * (p.side ?? 0) * s,
+        hx: p.width / 2,
+        hy: p.depth / 2,
+        yaw: target.yaw,
+        zMin: p.z[0],
+        zMax: p.z[1],
+      },
+    })),
+  );
 }
 
 // 서 있는 과녁이 몸을 막는 상자들. 부위별 판정 상자를 모두 덮는 기둥 하나로 둔다. 쓰러진 과녁은 막지 않는다.
 export function targetColliders(targets) {
   const parts = Object.values(TARGET.parts);
-  const hx = Math.max(...parts.map((p) => p.width)) / 2;
+  const hx = Math.max(...parts.map((p) => (p.side ?? 0) + p.width / 2));
   const hy = Math.max(...parts.map((p) => p.depth)) / 2;
   const zMax = Math.max(...parts.map((p) => p.z[1]));
   return targets.filter((t) => t.up).map((t) => ({ cx: t.x, cy: t.y, hx, hy, yaw: t.yaw, zMin: 0, zMax }));

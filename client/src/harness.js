@@ -4,6 +4,7 @@
 
 import { PLAYER, TARGET } from "./config.js";
 import { weaponDef } from "./weapons.js";
+import { sounds } from "./audio.js";
 import { createWeapon } from "./sim/weapon.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
@@ -32,6 +33,16 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
       if (log.length > LOG_SIZE) log.shift();
     }
   };
+
+  // 어떤 소리를 냈는지 이름으로 남긴다. 화면 없는 크롬에서는 소리가 나지 않으니(클릭 전이라 막혀 있다) 부른 것만 센다.
+  const soundLog = [];
+  for (const [name, play] of Object.entries(sounds)) {
+    sounds[name] = (...args) => {
+      soundLog.push({ tick: game.tick - 1, name });
+      if (soundLog.length > LOG_SIZE) soundLog.shift();
+      return play(...args);
+    };
+  }
 
   // 마우스 잠금을 걸지 않으니 안내 화면은 처음부터 치운다
   overlay.hidden = true;
@@ -75,6 +86,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay })
     // 최근에 일어난 일 (쏨, 맞힘, 재장전 등). since 를 주면 그 틱부터.
     events(since = 0) {
       return log.filter((e) => e.tick >= since);
+    },
+
+    // 최근에 낸 소리 이름 (shot, dry, reloadStart, reloadEnd, hit, headshot). since 를 주면 그 틱부터.
+    sounds(since = 0) {
+      return soundLog.filter((e) => e.tick >= since);
     },
 
     // ---------------------------------------------------- 2) 입력 넣기 (마우스 잠금 없이)
