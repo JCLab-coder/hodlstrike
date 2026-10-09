@@ -2,13 +2,15 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { GRENADE, VIEW } from "../config.js";
+import { GRENADE, SHOOTER, TARGET, VIEW } from "../config.js";
 import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { rawDamage } from "./damage.js";
-import { blastHits, createGrenade, flashStrength, flashWhite, smokeState, stepGrenade } from "./grenade.js";
+import { blastHits, blastOn, createGrenade, flashStrength, flashWhite, smokeState, stepGrenade } from "./grenade.js";
+import { createHealth, footstep, hurtPlayer, playerHitboxes, respawnDue, restoreHealth } from "./health.js";
+import { shooterDamage, stepShooters, traceAtPlayer } from "./shooter.js";
 import { createRecoil, kick, recover } from "./recoil.js";
-import { createPlayer, eyeHeight, posture, stepPlayer } from "./player.js";
+import { bodyHeight, createPlayer, eyeHeight, posture, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, drawWeapon, holsterWeapon, stepWeapon } from "./weapon.js";
@@ -21,6 +23,8 @@ export function createGame(plan, seed = 1) {
     tick: 0,
     boxes: buildColliders(plan),
     player: createPlayer(spawn.at[0], spawn.at[1], ((spawn.yaw ?? 0) * Math.PI) / 180),
+    spawn: { x: spawn.at[0], y: spawn.at[1], yaw: ((spawn.yaw ?? 0) * Math.PI) / 180 }, // 쓰러지면 여기서 다시 시작
+    health: createHealth(), // 플레이어 체력, 방탄복, 쓰러짐 (sim/health.js)
     inventory,
     weapon: inventory[DEFAULT_WEAPON], // 지금 든 무기 (inventory 안의 하나)
     targets: createTargets(plan),
@@ -31,6 +35,7 @@ export function createGame(plan, seed = 1) {
     blind: null, // 섬광을 맞은 것 { tick, strength, hold, fade }. 화면의 하얀 정도는 flashWhite(g.blind, tick)
     nextGrenadeId: 1,
     rng: seed >>> 0, // 퍼짐에 쓰는 난수 상태. 같은 seed 면 같은 결과가 나온다.
+    shooterRng: (SHOOTER.seed + seed) >>> 0, // 되쏘는 과녁이 쓰는 난수 (플레이어 퍼짐과 따로)
   };
 }
 
@@ -41,15 +46,26 @@ export function createGame(plan, seed = 1) {
 export function stepGame(g, input) {
   const tick = g.tick;
   const events = [];
+  const h = g.health;
+
+  // 쓰러졌으면 respawnTicks 뒤 시작 자리에서 다시 시작한다. 쓰러져 있는 동안은 움직이거나 쏘지 못하고 둘러보기만 한다.
+  if (respawnDue(h, tick)) {
+    respawn(g);
+    events.push({ type: "playerRespawn", at: [g.player.x, g.player.y] });
+  }
+  if (h.dead) input = { yaw: input.yaw, pitch: input.pitch };
 
   // 서 있는 과녁도 벽처럼 몸을 막는다
-  stepPlayer(g.player, input, g.boxes.concat(targetColliders(g.targets)));
+  const p = g.player;
+  const [x0, y0] = [p.x, p.y];
+  stepPlayer(p, input, g.boxes.concat(targetColliders(g.targets)));
+  if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z] });
 
   for (const id of stepTargets(g.targets, tick)) {
     events.push({ type: "targetUp", targetId: id });
   }
 
-  const next = chooseWeapon(g.weapon.id, input);
+  const next = h.dead ? g.weapon.id : chooseWeapon(g.weapon.id, input);
   if (next !== g.weapon.id) {
     holsterWeapon(g.weapon);
     g.weapon = g.inventory[next];
@@ -63,7 +79,7 @@ export function stepGame(g, input) {
   const def = weaponDef(g.weapon.id);
   let attacked = false;
   const stance = posture(g.player);
-  for (const ev of stepWeapon(g.weapon, input, tick, stance)) {
+  for (const ev of h.dead ? [] : stepWeapon(g.weapon, input, tick, stance)) {
     if (ev.type === "throw") {
       attacked = true;
       events.push(throwGrenade(g, tick));
@@ -97,6 +113,13 @@ export function stepGame(g, input) {
       if (killed) g.stats.kills += 1;
       events.push({ type: "hit", targetId: target.id, part: hit.part, dist: hit.dist, raw, damage, absorbed, armor, killed, hp: target.hp });
     }
+  }
+
+  // 되쏘는 과녁: 이번 틱에 쓰러지지 않은 과녁만 쏜다
+  for (const shot of stepShooters(g, tick, () => randomOf(g, "shooterRng"))) {
+    const hit = traceAtPlayer(g.boxes, playerHitboxes(g.player, h), shot.origin, shot.dir);
+    events.push({ type: "enemyShot", targetId: shot.target.id, origin: shot.origin, dir: shot.dir, hit });
+    if (hit?.kind === "player") damagePlayer(g, hit.part, shooterDamage(hit.part), SHOOTER.armorPenetration, shot.origin, tick, events);
   }
 
   // 쏘다 멈추면 반동이 돌아온다: 이번 틱에 쏘지 않았고, 방아쇠를 놓았거나 쏠 수 있는데도 안 나갔으면.
@@ -169,6 +192,9 @@ export function burst(g, gr, tick, events) {
       if (killed) g.stats.kills += 1;
       events.push({ type: "hit", weapon: gr.type, targetId: target.id, part: "blast", dist, raw, damage, absorbed, armor, killed, hp: target.hp });
     }
+    // 내 수류탄에 나도 다친다
+    const mine = g.health.dead ? null : blastOn(g.boxes, bodyPoints(g.player), at, def.blast);
+    if (mine) damagePlayer(g, "body", mine.raw, def.armorPenetration, at, tick, events, mine.dist);
   }
   if (def.flash) {
     const aim = aimAngles(g);
@@ -257,10 +283,41 @@ function cross(a, b) {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
-// mulberry32. 0 이상 1 미만.
+// 플레이어가 다친다. 쓰러지면 playerDown 도 낸다.
+function damagePlayer(g, part, raw, penetration, from, tick, events, dist) {
+  const ev = hurtPlayer(g.health, part, raw, penetration, from, tick);
+  if (!ev) return;
+  events.push(dist === undefined ? ev : { ...ev, dist });
+  if (ev.killed) events.push({ type: "playerDown" });
+}
+
+// 플레이어 몸의 다리, 몸통, 머리 가운데 (폭발이 보이는지 볼 점). 과녁과 같은 비율을 지금 몸 높이에 맞춘다.
+function bodyPoints(p) {
+  const top = Math.max(...Object.values(TARGET.parts).map((q) => q.z[1]));
+  const k = bodyHeight(p) / top;
+  return ["legs", "body", "head"].map((part) => {
+    const z = TARGET.parts[part].z;
+    return [p.x, p.y, p.z + ((z[0] + z[1]) / 2) * k];
+  });
+}
+
+// 시작 자리에서 다시 시작: 체력, 방탄복을 채우고, 반동과 섬광을 걷는다. 무기와 남은 탄은 그대로 둔다.
+function respawn(g) {
+  const p = g.player;
+  Object.assign(p, { x: g.spawn.x, y: g.spawn.y, z: 0, vx: 0, vy: 0, vz: 0, yaw: g.spawn.yaw, pitch: 0, grounded: true, crouch: 0 });
+  restoreHealth(g.health);
+  Object.assign(g.recoil, { yaw: 0, pitch: 0, shots: 0 });
+  g.blind = null;
+}
+
 function random(g) {
-  g.rng = (g.rng + 0x6d2b79f5) >>> 0;
-  let t = g.rng;
+  return randomOf(g, "rng");
+}
+
+// mulberry32. 0 이상 1 미만. g[key] 를 상태로 쓴다.
+function randomOf(g, key) {
+  g[key] = (g[key] + 0x6d2b79f5) >>> 0;
+  let t = g[key];
   t = Math.imul(t ^ (t >>> 15), t | 1);
   t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
   return ((t ^ (t >>> 14)) >>> 0) / 4294967296;

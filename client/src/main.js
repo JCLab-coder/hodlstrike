@@ -16,13 +16,14 @@ import fragUrl from "../../assets/frag_v0.glb?url";
 import flashUrl from "../../assets/flash_v0.glb?url";
 import smokeUrl from "../../assets/smoke_v0.glb?url";
 
-import { TICK_SECONDS, VIEW, ticks } from "./config.js";
+import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
 import { createGame, stepGame } from "./sim/game.js";
 import { flashWhite } from "./sim/grenade.js";
+import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
 import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
@@ -34,6 +35,9 @@ const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
+// 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
+const HURT_TICKS = ticks(1.2);
+const DEAD_EYE_HEIGHT = 0.35; // 쓰러졌을 때 눈높이 (바닥에 누운 높이)
 // 무기 id 마다 1인칭 모양 파일과 그 안의 맨 위 물체 이름 (blender/gun_rifle_v0.py, blender/weapons_v0.py)
 const WEAPON_MODELS = {
   rifle: { url: rifleUrl, root: "rifle_v0" },
@@ -58,6 +62,12 @@ const hud = {
   weapon: document.querySelector("#weapon"),
   scope: document.querySelector("#scope"),
   blind: document.querySelector("#blind"),
+  hp: document.querySelector("#hp"),
+  armor: document.querySelector("#armor"),
+  hurt: document.querySelector("#hurt"),
+  hurtArrow: document.querySelector("#hurt-arrow"),
+  down: document.querySelector("#down"),
+  downTime: document.querySelector("#down-time"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 
@@ -197,6 +207,25 @@ function handleEvent(ev, tick) {
       grenadeViews.onBurst(ev, tick);
       sounds.burst(ev.weapon);
       break;
+    case "enemyShot":
+      effects.addDecal(ev.hit);
+      sounds.enemyShot();
+      break;
+    case "playerHit":
+      sounds.hurt(ev.part === "head");
+      break;
+    case "playerDown":
+      sounds.down();
+      break;
+    case "playerRespawn":
+      // 마우스 시점도 시작 자리의 방향으로
+      input.yaw = player.yaw;
+      input.pitch = 0;
+      Object.assign(prev, { x: player.x, y: player.y, z: player.z });
+      break;
+    case "footstep":
+      sounds.footstep();
+      break;
     case "scope":
       sounds.scope(ev.scoped);
       break;
@@ -233,11 +262,31 @@ function updateHud(tick) {
   hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
   hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
   hud.scope.hidden = !w.scoped;
+  // 체력과 방탄복
+  const h = game.health;
+  hud.hp.textContent = Math.ceil(h.hp);
+  hud.hp.classList.toggle("low", h.hp <= 25);
+  hud.armor.textContent = Math.ceil(h.armor);
+  // 맞음: 가장자리가 붉고, 화살표가 쏜 쪽을 가리킨다 (돌아서면 화살표도 돈다)
+  const hurtAge = h.lastHit ? tick - h.lastHit.tick : Infinity;
+  const hurt = hurtAge >= 0 && hurtAge < HURT_TICKS ? (1 - hurtAge / HURT_TICKS) * Math.min(1, 0.4 + h.lastHit.damage / 25) : 0;
+  hud.hurt.style.opacity = h.dead ? 0.9 : hurt;
+  hud.hurtArrow.hidden = hurt <= 0 || h.dead;
+  if (hurt > 0) {
+    hud.hurtArrow.style.opacity = hurt;
+    // 화면이 보는 쪽(마우스 시점)으로 재야 돌아설 때 화살표가 부드럽게 돈다
+    const dir = hitDirection({ x: player.x, y: player.y, yaw: input.yaw }, h.lastHit.from);
+    hud.hurtArrow.style.transform = `translate(-50%, -50%) rotate(${dir}deg)`;
+  }
+  // 쓰러짐
+  hud.down.hidden = !h.dead;
+  if (h.dead) hud.downTime.textContent = Math.max(0, Math.ceil((h.downTick + HEALTH.respawnTicks - tick) * TICK_SECONDS));
+
   // 섬광: 게임 시계로 하얗게 머물다 옅어진다 (sim/grenade.js 의 flashWhite)
   const white = flashWhite(game.blind, tick);
   hud.blind.style.opacity = white;
   hud.blind.hidden = white <= 0;
-  crosshair.hidden = w.scoped;
+  crosshair.hidden = w.scoped || game.health.dead;
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
   const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;
@@ -316,7 +365,8 @@ function frame(nowMs) {
   const x = prev.x + (player.x - prev.x) * alpha;
   const y = prev.y + (player.y - prev.y) * alpha;
   const z = prev.z + (player.z - prev.z) * alpha;
-  const eye = prev.eye + (eyeHeight(player) - prev.eye) * alpha; // 앉고 일어서는 것도 이어 그린다
+  // 앉고 일어서는 것도 이어 그린다. 쓰러졌으면 바닥에 누운 높이.
+  const eye = game.health.dead ? DEAD_EYE_HEIGHT : prev.eye + (eyeHeight(player) - prev.eye) * alpha;
   camera.position.set(x, z + eye, -y);
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
   const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha;
@@ -336,7 +386,8 @@ function frame(nowMs) {
   renderer.clear();
   renderer.render(scene, camera);
   renderer.clearDepth();
-  renderer.render(viewScene, viewCamera);
+  // 쓰러져 있는 동안은 손에 든 무기를 그리지 않는다
+  if (!game.health.dead) renderer.render(viewScene, viewCamera);
   requestAnimationFrame(frame);
 }
 

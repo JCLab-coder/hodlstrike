@@ -53,6 +53,55 @@ body {
     radial-gradient(circle at center, transparent 0, transparent 44vh, #000 calc(44vh + 1px));
 }
 
+/* 맞았을 때 붉어지는 화면 가장자리. 짙기는 main.js 가 게임 시계로 정한다. */
+#hurt {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(190, 0, 0, 0.55) 80%, rgba(150, 0, 0, 0.85) 100%);
+}
+
+/* 맞은 방향: 화면 가운데 둘레의 붉은 화살촉. 0 도면 위(앞), 90 도면 오른쪽을 가리킨다. */
+#hurt-arrow {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  width: 260px;
+  height: 260px;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+#hurt-arrow::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 0;
+  transform: translateX(-50%);
+  border-left: 18px solid transparent;
+  border-right: 18px solid transparent;
+  border-bottom: 34px solid rgba(230, 30, 20, 0.95);
+  filter: drop-shadow(0 0 3px #000);
+}
+
+/* 쓰러졌을 때 안내 */
+#down {
+  position: fixed;
+  left: 50%;
+  top: 40%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 800;
+  text-shadow: 0 2px 6px #000;
+}
+
+#hp.low {
+  color: #ff5a4a;
+}
+
 /* 섬광에 눈이 멀었을 때: 화면 전체가 하얗다. 짙기는 main.js 가 게임 시계로 정한다. HUD 위까지 덮는다. */
 #blind {
   position: fixed;
@@ -111,6 +160,7 @@ body {
 }
 
 #hits,
+#hp,
 #ammo {
   font-size: 1.9rem;
   font-weight: 700;

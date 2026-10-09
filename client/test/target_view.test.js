@@ -73,7 +73,8 @@ test("방탄복과 헬멧은 입은 과녁에만 보이고, 벗기면 다음 그
   const gearOf = (i) => {
     const out = {};
     scene.children[i].traverse((o) => {
-      if (o.userData.gear) out[o.userData.gear] = o.visible && o.parent.visible;
+      // 방어구만 본다 (되쏘는 과녁의 총과 총구 불꽃도 덧입힌 덩어리다)
+      if (o.userData.gear === "vest" || o.userData.gear === "helmet") out[o.userData.gear] = o.visible && o.parent.visible;
     });
     return out;
   };

@@ -80,8 +80,8 @@
     { "id": "target_01", "at": [1.0, 7.0], "yaw": 270, "note": "마당 북서쪽 구석" },
     { "id": "target_02", "at": [8.0, 15.2], "yaw": 180, "vest": true, "helmet": true, "note": "큰 골목 끝" },
     { "id": "target_03", "at": [17.5, 9.0], "yaw": 90, "note": "샛골목 문 너머" },
-    { "id": "target_04", "at": [18.0, 14.5], "yaw": 180, "vest": true, "note": "동쪽 골목" },
+    { "id": "target_04", "at": [18.0, 14.5], "yaw": 180, "vest": true, "shoots": true, "note": "동쪽 골목. 플레이어가 보이면 되쏜다" },
     { "id": "target_05", "at": [4.0, 19.0], "yaw": 270, "note": "북쪽 길 서쪽 끝" }
   ],
-  "targetNote": "과녁이 서는 자리. 과녁 자체는 게임 코드가 이 자리에 세운다. vest 는 방탄복, helmet 은 헬멧을 입힌다 (없으면 안 입음)."
+  "targetNote": "과녁이 서는 자리. 과녁 자체는 게임 코드가 이 자리에 세운다. vest 는 방탄복, helmet 은 헬멧을 입힌다 (없으면 안 입음). shoots 는 플레이어가 보이면 되쏘는 과녁이다."
 }

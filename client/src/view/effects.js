@@ -90,6 +90,19 @@ export function createEffects(scene, guns) {
   });
   const decals = [];
 
+  // 벽이나 바닥에 맞은 탄 자국 (되쏘는 과녁의 탄도 쓴다). hit 의 point, normal 은 평면도 좌표.
+  function addDecal(hit) {
+    if (!hit || hit.kind !== "world") return;
+    const [px, py, pz] = hit.point;
+    const [nx, ny, nz] = hit.normal;
+    const d = decals.length < MAX_DECALS ? new THREE.Mesh(decalGeo, decalMat) : decals.shift();
+    d.position.set(px + nx * 0.002, pz + nz * 0.002, -(py + ny * 0.002));
+    d.lookAt(d.position.x + nx, d.position.y + nz, d.position.z - ny);
+    d.rotateZ(Math.random() * Math.PI * 2);
+    scene.add(d);
+    decals.push(d);
+  }
+
   let lastShotTick = -Infinity;
   let lastSwingTick = -Infinity;
   let lastThrowTick = -Infinity;
@@ -100,16 +113,10 @@ export function createEffects(scene, guns) {
       lastShotTick = tick;
       const flash = views[ev.weapon]?.flash;
       if (flash) flash.material.rotation = Math.random() * Math.PI;
-      if (!ev.hit || ev.hit.kind !== "world") return;
-      const [px, py, pz] = ev.hit.point;
-      const [nx, ny, nz] = ev.hit.normal;
-      const d = decals.length < MAX_DECALS ? new THREE.Mesh(decalGeo, decalMat) : decals.shift();
-      d.position.set(px + nx * 0.002, pz + nz * 0.002, -(py + ny * 0.002));
-      d.lookAt(d.position.x + nx, d.position.y + nz, d.position.z - ny);
-      d.rotateZ(Math.random() * Math.PI * 2);
-      scene.add(d);
-      decals.push(d);
+      addDecal(ev.hit);
     },
+
+    addDecal,
 
     // sim 이 낸 'swing' 일 (칼)
     onSwing(ev, tick) {

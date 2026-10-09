@@ -15,6 +15,10 @@ export function createTargets(plan) {
     yaw: ((t.yaw ?? 0) * Math.PI) / 180,
     hp: TARGET.hp,
     up: true,
+    shoots: t.shoots === true, // 되쏘는 과녁 (sim/shooter.js)
+    seenTick: null, // 되쏘는 과녁이 플레이어를 보기 시작한 틱
+    nextShotTick: 0,
+    lastShotTick: null, // 되쏘는 과녁이 마지막으로 쏜 틱 (그림에만 쓴다)
     downTick: null, // 쓰러진 틱
     upTick: 0, // 마지막으로 일어난 틱
     lastHitTick: null,
@@ -25,21 +29,27 @@ export function createTargets(plan) {
 // side 는 과녁이 보는 쪽에서 -1 왼쪽, 0 가운데, 1 오른쪽 (side 칸이 있는 부위만 좌우 둘).
 export function targetHitboxes(target) {
   if (!target.up) return [];
-  // yaw 0 은 북쪽을 본다. 폭은 과녁 기준 좌우(yaw 0 이면 x 방향), 두께는 앞뒤.
-  const c = Math.cos(target.yaw);
-  const s = Math.sin(target.yaw);
+  return bodyHitboxes(target.x, target.y, 0, target.yaw, 1);
+}
+
+// 사람 모양 몸의 부위별 판정 상자. 발이 (x, y, z), yaw 쪽을 본다. 높이는 TARGET.parts 를 zScale 배로 (앉으면 줄인다).
+// 플레이어의 몸도 이것을 쓴다 (sim/health.js).
+export function bodyHitboxes(x, y, z, yaw, zScale) {
+  // yaw 0 은 북쪽을 본다. 폭은 몸 기준 좌우(yaw 0 이면 x 방향), 두께는 앞뒤.
+  const c = Math.cos(yaw);
+  const s = Math.sin(yaw);
   return Object.entries(TARGET.parts).flatMap(([part, p]) =>
     (p.side ? [-1, 1] : [0]).map((side) => ({
       part,
       side,
       box: {
-        cx: target.x + side * (p.side ?? 0) * c,
-        cy: target.y + side * (p.side ?? 0) * s,
+        cx: x + side * (p.side ?? 0) * c,
+        cy: y + side * (p.side ?? 0) * s,
         hx: p.width / 2,
         hy: p.depth / 2,
-        yaw: target.yaw,
-        zMin: p.z[0],
-        zMax: p.z[1],
+        yaw,
+        zMin: z + p.z[0] * zScale,
+        zMax: z + p.z[1] * zScale,
       },
     })),
   );

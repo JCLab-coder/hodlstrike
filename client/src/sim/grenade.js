@@ -128,17 +128,23 @@ function targetPoints(t) {
   });
 }
 
+// 몸(다리, 몸통, 머리 가운데 points)이 받는 폭발 피해 (방어구 전). 하나도 안 보이거나 radius 밖이면 null.
+export function blastOn(boxes, points, at, blast) {
+  const eye = burstEye(at);
+  const seen = points.filter((p) => clearLine(boxes, eye, p));
+  if (seen.length === 0) return null;
+  const dist = Math.min(...seen.map((p) => Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2])));
+  const raw = blastDamage(blast, dist);
+  return raw > 0 ? { dist, raw } : null;
+}
+
 // 폭발이 과녁마다 주는 피해 (방어구 전). 서 있는 과녁만. [{ target, dist, raw }]
 export function blastHits(boxes, targets, at, blast) {
-  const eye = burstEye(at);
   const out = [];
   for (const t of targets) {
     if (!t.up) continue;
-    const seen = targetPoints(t).filter((p) => clearLine(boxes, eye, p));
-    if (seen.length === 0) continue;
-    const dist = Math.min(...seen.map((p) => Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2])));
-    const raw = blastDamage(blast, dist);
-    if (raw > 0) out.push({ target: t, dist, raw });
+    const r = blastOn(boxes, targetPoints(t), at, blast);
+    if (r) out.push({ target: t, ...r });
   }
   return out;
 }

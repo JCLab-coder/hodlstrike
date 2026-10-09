@@ -122,6 +122,30 @@ export const sounds = {
       burst({ at: 0.05, type: "bandpass", freq: 3500, q: 0.8, gain: 0.18, attack: 0.3, decay: 2.5 });
     }
   },
+  // 되쏘는 과녁의 총소리: 소총보다 멀고 둔하게
+  enemyShot() {
+    if (!ctx) return;
+    burst({ type: "lowpass", freq: 1600, sweepTo: 250, gain: 0.55, attack: 0.002, decay: 0.2 });
+    thump({ from: 110, to: 40, gain: 0.5, decay: 0.12 });
+  },
+  // 내가 맞음: 둔한 '퍽'. 머리면 높은 울림을 더한다.
+  hurt(head) {
+    if (!ctx) return;
+    thump({ from: 160, to: 60, gain: 0.7, decay: 0.12 });
+    burst({ type: "lowpass", freq: 900, gain: 0.35, attack: 0.002, decay: 0.08 });
+    if (head) tone({ at: 0.02, freq: 2400, gain: 0.08, decay: 0.5 });
+  },
+  // 쓰러짐: 길게 떨어지는 낮은 소리
+  down() {
+    if (!ctx) return;
+    thump({ from: 220, to: 35, gain: 0.6, decay: 0.9 });
+  },
+  // 발소리: 짧고 낮은 잡음 '툭' (발마다 높이가 조금 다르다)
+  footstep() {
+    if (!ctx) return;
+    burst({ type: "lowpass", freq: 500 + Math.random() * 250, gain: 0.35, attack: 0.003, decay: 0.07 });
+    click(0.01, 900 + Math.random() * 300, 0.12);
+  },
   // 무기 꺼내기: 짧은 쇳소리 둘
   draw() {
     if (!ctx) return;

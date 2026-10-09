@@ -4,6 +4,8 @@
 // 게임 시계: 1초에 몇 번 움직임을 계산하는지. 모든 움직임은 이 간격으로만 진행한다.
 export const TICK_RATE = 60;
 export const TICK_SECONDS = 1 / TICK_RATE;
+// 초를 틱 수로 바꾼다. 규칙 시간은 모두 틱으로 잰다.
+export const ticks = (seconds) => Math.round(seconds * TICK_RATE);
 // 화면이 오래 멈췄다 돌아왔을 때 한 번에 따라잡을 최대 틱 수
 export const MAX_TICKS_PER_FRAME = 10;
 
@@ -26,6 +28,32 @@ export const MOVE = {
   crouchSpeed: 1.6, // 앉아서 움직일 때 (m/s)
 };
 
+// 플레이어의 체력과 방어구. 맞는 판정 상자는 과녁과 같은 부위(TARGET.parts)를 지금 몸 높이에 맞춰 늘이거나 줄인다.
+export const HEALTH = {
+  hp: 100,
+  vest: true, // 방탄복을 입고 시작한다 (몸통, 팔. 막는 비율은 쏜 무기의 관통력)
+  armor: 100, // 방탄복 내구도
+  respawnTicks: ticks(3.0), // 쓰러진 뒤 시작 자리에서 다시 시작하기까지
+};
+
+// 되쏘는 과녁 (평면도의 targets 에서 shoots: true). 봇 AI 는 5단계라 아주 단순하게: 보이면 정해진 간격으로 쏜다.
+export const SHOOTER = {
+  fovDeg: 140, // 과녁이 보는 쪽 좌우 70도 안만 본다
+  range: 30, // 이보다 멀면 안 쏜다 (m)
+  reactionTicks: ticks(0.6), // 처음 보고 첫 발까지
+  intervalTicks: ticks(1.2), // 쏘는 간격
+  spread: 0.15, // 퍼짐 (rad). 잘 빗나가게: 4m 에서 33%, 6m 에서 23% 맞힌다 (2026-10-10 sim 으로 잼).
+  damage: 20, // 몸통 한 발 (부위 배율은 소총과 같다)
+  armorPenetration: 0.6,
+  seed: 4242, // 과녁이 쓰는 난수의 씨앗. 플레이어 퍼짐의 난수와 따로 둔다.
+};
+
+// 발소리: 땅을 딛고 '달리기' 자세(Shift 없이 걷기, config 의 POSTURE)로 움직일 때만 보폭마다 낸다.
+// Shift 로 천천히 걷기, 앉아 걷기, 공중에서는 나지 않는다.
+export const FOOTSTEP = {
+  stride: 2.0, // 한 발소리마다 움직인 거리 (m)
+};
+
 // 던진 수류탄의 움직임 (sim/grenade.js). 종류마다 다른 숫자(던지는 빠르기, 터지는 시간, 효과)는 무기 수치표에 있다.
 export const GRENADE = {
   radius: 0.05, // 수류탄 공 반지름 (벽, 바닥과 부딪칠 때)
@@ -45,8 +73,6 @@ export const POSTURE = {
   walkMaxSpeed: 2.6, // 이보다 느리면 걷는다. Shift 걷기(2.2)는 걷기, 그냥 움직이기(5.0)는 달리기다.
 };
 
-// 초를 틱 수로 바꾼다. 규칙 시간은 모두 틱으로 잰다.
-export const ticks = (seconds) => Math.round(seconds * TICK_RATE);
 
 export const TARGET = {
   hp: 100,

@@ -7,6 +7,7 @@ import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { sounds } from "./audio.js";
 import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { flashWhite, smokeState } from "./sim/grenade.js";
+import { hitDirection, restoreHealth } from "./sim/health.js";
 import { createWeapon } from "./sim/weapon.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
@@ -100,6 +101,15 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         grenades: game.grenades.map((g) => ({ id: g.id, type: g.type, x: g.x, y: g.y, z: g.z, resting: g.resting, burstTick: g.burstTick })),
         smokes: game.smokes.map((sm) => ({ id: sm.id, at: sm.at, ...smokeState(sm, game.tick) })),
         white: flashWhite(game.blind, game.tick),
+        // 플레이어 체력. hitDirection 은 마지막으로 맞은 쪽 (0 앞, 90 오른쪽, -90 왼쪽, 180 뒤)
+        health: {
+          hp: game.health.hp,
+          armor: game.health.armor,
+          dead: game.health.dead,
+          downTick: game.health.downTick,
+          lastHit: game.health.lastHit,
+          hitDirection: game.health.lastHit ? hitDirection(game.player, game.health.lastHit.from) : null,
+        },
         targets: game.targets.map((t) => ({
           id: t.id,
           x: t.x,
@@ -235,6 +245,20 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       }
     },
 
+    // 플레이어의 체력과 방탄복을 채우고 쓰러졌으면 일으킨다 (자리는 그대로)
+    resetHealth() {
+      restoreHealth(game.health);
+    },
+
+    // 되쏘는 과녁이 쏘는지 켜고 끈다. 다른 것을 확인할 때 방해받지 않게 끈다. 끄면 보기 시작한 것도 잊는다.
+    setShooting(on) {
+      for (const t of game.targets) {
+        if (t.shootsInPlan === undefined) t.shootsInPlan = t.shoots;
+        t.shoots = on && t.shootsInPlan;
+        t.seenTick = null;
+      }
+    },
+
     // 과녁에 방어구를 입히거나 벗긴다. ids 가 없으면 모두. vest, helmet 가운데 준 것만 바꾼다.
     // 방탄복을 입히면 내구도가 가득 찬다.
     setGear(ids, { vest, helmet } = {}) {
@@ -281,6 +305,9 @@ function compact(ev, tick) {
   if (ev.type === "bounce") Object.assign(out, { speed: ev.speed, floor: ev.floor });
   if (ev.type === "flash") Object.assign(out, { grenadeId: ev.grenadeId, strength: ev.strength });
   if (ev.type === "smoke" || ev.type === "smokeEnd") out.smokeId = ev.smokeId;
+  if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part } : null });
+  if (ev.type === "playerHit") Object.assign(out, { part: ev.part, raw: ev.raw, damage: ev.damage, absorbed: ev.absorbed, armor: ev.armor, hp: ev.hp, from: ev.from, killed: ev.killed, dist: ev.dist });
+  if (ev.type === "footstep") out.at = ev.at;
   if (ev.type === "scope") out.scoped = ev.scoped;
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;

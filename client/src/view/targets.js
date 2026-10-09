@@ -21,6 +21,7 @@ export function createTargetViews(scene, targets) {
     const sleeve = new THREE.MeshStandardMaterial({ color: 0x8e3a1c, roughness: 0.85 });
     const vestMat = new THREE.MeshStandardMaterial({ color: 0x55603a, roughness: 0.8 });
     const helmetMat = new THREE.MeshStandardMaterial({ color: 0x3e4a2c, roughness: 0.6 });
+    const gunMat = new THREE.MeshStandardMaterial({ color: 0x1b1b1d, roughness: 0.5, metalness: 0.4 });
     const root = new THREE.Group();
     root.position.set(t.x, 0, -t.y);
     root.rotation.y = t.yaw;
@@ -69,8 +70,22 @@ export function createTargetViews(scene, targets) {
     const helmet = add(null, 0, head.width + 2 * GEAR_PAD, helmetH, head.depth + 2 * GEAR_PAD, head.z[1] + GEAR_PAD - helmetH / 2, helmetMat, 0, "helmet");
     helmet.visible = t.helmet;
 
+    // 되쏘는 과녁은 오른팔 앞에 총을 든다 (판정 상자가 아니라 겉모습). 쏠 때 총구가 번쩍인다.
+    let flash = null;
+    if (t.shoots) {
+      const gunZ = arms.z[1] - 0.12;
+      const gunLen = 0.6;
+      const gun = add(null, 0, 0.06, 0.08, gunLen, gunZ, gunMat, arms.side, "gun");
+      gun.position.z = -gunLen / 2 + legs.depth / 2 - arms.depth / 2; // 과녁 앞(-z)으로 내민다
+      flash = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), new THREE.MeshBasicMaterial({ color: 0xffd27a }));
+      flash.position.set(arms.side, gunZ, gun.position.z - gunLen / 2 - 0.05);
+      flash.visible = false;
+      flash.userData = { gear: "muzzleFlash" }; // 판정 상자가 아니다
+      pivot.add(flash);
+    }
+
     scene.add(root);
-    return { pivot, vest, helmet, mats: [cloth, sleeve, pants, vestMat] };
+    return { pivot, vest, helmet, flash, mats: [cloth, sleeve, pants, vestMat] };
   });
 
   // tick 은 소수점이 있는 게임 시계 (두 틱 사이를 이어 그린다)
@@ -84,6 +99,7 @@ export function createTargetViews(scene, targets) {
       v.pivot.rotation.x = -(Math.PI / 2) * easeOut(fallen);
       v.vest.visible = t.vest;
       v.helmet.visible = t.helmet;
+      if (v.flash) v.flash.visible = t.up && t.lastShotTick !== null && tick - t.lastShotTick >= 0 && tick - t.lastShotTick < 3;
 
       const flash = t.lastHitTick !== null && tick - t.lastHitTick < HIT_FLASH_TICKS ? 1 - (tick - t.lastHitTick) / HIT_FLASH_TICKS : 0;
       for (const m of v.mats) m.emissive.setRGB(flash, flash * 0.2, flash * 0.1);

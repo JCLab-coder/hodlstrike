@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { MOVE, PLAYER, TARGET, VIEW } from "../client/src/config.js";
+import { HEALTH, MOVE, PLAYER, SHOOTER, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { rawDamage } from "../client/src/sim/damage.js";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
@@ -555,6 +555,7 @@ async function run(plainPage) {
         const h = window.__harness;
         h.reviveTargets();
         h.resetWeapon();
+        h.resetHealth(); // 앞 단계의 내 수류탄에 다쳤을 수 있다
         h.placePlayer(f);
         h.selectSlot(4);
         h.step(1);
@@ -599,6 +600,8 @@ async function run(plainPage) {
     check("바닥이나 벽에 튕겼다", evs.some((e) => e.type === "bounce"), `${evs.filter((e) => e.type === "bounce").length}번`);
     const hit = evs.find((e) => e.type === "hit" && e.targetId === target.id);
     const t = (await state()).targets.find((x) => x.id === target.id);
+    const me = evs.find((e) => e.type === "playerHit");
+    check("과녁 가까이 던졌으니 나도 내 수류탄에 다쳤다 (방탄복이 막음)", me && me.damage > 0 && me.absorbed > 0, me ? `피해 ${f2(me.damage)}, 막음 ${f2(me.absorbed)}, 체력 ${f2(me.hp)}` : "없음");
     check("과녁이 폭발 피해를 받았다 (체력이 피해만큼 줄거나 쓰러짐)", hit && hit.damage > 0 && (t.down || near(t.hp, TARGET.hp - hit.damage)), hit ? `피해 ${f2(hit.damage)}, 거리 ${f2(hit.dist)}m, 체력 ${f2(t.hp)}${t.down ? " 쓰러짐" : ""}` : "없음");
     await snap("폭발");
 
@@ -689,6 +692,91 @@ async function run(plainPage) {
     await H(() => window.__harness.reviveTargets());
     const after = await headColor("연기-뒤");
     check("걷히면 다시 보인다 (머리 색이 처음과 거의 같음, ΔE 10 미만)", deltaE(before, after) < 10, `ΔE ${f2(deltaE(before, after))}`);
+  });
+
+  await stage("되쏘는 과녁 (target_04)", async (check, snap) => {
+    // 동쪽 골목 과녁 남쪽 4m 에서 서쪽을 본다. 과녁은 북쪽이라 맞으면 화살표가 오른쪽(90도)을 가리킨다.
+    const spot = { x: 18, y: 10.5, yaw: 90 };
+    const r = await H(
+      ({ spot }) => {
+        const h = window.__harness;
+        h.reviveTargets();
+        h.resetWeapon();
+        h.resetHealth();
+        h.placePlayer(spot);
+        h.setShooting(true);
+        const from = h.state().tick;
+        let hit = null;
+        let shots = 0;
+        for (let i = 0; i < 3000 && !hit; i++) {
+          for (const e of h.step(1)) {
+            if (e.type === "enemyShot") shots += 1;
+            if (e.type === "playerHit") hit = e;
+          }
+        }
+        return { hit, shots, first: h.events(from).find((e) => e.type === "enemyShot"), s: h.state(), from };
+      },
+      { spot },
+    );
+    check(`보이면 ${SHOOTER.reactionTicks}틱 뒤 쏘기 시작한다`, r.first && r.first.tick === r.from + SHOOTER.reactionTicks, `첫 발 ${r.first ? r.first.tick - r.from : "-"}틱`);
+    check("결국 맞았다 (잘 빗나가지만)", !!r.hit, `${r.shots}발 만에`);
+    check("체력이 피해만큼 줄었다", r.hit && near(r.s.health.hp, HEALTH.hp - r.hit.damage), `피해 ${f2(r.hit?.damage)} (${r.hit?.part}), 체력 ${f2(r.s.health.hp)}, 방탄 ${f2(r.s.health.armor)}`);
+    check("맞은 방향은 오른쪽(90도)이다", near(r.s.health.hitDirection, 90, 1), f2(r.s.health.hitDirection));
+    await H(() => window.__harness.frame());
+    const hud = await page.evaluate(() => {
+      const arrow = document.querySelector("#hurt-arrow");
+      return {
+        hurt: Number(document.querySelector("#hurt").style.opacity),
+        arrow: !arrow.hidden,
+        rotate: arrow.style.transform,
+        hp: document.querySelector("#hp").textContent,
+      };
+    });
+    await snap("맞음");
+    check("화면 가장자리가 붉어지고 화살표가 오른쪽을 가리킨다", hud.hurt > 0.2 && hud.arrow && /rotate\(9\d(\.\d+)?deg\)|rotate\(89\.\d+deg\)/.test(hud.rotate), `붉음 ${f2(hud.hurt)}, ${hud.rotate}`);
+    check("화면의 체력 숫자가 맞다", hud.hp === String(Math.ceil(r.s.health.hp)), hud.hp);
+
+    // 계속 서 있으면 결국 쓰러지고, respawnTicks 뒤 시작 자리에서 다시 시작한다
+    const d = await H(() => {
+      const h = window.__harness;
+      for (let i = 0; i < 60 * 120 && !h.state().health.dead; i++) h.step(1);
+      return h.state();
+    });
+    check("체력이 0 이 되면 쓰러진다", d.health.dead && d.health.hp === 0, `쓰러짐 ${d.health.dead}`);
+    await H(() => window.__harness.frame());
+    const down = await page.evaluate(() => !document.querySelector("#down").hidden);
+    await snap("쓰러짐");
+    check("쓰러졌다는 안내가 뜬다", down, down);
+    const back = await H((n) => {
+      const h = window.__harness;
+      const evs = h.step(n);
+      return { s: h.state(), ev: evs.find((e) => e.type === "playerRespawn") };
+    }, d.health.downTick + HEALTH.respawnTicks - d.tick + 1);
+    check(`${HEALTH.respawnTicks}틱 뒤 시작 자리에서 체력 100, 방탄 100 으로 다시 시작한다`, back.ev && back.ev.tick === d.health.downTick + HEALTH.respawnTicks && near(back.s.player.x, plan.spawns[0].at[0]) && near(back.s.player.y, plan.spawns[0].at[1]) && back.s.health.hp === HEALTH.hp && back.s.health.armor === HEALTH.armor, `(${f2(back.s.player.x)}, ${f2(back.s.player.y)}), 체력 ${back.s.health.hp}`);
+    await H(() => window.__harness.setShooting(false));
+  });
+
+  await stage("발소리", async (check, snap) => {
+    // 마당 시작 자리에서 북쪽으로 2초씩: 그냥 걷기, Shift 걷기, 앉아 걷기
+    const walk = (keys) =>
+      H((keys) => {
+        const h = window.__harness;
+        h.resetHealth();
+        h.placePlayer({ x: 2, y: 1.5, yaw: 0 });
+        const from = h.state().tick;
+        h.hold(keys, 120);
+        h.step(120);
+        h.releaseAll();
+        const s = h.state().player;
+        return { steps: h.sounds(from).filter((e) => e.name === "footstep").length, moved: s.y - 1.5 };
+      }, keys);
+    const run = await walk(["forward"]);
+    const slow = await walk(["forward", "walk"]);
+    const low = await walk(["forward", "crouch"]);
+    // 북쪽 6m 쯤에서 서쪽 건물 담에 막혀 선다. 그때까지 움직인 거리를 보폭(2m)으로 나눈 만큼 난다.
+    check("그냥 걸으면 발소리가 난다 (2m 마다)", run.steps >= 3 && run.steps === Math.floor(run.moved / 2), `${f2(run.moved)}m, ${run.steps}번`);
+    check("Shift 로 천천히 걸으면 안 난다", slow.steps === 0 && slow.moved > 2, `${f2(slow.moved)}m, ${slow.steps}번`);
+    check("앉아 걸으면 안 난다", low.steps === 0 && low.moved > 2, `${f2(low.moved)}m, ${low.steps}번`);
   });
 
   await stage("서 있는 과녁에 몸이 막힌다", async (check, snap) => {
@@ -923,6 +1011,8 @@ try {
   await page.waitForFunction(() => document.querySelector("#status").textContent.includes("클릭"), null, { timeout: 30_000 });
   const plain = await page.evaluate(() => typeof window.__harness);
   await openHarness(page, server.url);
+  // 되쏘는 과녁은 그 과녁을 보는 단계에서만 켠다. 다른 단계가 맞아 쓰러지지 않게.
+  await page.evaluate(() => window.__harness.setShooting(false));
   await run(plain);
   await browser.close();
   browser = null;
