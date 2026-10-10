@@ -1,5 +1,5 @@
 // 총알 구멍이 거리마다 화면에서 몇 픽셀로 보이는지 재는 도구: harness/holes.mjs(표, 사진, 앞 판과 나란히)와
-// harness/verify.mjs 의 '맞은 자리' 단계(상한 검사, 커밋마다)가 함께 쓴다.
+// harness/verify.mjs 의 '맞은 자리' 단계(위아래 끝 검사, 커밋마다)가 함께 쓴다.
 //
 // 맵에는 쇠와 나무 면을 10m 떨어져 볼 곳이 없어서, 북쪽 길 동쪽 끝에 맵과 같은 재질의 시험 판(하네스 addTestPanel)을
 // 세우고 서쪽에서 정면으로 본다. 같은 자리에서 구멍을 내기 전과 낸 뒤를 찍어 화면 가운데 둘레에서
@@ -10,6 +10,7 @@
 // 를 세고, 같은 넓이의 원 지름(px)으로 적는다. 조준점 그림, 손과 총은 숨기고, 튀는 것이 다 사라진 뒤 찍는다.
 // 1280x720 화면, 세상 시야각 세로 75도.
 
+import { VIEW } from "../client/src/config.js";
 import { VIEWPORT } from "./lib.mjs";
 
 export const DISTANCES = [3, 6, 10];
@@ -19,11 +20,20 @@ const PANEL_Y = { stone: 16.8, wood: 18.0, metal: 19.2 };
 const PANEL_Z = 1.55;
 const WINDOW = 160; // 화면 가운데에서 재는 네모 한 변 (px)
 
-// 구멍이 보이는 크기의 아래 끝 (지름 상당 px). docs/화풍.md 3.2 와 같다
+// 구멍이 보이는 크기의 위아래 끝. 세상 크기(m)로 정하고 거리마다 픽셀로 바꾼다 (docs/화풍.md 3.2 와 같다).
+// 너무 작으면 몇 걸음만 떨어져도 안 보이고, 너무 크면 총알 구멍이 아니라 포탄 자국 같다.
+// 2026-10-10 처음 판(한 변 5~7cm)은 10m 에서 1~2px 로 작고, 두 번째 판(18cm)은 3m 에서 21px 로 컸다.
 export const HOLE_LIMITS = {
-  visible: { 3: 16, 6: 8, 10: 5 }, // 보이는 지름
-  dark: { 3: 8, 6: 4, 10: 2.5 }, // 어두운 가운데 지름
+  visibleM: [0.06, 0.11], // 보이는 지름 (m)
+  darkM: [0.015, 0.045], // 어두운 가운데 지름 (m)
 };
+// 1m 앞의 1m 가 화면에서 몇 px 인가 (세로 720px, 시야각 75도면 469)
+export const PX_PER_M_AT_1M = VIEWPORT.height / 2 / Math.tan(((VIEW.fov / 2) * Math.PI) / 180);
+// 거리 d 에서의 위아래 끝 (px)
+export const limitsAt = (d) => ({
+  visible: HOLE_LIMITS.visibleM.map((m) => (m * PX_PER_M_AT_1M) / d),
+  dark: HOLE_LIMITS.darkM.map((m) => (m * PX_PER_M_AT_1M) / d),
+});
 
 const diameter = (n) => 2 * Math.sqrt(n / Math.PI);
 
@@ -135,16 +145,19 @@ export async function measureHoleSizes(page) {
   return out;
 }
 
-// 상한 검사: [{ label, ok, got }]
+// 위아래 끝 검사: [{ label, ok, got }]
 export function judgeHoles(res) {
   const checks = [];
+  const f = (x) => x.toFixed(1);
   for (const m of MATERIALS) {
     for (const d of DISTANCES) {
       const r = res[m][d];
+      const L = limitsAt(d);
+      const inside = (v, [lo, hi]) => v >= lo && v <= hi;
       checks.push({
-        label: `구멍이 ${d}m 에서 보인다 (${m}): 보이는 지름 ${HOLE_LIMITS.visible[d]}px, 어두운 가운데 ${HOLE_LIMITS.dark[d]}px 넘게`,
-        ok: r.hole?.material === m && r.visibleD >= HOLE_LIMITS.visible[d] && r.darkD >= HOLE_LIMITS.dark[d],
-        got: `${r.hole?.material ?? "구멍 없음"}, 보이는 ${r.visibleD.toFixed(1)}px, 어두운 ${r.darkD.toFixed(1)}px`,
+        label: `구멍 크기 ${d}m (${m}): 보이는 지름 ${f(L.visible[0])}~${f(L.visible[1])}px, 어두운 가운데 ${f(L.dark[0])}~${f(L.dark[1])}px`,
+        ok: r.hole?.material === m && inside(r.visibleD, L.visible) && inside(r.darkD, L.dark),
+        got: `${r.hole?.material ?? "구멍 없음"}, 보이는 ${f(r.visibleD)}px, 어두운 ${f(r.darkD)}px`,
       });
     }
   }
