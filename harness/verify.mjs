@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { HEALTH, IMPACT, MOVE, PLAYER, SHOOTER, SHOTFX, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
+import { judgeHoles, measureHoleSizes, setupPanels } from "./holelib.mjs";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
@@ -1376,6 +1377,7 @@ async function checkImpacts(browser) {
       { name: "정면 1m", at: [hole.pos[0], 1.05] },
       { name: "정면 3m", at: [hole.pos[0], 3.05] },
       { name: "정면 6m", at: [hole.pos[0], 6.05] },
+      { name: "정면 7.6m (마당 끝)", at: [hole.pos[0], 7.6] },
       { name: "비스듬히 2.5m", at: [hole.pos[0] - 2.3, 1.05] },
     ];
     for (const v of views) {
@@ -1429,6 +1431,9 @@ async function checkImpacts(browser) {
     const calls = long.marks.map((m) => m.calls);
     add(`벽 하나에 ${long.shots}발: 구멍은 최근 ${IMPACT.holes.max}개만 남는다`, long.marks.at(-1).holes === IMPACT.holes.max && long.marks.every((m) => m.holes <= IMPACT.holes.max), long.marks.map((m) => m.holes).join(", "));
     add(`벽 하나에 계속 쏘기: 튀는 것은 상한 ${IMPACT.particles.max} 안`, long.maxParts <= IMPACT.particles.max, `가장 많을 때 ${long.maxParts}`);
+    // 5) 구멍이 멀리서도 보인다: 재질 셋을 3, 6, 10m 에서 (harness/holelib.mjs, 북쪽 길 끝의 시험 판. 이 페이지의 마지막에 한다)
+    await setupPanels(p);
+    r.checks.push(...judgeHoles(await measureHoleSizes(p)));
     add("벽 하나에 계속 쏘기: 그리기 호출, 올린 모양과 텍스처 수가 늘지 않는다", calls.every((c) => c === calls[0]) && long.marks.every((m) => m.geometries === long.marks[0].geometries && m.textures === long.marks[0].textures), `호출 ${calls.join(", ")}, 모양 ${long.marks.map((m) => m.geometries).join(",")}, 텍스처 ${long.marks.map((m) => m.textures).join(",")}`);
   } catch (e) {
     r.error = e.message;

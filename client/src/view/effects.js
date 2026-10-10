@@ -53,6 +53,11 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
   const holeGeo = new THREE.PlaneGeometry(1, 1);
   const holeMeshes = {};
   for (const [material, map] of Object.entries(fx.holes)) {
+    // 밉맵을 쓰지 않는다: 멀리서 구멍이 몇 픽셀로 줄 때 밉맵은 밝은 테와 어두운 가운데를 섞어 회색으로 만든다
+    // (쇠 구멍이 10m 에서 어두운 가운데 1.6px). 원래 그림에서 바로 골라 가운데가 또렷하게 남는다 (harness/holes.mjs)
+    map.generateMipmaps = false;
+    map.minFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
     const mat = new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: 0.9, metalness: 0 });
     const mesh = new THREE.InstancedMesh(holeGeo, mat, IMPACT.holes.max);
     mesh.count = 0;

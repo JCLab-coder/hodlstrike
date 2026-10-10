@@ -18,8 +18,8 @@
   assets/fx/muzzle_0.png ~ muzzle_3.png (128x128): 총구 불꽃을 정면에서 본 모양. 갈래 수(4~6)와 길이, 굵기가 다르다.
     게임은 더하기 섞기로 그려 검은 곳은 보이지 않는다.
   assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
-  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (64x64): 재질마다 총알 구멍. 돌은 검은 구멍 둘레에 깨진 회색 테,
-    나무는 결 방향으로 갈라진 갈색 조각, 쇠는 작은 구멍 둘레에 밝게 눌린 테와 그을음.
+  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (128x128): 재질마다 총알 구멍. 가운데는 크게 어둡고, 돌은 들쭉날쭉
+    깨진 회색 테와 금에 옅은 가루 테, 나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 뻗은 긁힘에 그을음.
 결과를 눈으로 보려고 harness-output/effects_v1/ 에 탄피 셋을 그린 사진과 그림 다섯 장을 늘어놓은 사진을 남긴다.
 
 지키는 것:
@@ -182,50 +182,70 @@ def smoke_pixels(seed, size=64):
     return out
 
 
-def hole_pixels(kind, seed, size=64):
-    """총알 구멍. 가운데 검은 구멍, 둘레는 재질마다 다른 테. 바깥은 투명"""
+def hole_pixels(kind, seed, size=128):
+    """총알 구멍 (128px). 가운데는 크게 어둡고, 둘레는 재질마다: 돌은 들쭉날쭉 깨진 테와 금, 나무는 결 따라 쪼개진
+    밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 바깥으로 뻗은 긁힘. 바깥은 투명.
+    2026-10-10 처음 판(64px, 어두운 가운데 반지름 0.2)은 3m 에서 5px, 10m 에서 1~2px 로 보여 다시 그렸다."""
     rnd = random.Random(seed)
-    jag = [rnd.uniform(0.85, 1.15) for _ in range(16)]  # 테 가장자리를 들쭉날쭉하게
-    cracks = [(rnd.random() * 2 * math.pi, rnd.uniform(0.55, 0.95)) for _ in range(5)]
+    jag = [rnd.uniform(0.82, 1.18) for _ in range(24)]  # 테 가장자리를 들쭉날쭉하게
+    cracks = [(rnd.random() * 2 * math.pi, rnd.uniform(0.7, 0.98), rnd.uniform(0.03, 0.05)) for _ in range(6)]
+    splinters = [(rnd.choice([-1, 1]) * rnd.uniform(0.6, 0.98), rnd.uniform(-0.25, 0.25), rnd.uniform(0.06, 0.1)) for _ in range(8)]
+    scratches = [(rnd.random() * 2 * math.pi, rnd.uniform(0.7, 0.95), rnd.uniform(0.03, 0.05)) for _ in range(9)]
     out = []
     c = (size - 1) / 2
+
+    def over(base, col, a):
+        """base(색, 알파) 위에 col 을 a 만큼 얹는다"""
+        (r0, g0, b0), a0 = base
+        na = a + a0 * (1 - a)
+        if na <= 0:
+            return (0, 0, 0), 0.0
+        return tuple((col[i] * a + (r0, g0, b0)[i] * a0 * (1 - a)) / na for i in range(3)), na
+
     for y in range(size):
         for x in range(size):
             dx, dy = (x - c) / c, (y - c) / c
             r = math.hypot(dx, dy)
             a = math.atan2(dy, dx)
-            j = jag[int((a + math.pi) / (2 * math.pi) * 16) % 16]
+            j = jag[int((a + math.pi) / (2 * math.pi) * 24) % 24]
             rr = r / j
-            col, al = (0, 0, 0), 0.0
+            px = ((0, 0, 0), 0.0)
             if kind == "stone":
-                if rr < 0.2:
-                    col, al = (0.05, 0.05, 0.05), 1.0
-                elif rr < 0.5:
-                    t = (rr - 0.2) / 0.3
-                    col, al = (0.25 + 0.2 * t, 0.24 + 0.2 * t, 0.22 + 0.19 * t), 0.95 * (1 - t) ** 0.6
-                for ca, cl in cracks:
+                if rr < 0.95:  # 옅은 가루 테 (돌가루가 하얗게 묻은 곳)
+                    px = over(px, (0.78, 0.76, 0.72), 0.35 * (1 - rr / 0.95))
+                if rr < 0.8:  # 깨져 나간 회색 테 (굵게)
+                    t = max(0.0, (rr - 0.42) / 0.38)
+                    px = over(px, (0.2 + 0.15 * t, 0.19 + 0.14 * t, 0.18 + 0.13 * t), 0.97 * (1 - t) ** 0.35)
+                for ca, cl, w in cracks:
                     d = abs(math.atan2(math.sin(a - ca), math.cos(a - ca)))
-                    if 0.2 < r < cl and d * r < 0.025:
-                        col, al = (0.18, 0.17, 0.16), max(al, 0.8 * (1 - r / cl))
+                    if 0.35 < r < cl and d * r < w * (1.3 - r / cl):
+                        px = over(px, (0.12, 0.11, 0.1), 0.95 * (1 - r / cl) + 0.1)
+                if rr < 0.44:
+                    px = over(px, (0.02, 0.02, 0.02) if rr < 0.37 else (0.08, 0.08, 0.08), 1.0)
             elif kind == "wood":
-                # 결(가로)을 따라 길게 갈라진다
-                ex = math.hypot(dx * 0.55, dy * 1.2) / j
-                if ex < 0.24:
-                    col, al = (0.05, 0.03, 0.01), 1.0
-                elif ex < 0.5:
-                    t = (ex - 0.24) / 0.26
-                    col, al = (0.16 + 0.2 * t, 0.09 + 0.12 * t, 0.04 + 0.06 * t), 0.95 * (1 - t) ** 0.5
-                if abs(dy) < 0.05 and abs(dx) < 0.85 and r > 0.15:
-                    col, al = (0.22, 0.13, 0.06), max(al, 0.85 * (1 - abs(dx) / 0.85))
+                ex = math.hypot(dx * 0.7, dy * 1.0) / j
+                for sx, sy, w in splinters:  # 결(가로)을 따라 쪼개진 밝은 생나무 조각
+                    along = dx / sx
+                    if 0 < along < 1 and abs(dy - sy * along) < w * (1 - along) + 0.012:
+                        px = over(px, (0.93, 0.8, 0.55), 0.97 * (1 - along) ** 0.3)
+                if ex < 0.7:  # 쪼개진 둘레 (밝은 나무 속)
+                    t = max(0.0, (ex - 0.46) / 0.24)
+                    px = over(px, (0.85, 0.68, 0.42), 0.95 * (1 - t) ** 0.5)
+                if ex < 0.48:
+                    px = over(px, (0.03, 0.02, 0.01) if ex < 0.41 else (0.14, 0.08, 0.03), 1.0)
             else:  # metal
-                if r < 0.22:
-                    col, al = (0.02, 0.02, 0.02), 1.0
-                elif r < 0.3:
-                    col, al = (0.6, 0.6, 0.58), 1.0
-                elif rr < 0.6:
-                    t = (rr - 0.3) / 0.3
-                    col, al = (0.06, 0.055, 0.05), 0.85 * (1 - t) ** 0.7
-            out.extend([col[0], col[1], col[2], al])
+                if rr < 0.85:  # 바깥 그을음
+                    px = over(px, (0.04, 0.035, 0.03), 0.7 * (1 - rr / 0.85) ** 0.7)
+                for ca, cl, w in scratches:  # 바깥으로 뻗은 밝은 긁힘
+                    d = abs(math.atan2(math.sin(a - ca), math.cos(a - ca)))
+                    if 0.6 < r < cl and d * r < w:
+                        px = over(px, (0.95, 0.95, 0.93), 0.9 * (1 - (r - 0.6) / (cl - 0.6)) ** 0.6)
+                if r < 0.64:  # 밝게 긁혀 눌린 은빛 테
+                    px = over(px, (0.95, 0.95, 0.93) if (r < 0.6 or rnd.random() < 0.5) else (0.72, 0.72, 0.7), 1.0)
+                if r < 0.5:
+                    px = over(px, (0.01, 0.01, 0.01) if r < 0.46 else (0.12, 0.12, 0.12), 1.0)
+            (cr, cg, cb), al = px
+            out.extend([cr, cg, cb, al])
     return out
 
 
@@ -239,7 +259,7 @@ def build_images():
     path = save_png("smoke_puff", 64, smoke_pixels(77), ("assets", "fx"))
     report["smoke_puff"] = {"bytes": os.path.getsize(path)}
     for i, kind in enumerate(["stone", "wood", "metal"]):
-        path = save_png(f"hole_{kind}", 64, hole_pixels(kind, 300 + i), ("assets", "fx"))
+        path = save_png(f"hole_{kind}", 128, hole_pixels(kind, 300 + i), ("assets", "fx"))
         report[f"hole_{kind}"] = {"bytes": os.path.getsize(path)}
     return report
 

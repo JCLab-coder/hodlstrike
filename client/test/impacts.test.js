@@ -86,7 +86,8 @@ test("맞으면 구멍이 면 방향으로 lift 만큼 띄워 붙고, 재질마�
   const cases = [
     { hit: { kind: "world", point: [5, 0.05, 1.5], normal: [0, 1, 0], material: "stone" }, types: ["chip", "dust"] },
     { hit: { kind: "world", point: [3, 3.4, 0.6], normal: [0, -1, 0], material: "wood" }, types: ["chip", "dust"] },
-    { hit: { kind: "world", point: [4.2, 3.9, 0.4], normal: [0, -1, 0], material: "metal" }, types: ["spark"] },
+    // crate_02: 가운데 (4.2, 4.3), 한 변 0.8, 10도 돌아 있다. 남쪽 면의 가운데와 그 면 방향
+    { hit: { kind: "world", point: [4.2 + 0.4 * Math.sin(Math.PI / 18), 4.3 - 0.4 * Math.cos(Math.PI / 18), 0.4], normal: [Math.sin(Math.PI / 18), -Math.cos(Math.PI / 18), 0], material: "metal" }, types: ["spark"] },
   ];
   for (const c of cases) {
     const st = createImpacts();

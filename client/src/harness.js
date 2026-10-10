@@ -2,6 +2,8 @@
 // 개발 서버에서 주소에 ?harness=1 을 붙였을 때만 main.js 가 불러온다. 배포 빌드에는 들어가지 않는다.
 // window.__harness 로 연다. 각도는 도 단위이고, 평면도와 같이 yaw 0 은 북쪽, 위에서 보아 시계 반대 방향이다.
 
+import * as THREE from "three";
+
 import { TARGET } from "./config.js";
 import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { sounds } from "./audio.js";
@@ -21,7 +23,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, renderInfo }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, renderInfo }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -251,6 +253,30 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 시점 반동을 화면에 나눠 그릴지 (view/viewkick.js). 끄면 예전처럼 한 틱 사이에 다 그린다. 견줘 재려고 둔다
     setViewKick(on) {
       control.viewKickOff = !on;
+    },
+
+    // 시험 판: 맵과 같은 재질의 얇은 판을 세우고 충돌 상자에도 같은 재질로 넣는다 (쏘면 맞고 구멍이 난다).
+    // 맵에 그 재질의 면이 멀리서 보이는 곳에 없을 때 거리마다 재려고 둔다 (harness/holes.mjs). 다시 열면 없어진다.
+    // at: 판 가운데 [x, y, z] (평면도), facing: 판이 보는 쪽 "west" | "east" | "south" | "north", size: 한 변 (m)
+    addTestPanel({ at, facing = "west", size = 0.8, material = "stone" }) {
+      const look = { stone: "mb_sand_wall", wood: "mb_wood", metal: "mb_metal" }[material];
+      const tile = { stone: 2.0, wood: 1.5, metal: 1.0 }[material]; // 맵에서 텍스처 한 장이 덮는 길이 (blender/build_map_block.py)
+      let mat = null;
+      scene.traverse((o) => {
+        if (!mat && o.isMesh) mat = [o.material].flat().find((m) => m.name === look) ?? null;
+      });
+      const ew = facing === "west" || facing === "east";
+      const t = 0.1;
+      const geo = new THREE.BoxGeometry(ew ? t : size, size, ew ? size : t);
+      const uv = geo.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) * size) / tile, (uv.getY(i) * size) / tile);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(at[0], at[2], -at[1]);
+      mesh.receiveShadow = true;
+      mesh.name = "test_panel";
+      scene.add(mesh);
+      game.boxes.push({ cx: at[0], cy: at[1], hx: ew ? t / 2 : size / 2, hy: ew ? size / 2 : t / 2, yaw: 0, zMin: at[2] - size / 2, zMax: at[2] + size / 2, material, testPanel: true });
+      return { found: !!mat };
     },
 
     // 총알 구멍과 튀는 것을 모두 지운다

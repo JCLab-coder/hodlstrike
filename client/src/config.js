@@ -194,7 +194,9 @@ export const SHOTFX = {
 export const IMPACT = {
   holes: {
     max: 150, // 최근 구멍만 남긴다 (넘으면 가장 오래된 것부터 지운다). 재질이 달라도 합쳐서 센다
-    size: { stone: 0.07, wood: 0.065, metal: 0.05 }, // 한 변 (m)
+    // 한 변 (m). 멀리서도 '맞았다' 가 보이게: 10m 에서 보이는 지름 5px, 어두운 가운데 2.5px 넘게 (harness/holelib.mjs).
+    // 2026-10-10 처음 값(돌 0.07, 나무 0.065, 쇠 0.05)은 10m 에서 1~2px, 쇠는 3m 에서도 1px 이었다
+    size: { stone: 0.18, wood: 0.18, metal: 0.18 },
     lift: 0.002, // 면에서 이만큼 띄워 붙인다 (깜빡이지 않게. 깊이 정밀도는 20m 앞에서 0.5mm 쯤)
   },
   particles: {

@@ -13,7 +13,8 @@
     "sway": "node sway.mjs",
     "kick": "node kick.mjs",
     "shotfx": "node shotfx.mjs",
-    "impacts": "node impacts.mjs"
+    "impacts": "node impacts.mjs",
+    "holes": "node holes.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"
