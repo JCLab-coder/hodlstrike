@@ -1,0 +1,675 @@
+// 평면도 검사: 맵을 세우기 전에 평면도(maps/*.json)만으로 길과 시야를 잰다 (기획서 2-2-1, docs/맵.md).
+//  - 목표 숫자는 이 파일이 아니라 docs/맵.md 의 세 표에서 읽는다. 문서를 고치면 검사도 바뀐다.
+//  - 뛰어가는 시간: 게임과 같은 충돌 상자(buildColliders)로 몸이 지나가는 격자를 만들어 가장 짧은 길 ÷ MOVE.runSpeed.
+//    양 팀이 시작 자리에서 각 지점과 가운데 마당에 닿는 시간, 갈래마다 닿는 시간, 수비가 두 지점 사이를 도는 시간.
+//  - 병목: 양 끝이 담에 닿고 폭이 목표 안인지, 한 지점의 병목을 모두 막으면 그 지점에 닿을 수 없는지.
+//  - 시야: 눈 높이에서 주요 자리마다 보이는 가장 긴 시야, 맵 어디서든 가장 긴 직선, 저격 직선의 갈래 수, 두 시작 자리 사이 시야.
+//  - 담(walls)이 배치(layout)에서 뽑은 것과 같은지. --write-walls 를 주면 배치에서 담을 뽑아 평면도 파일에 다시 쓴다.
+//  - 위에서 본 평면도 그림(길, 지점, 시작 자리, 병목, 도착 시간, 먼저 닿는 팀, 긴 직선)을 harness-output/mapplan-<시각>/ 에 남긴다.
+//    --doc 을 주면 docs/맵/평면도.svg, .png 에도 쓴다.
+//
+//   cd harness && npm run mapplan                      # 표 출력, 하나라도 목표 밖이면 종료 코드 1
+//   cd harness && npm run mapplan -- --doc             # 문서의 그림도 새로
+//   cd harness && npm run mapplan -- --write-walls     # 배치에서 담을 뽑아 평면도에 쓴다
+//   cd harness && npm run mapplan -- --no-png          # 그림은 svg 만 (크롬을 띄우지 않는다)
+//   cd harness && npm run mapplan -- maps/다른맵.json
+
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+import { MOVE, PLAYER, VIEW } from "../client/src/config.js";
+import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
+import { ROOT, launch, makeOutDir, table } from "./lib.mjs";
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const MAP_FILE = resolve(ROOT, args.find((a) => !a.startsWith("--")) ?? "maps/byeotgol.json");
+const DOC = join(ROOT, "docs", "맵.md");
+
+const WALK_CELL = 0.1; // 몸이 지나가는 격자 한 칸 (m)
+const CLEARANCE = PLAYER.radius + 0.05; // 벽에서 몸 가운데까지 띄울 거리
+const SIGHT_CELL = 0.05; // 시야 격자 한 칸 (m)
+const EYE = PLAYER.eyeHeight;
+const LINE_SAMPLE = 1.0; // 가장 긴 직선을 찾을 자리 간격 (m)
+const LINE_STEP_DEG = 0.5; // 가장 긴 직선을 찾을 광선 간격
+const SPOT_STEP_DEG = 0.25; // 주요 자리의 광선 간격
+const CLUSTER_END = 6; // 양 끝이 각각 이만큼 안에 있는 직선은 한 갈래 (m)
+const HEAD_PX = (d) => (1080 * (0.28 / (2 * d * Math.tan(((VIEW.fov / 2) * Math.PI) / 180)))); // 맨눈 머리 픽셀
+
+// ------------------------------------------------------------ 목표 표 읽기
+
+// <!-- 이름 시작 --> 과 <!-- 이름 끝 --> 사이의 표를 { 열쇠: { name, min, max } } 로
+function readTargets(md, name) {
+  const m = md.match(new RegExp(`<!-- ${name} 시작 -->([\\s\\S]*?)<!-- ${name} 끝 -->`));
+  if (!m) throw new Error(`docs/맵.md 에 '${name}' 표 표시가 없다`);
+  const rows = m[1].split("\n").filter((l) => l.trim().startsWith("|"))
+    .map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim())).slice(2);
+  const num = (s) => (s === "-" ? null : Number(s.replace(/[, ]/g, "")));
+  const out = {};
+  for (const [label, key, min, max] of rows) {
+    const k = key.replace(/`/g, "");
+    out[k] = { name: label, min: num(min), max: num(max) };
+    if ([out[k].min, out[k].max].some((v) => Number.isNaN(v))) throw new Error(`docs/맵.md '${name}' 표의 줄을 읽지 못했다: ${label}`);
+  }
+  return out;
+}
+
+const md = readFileSync(DOC, "utf8");
+const T = { ...readTargets(md, "도착 시간 목표"), ...readTargets(md, "시야 목표"), ...readTargets(md, "병목과 지점 목표") };
+const need = ["defend_site", "attack_site", "attack_lane", "site_gap", "attack_site_diff", "mid", "mid_gap", "defend_rotate",
+  "longest_line", "spot_sight", "sniper_range", "sniper_lines", "spawn_sight", "choke_width", "site_area"];
+for (const k of need) if (!T[k]) throw new Error(`docs/맵.md 의 목표 표에 '${k}' 줄이 없다`);
+
+// ------------------------------------------------------------ 배치에서 담 뽑기
+
+// layout: 북쪽 줄부터, 한 글자가 module 칸. '#' 건물 덩어리(들어갈 수 없음), '.' 길과 마당. 맵 밖은 덩어리로 친다.
+// 덩어리와 길이 맞닿는 선마다 담을 둔다. 한 줄로 이어지는 담은 하나로 합친다.
+function wallsFromLayout(plan) {
+  const L = plan.layout;
+  const s = plan.module;
+  const R = L.length;
+  const C = L[0].length;
+  const H = plan.size[1];
+  const open = (r, c) => r >= 0 && c >= 0 && r < R && c < C && L[r][c] === ".";
+  const walls = [];
+  // 가로선: 줄 r-1 과 줄 r 사이 (y = H - s*r)
+  for (let r = 0; r <= R; r++) {
+    let start = null;
+    for (let c = 0; c <= C; c++) {
+      const edge = c < C && open(r - 1, c) !== open(r, c);
+      if (edge && start === null) start = c;
+      if (!edge && start !== null) {
+        walls.push({ from: [start * s, H - s * r], to: [c * s, H - s * r] });
+        start = null;
+      }
+    }
+  }
+  // 세로선: 칸 c-1 과 칸 c 사이 (x = s*c), 남쪽에서 북쪽으로
+  for (let c = 0; c <= C; c++) {
+    let start = null;
+    for (let r = R; r >= -1; r--) {
+      const edge = r >= 0 && open(r, c - 1) !== open(r, c);
+      if (edge && start === null) start = r;
+      if (!edge && start !== null) {
+        walls.push({ from: [s * c, H - s * (start + 1)], to: [s * c, H - s * (r + 1)] });
+        start = null;
+      }
+    }
+  }
+  return walls;
+}
+
+// 평면도를 읽기 좋게 쓴다: 한 줄에 들어가는 값(좌표, 짧은 항목)은 한 줄로, 긴 것은 칸마다 줄을 바꾼다
+function formatPlan(value, indent = "") {
+  const inline = (v) => (v !== null && typeof v === "object"
+    ? Array.isArray(v) ? `[${v.map(inline).join(", ")}]` : `{ ${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${inline(x)}`).join(", ")} }`
+    : JSON.stringify(v));
+  const one = inline(value);
+  if (value === null || typeof value !== "object" || indent.length + one.length <= 150) return one;
+  const next = indent + "  ";
+  const items = Array.isArray(value)
+    ? value.map((v) => next + formatPlan(v, next))
+    : Object.entries(value).map(([k, v]) => `${next}${JSON.stringify(k)}: ${formatPlan(v, next)}`);
+  return `${Array.isArray(value) ? "[" : "{"}\n${items.join(",\n")}\n${indent}${Array.isArray(value) ? "]" : "}"}`;
+}
+
+const plan = JSON.parse(readFileSync(MAP_FILE, "utf8"));
+if (flag("--write-walls")) {
+  plan.walls = wallsFromLayout(plan);
+  writeFileSync(MAP_FILE, formatPlan(plan) + "\n");
+  console.log(`담 ${plan.walls.length}개를 배치에서 뽑아 ${MAP_FILE} 에 썼다`);
+}
+
+// ------------------------------------------------------------ 격자
+
+const [W, H] = plan.size;
+const colliders = buildColliders(plan);
+
+function makeGrid(cell) {
+  const nx = Math.round(W / cell);
+  const ny = Math.round(H / cell);
+  return {
+    cell, nx, ny,
+    idx: (i, j) => j * nx + i,
+    center: (k) => [((k % nx) + 0.5) * cell, (Math.floor(k / nx) + 0.5) * cell],
+    toCell: (x, y) => [Math.min(nx - 1, Math.max(0, Math.floor(x / cell))), Math.min(ny - 1, Math.max(0, Math.floor(y / cell)))],
+  };
+}
+
+// 상자마다 둘레 칸만 보며 r 안에 걸치는 칸을 막는다
+function stamp(g, blocked, boxes, r) {
+  for (const b of boxes) {
+    const reach = Math.hypot(b.hx, b.hy) + r;
+    const [i0, j0] = g.toCell(b.cx - reach, b.cy - reach);
+    const [i1, j1] = g.toCell(b.cx + reach, b.cy + reach);
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const k = g.idx(i, j);
+        if (blocked[k]) continue;
+        const [x, y] = g.center(k);
+        if (pushOutXY(x, y, r, b)) blocked[k] = 1;
+      }
+    }
+  }
+}
+
+// 몸이 지나가는 격자: 발부터 키 사이에 걸치는 담과 상자, 맵 가장자리
+const walk = makeGrid(WALK_CELL);
+const walkBlocked = new Uint8Array(walk.nx * walk.ny);
+for (let k = 0; k < walkBlocked.length; k++) {
+  const [x, y] = walk.center(k);
+  if (x < CLEARANCE || y < CLEARANCE || x > W - CLEARANCE || y > H - CLEARANCE) walkBlocked[k] = 1;
+}
+stamp(walk, walkBlocked, colliders.filter((b) => b.zMin < PLAYER.height), CLEARANCE);
+// 배치의 덩어리 안쪽(담에 둘러싸여 닿을 수 없는 곳)도 막는다. 담만으로도 막히지만 그림과 넓이 셈을 깔끔하게.
+const inBlock = (x, y) => {
+  const c = Math.floor(x / plan.module);
+  const r = Math.floor((H - y) / plan.module);
+  return plan.layout[r]?.[c] !== ".";
+};
+for (let k = 0; k < walkBlocked.length; k++) if (inBlock(...walk.center(k))) walkBlocked[k] = 1;
+
+// 시야 격자: 눈 높이에 걸치는 것. 칸 가운데에서 칸 대각선 반만큼 안에 걸치면 막아 얇은 담에 빈틈이 없게 한다.
+const sight = makeGrid(SIGHT_CELL);
+const sightBlocked = new Uint8Array(sight.nx * sight.ny);
+stamp(sight, sightBlocked, colliders.filter((b) => b.zMin <= EYE && b.zMax >= EYE), SIGHT_CELL * 0.75);
+
+// 한 점에서 한 방향으로 막힐 때까지의 거리 (반 칸씩 걷는다)
+function ray(x, y, dx, dy, max = 120) {
+  const step = SIGHT_CELL;
+  for (let t = step; t <= max; t += step) {
+    const px = x + dx * t;
+    const py = y + dy * t;
+    if (px <= 0 || py <= 0 || px >= W || py >= H) return t;
+    const i = Math.floor(px / SIGHT_CELL);
+    const j = Math.floor(py / SIGHT_CELL);
+    if (sightBlocked[j * sight.nx + i]) return t;
+  }
+  return max;
+}
+const sees = ([ax, ay], [bx, by]) => {
+  const d = Math.hypot(bx - ax, by - ay);
+  return ray(ax, ay, (bx - ax) / d, (by - ay) / d, d) >= d;
+};
+
+// ------------------------------------------------------------ 가장 짧은 길
+
+// 여러 출발점에서 동시에 퍼지는 다익스트라 (8방향, 대각선은 양옆이 비어야). extra 는 더 막을 칸.
+function distances(starts, extra = null) {
+  const n = walk.nx * walk.ny;
+  const dist = new Float64Array(n).fill(Infinity);
+  const from = new Int32Array(n).fill(-1);
+  const blocked = (k) => walkBlocked[k] || (extra && extra[k]);
+  const heap = [];
+  const push = (d, k) => {
+    heap.push([d, k]);
+    let c = heap.length - 1;
+    while (c > 0) {
+      const p = (c - 1) >> 1;
+      if (heap[p][0] <= heap[c][0]) break;
+      [heap[p], heap[c]] = [heap[c], heap[p]];
+      c = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      let c = 0;
+      for (;;) {
+        const l = 2 * c + 1;
+        const r = l + 1;
+        let m = c;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === c) break;
+        [heap[m], heap[c]] = [heap[c], heap[m]];
+        c = m;
+      }
+    }
+    return top;
+  };
+  for (const [x, y] of starts) {
+    const [i, j] = walk.toCell(x, y);
+    const k = walk.idx(i, j);
+    if (blocked(k)) throw new Error(`출발 자리 (${x}, ${y}) 가 몸이 설 수 없는 곳이다`);
+    dist[k] = 0;
+    push(0, k);
+  }
+  const steps = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+  while (heap.length) {
+    const [d, c] = pop();
+    if (d > dist[c]) continue;
+    const ci = c % walk.nx;
+    const cj = (c - ci) / walk.nx;
+    for (const [di, dj, w] of steps) {
+      const ni = ci + di;
+      const nj = cj + dj;
+      if (ni < 0 || nj < 0 || ni >= walk.nx || nj >= walk.ny) continue;
+      const k = walk.idx(ni, nj);
+      if (blocked(k) || (di && dj && (blocked(walk.idx(ci + di, cj)) || blocked(walk.idx(ci, cj + dj))))) continue;
+      const nd = d + w * WALK_CELL;
+      if (nd < dist[k]) {
+        dist[k] = nd;
+        from[k] = c;
+        push(nd, k);
+      }
+    }
+  }
+  return { dist, from };
+}
+
+const cellsIn = ([x0, y0, x1, y1]) => {
+  const out = [];
+  const [i0, j0] = walk.toCell(x0, y0);
+  const [i1, j1] = walk.toCell(x1 - 1e-6, y1 - 1e-6);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (!walkBlocked[walk.idx(i, j)]) out.push(walk.idx(i, j));
+  return out;
+};
+
+// 영역에 처음 닿는 칸과 거리
+function arrive(field, rect) {
+  let best = -1;
+  for (const k of cellsIn(rect)) if (best < 0 || field.dist[k] < field.dist[best]) best = k;
+  return best < 0 ? { d: Infinity, k: -1 } : { d: field.dist[best], k: best };
+}
+
+// 다익스트라 결과를 따라 출발점에서 그 칸까지의 길 (그림용, 꺾이는 점만)
+function track(field, k) {
+  const pts = [];
+  for (let c = k; c !== -1; c = field.from[c]) pts.push(walk.center(c));
+  pts.reverse();
+  const out = [pts[0]];
+  for (let a = 1; a < pts.length - 1; a++) {
+    const [px, py] = out.at(-1);
+    const [bx, by] = pts[a + 1];
+    const [x, y] = pts[a];
+    if (Math.abs((x - px) * (by - py) - (y - py) * (bx - px)) > 1e-6) out.push(pts[a]);
+  }
+  out.push(pts.at(-1));
+  return out;
+}
+
+// 병목 선을 칸으로 막는다 (두 칸 두께라 대각선으로 새지 않는다)
+function chokeMask(chokes) {
+  const mask = new Uint8Array(walk.nx * walk.ny);
+  for (const ch of chokes) {
+    const [ax, ay] = ch.from;
+    const [bx, by] = ch.to;
+    const n = Math.ceil(Math.hypot(bx - ax, by - ay) / 0.02);
+    for (let s = 0; s <= n; s++) {
+      const x = ax + ((bx - ax) * s) / n;
+      const y = ay + ((by - ay) * s) / n;
+      const [i0, j0] = walk.toCell(x - WALK_CELL, y - WALK_CELL);
+      const [i1, j1] = walk.toCell(x + WALK_CELL, y + WALK_CELL);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) mask[walk.idx(i, j)] = 1;
+    }
+  }
+  return mask;
+}
+
+// ------------------------------------------------------------ 재기
+
+const rows = []; // [항목, 잰 값, 목표, 결과]
+let failed = 0;
+const fmtRange = (t, unit) => (t.min !== null && t.max !== null ? `${t.min}~${t.max}${unit}` : t.max !== null ? `${t.max}${unit} 이하` : `${t.min}${unit} 이상`);
+function check(label, value, t, unit = "초", digits = 1) {
+  const ok = Number.isFinite(value) && (t.min === null || value >= t.min - 1e-9) && (t.max === null || value <= t.max + 1e-9);
+  if (!ok) failed++;
+  rows.push([label, Number.isFinite(value) ? `${value.toFixed(digits)}${unit}` : "닿지 못함", fmtRange(t, unit), ok ? "통과" : "넘음"]);
+  return ok;
+}
+function must(label, ok, detail) {
+  if (!ok) failed++;
+  rows.push([label, detail, "-", ok ? "통과" : "넘음"]);
+}
+
+// 이름 끝 글자의 받침에 맞춘 조사: 와/과, 로/으로 (ㄹ 받침은 '로')
+const coda = (s) => { const c = s.charCodeAt(s.length - 1) - 0xac00; return c >= 0 && c < 11172 ? c % 28 : 0; };
+const wa = (s) => s + (coda(s) ? "과" : "와");
+const ro = (s) => s + (coda(s) && coda(s) !== 8 ? "으로" : "로");
+const speed = MOVE.runSpeed;
+const sec = (d) => d / speed;
+const teamSpawns = (team) => plan.spawns.filter((s) => s.team === team).map((s) => s.at);
+const area = (id) => plan.areas.find((a) => a.id === id);
+const rectCenter = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2];
+
+// 담이 배치와 같은지
+const derived = wallsFromLayout(plan);
+const wallKey = (w) => JSON.stringify([w.from, w.to]);
+const same = derived.length === plan.walls.length && derived.every((w, i) => wallKey(w) === wallKey(plan.walls[i]));
+must("담이 배치에서 뽑은 것과 같다", same, same ? `담 ${plan.walls.length}개` : `평면도 ${plan.walls.length}개, 배치 ${derived.length}개 (--write-walls)`);
+
+// 이름 붙인 덩어리(landmarks)가 배치의 덩어리 칸과 같은 자리인지
+for (const lm of plan.landmarks ?? []) {
+  const [x0, y0, x1, y1] = lm.rect;
+  let ok = true;
+  for (let y = y0 + 1; y < y1; y += plan.module) for (let x = x0 + 1; x < x1; x += plan.module) if (!inBlock(x, y)) ok = false;
+  must(`덩어리 ${lm.name}: 배치의 덩어리 칸`, ok, ok ? "같음" : "배치에서 길인 칸이 있다");
+}
+
+// 시작 자리는 팀마다 다섯, 시작 영역 안, 서로 몸이 겹치지 않음
+for (const team of ["attack", "defend"]) {
+  const spots = teamSpawns(team);
+  const a = area(`${team}_spawn`);
+  const inside = spots.every(([x, y]) => x > a.rect[0] && x < a.rect[2] && y > a.rect[1] && y < a.rect[3]);
+  const apart = spots.every((p, i) => spots.every((q, j) => i === j || Math.hypot(p[0] - q[0], p[1] - q[1]) >= 2 * PLAYER.radius + 0.2));
+  must(`${a.name}: 자리 다섯, 영역 안, 서로 떨어짐`, spots.length === 5 && inside && apart, `${spots.length}자리`);
+}
+
+const attack = distances(teamSpawns("attack"));
+const defend = distances(teamSpawns("defend"));
+const draw = { routes: [], lines: [], longest: null };
+
+// 지점
+const siteTimes = {};
+for (const site of plan.sites) {
+  const a = arrive(attack, site.rect);
+  const d = arrive(defend, site.rect);
+  siteTimes[site.id] = { a: sec(a.d), d: sec(d.d) };
+  check(`${site.name}: 수비가 닿는 시간`, sec(d.d), T.defend_site);
+  check(`${site.name}: 공격이 닿는 시간`, sec(a.d), T.attack_site);
+  check(`${site.name}: 공격 - 수비`, sec(a.d) - sec(d.d), T.site_gap);
+  draw.routes.push({ team: "defend", pts: track(defend, d.k), label: `${sec(d.d).toFixed(1)}초` });
+  const area2 = cellsIn(site.rect).length * WALK_CELL * WALK_CELL;
+  check(`${site.name}: 몸이 설 수 있는 넓이`, area2, T.site_area, "m²", 0);
+
+  // 병목: 양 끝이 담에 닿고, 폭이 목표 안
+  const chokes = plan.chokepoints.filter((c) => c.site === site.id);
+  for (const ch of chokes) {
+    const touches = [ch.from, ch.to].every(([x, y]) => colliders.some((b) => b.zMin < PLAYER.height && pushOutXY(x, y, 0.15, b)));
+    const width = Math.hypot(ch.to[0] - ch.from[0], ch.to[1] - ch.from[1]);
+    const ok = check(`병목 ${ch.name}: 폭`, width, T.choke_width, "m");
+    if (!touches) must(`병목 ${ch.name}: 양 끝이 담에 닿음`, false, "닿지 않음");
+    else if (ok) rows.at(-1)[0] += " (양 끝이 담에 닿음)";
+  }
+  // 병목을 모두 막으면 두 팀 모두 지점에 닿지 못한다
+  const all = chokeMask(chokes);
+  const cutA = arrive(distances(teamSpawns("attack"), all), site.rect).d;
+  const cutD = arrive(distances(teamSpawns("defend"), all), site.rect).d;
+  must(`${site.name}: 병목 ${chokes.length}개를 막으면 닿을 수 없다`, !Number.isFinite(cutA) && !Number.isFinite(cutD),
+    `막은 뒤 공격 ${Number.isFinite(cutA) ? sec(cutA).toFixed(1) + "초" : "못 닿음"}, 수비 ${Number.isFinite(cutD) ? sec(cutD).toFixed(1) + "초" : "못 닿음"}`);
+
+  // 갈래마다: 다른 병목을 모두 막고 공격이 닿는 시간
+  for (const ch of chokes.filter((c) => c.lane)) {
+    const field = distances(teamSpawns("attack"), chokeMask(chokes.filter((c) => c !== ch)));
+    const r = arrive(field, site.rect);
+    check(`${site.name}: ${ro(ch.lane)} 닿는 시간`, sec(r.d), T.attack_lane);
+    if (Number.isFinite(r.d)) draw.routes.push({ team: "attack", pts: track(field, r.k), label: `${sec(r.d).toFixed(1)}초`, lane: ch.lane });
+  }
+}
+const [s1, s2] = plan.sites;
+check(`공격이 두 지점에 닿는 시간의 차이`, Math.abs(siteTimes[s1.id].a - siteTimes[s2.id].a), T.attack_site_diff);
+
+// 가운데 마당
+const mid = area("mid");
+const ma = arrive(attack, mid.rect);
+const mdd = arrive(defend, mid.rect);
+check(`${mid.name}: 공격이 닿는 시간`, sec(ma.d), T.mid);
+check(`${mid.name}: 수비가 닿는 시간`, sec(mdd.d), T.mid);
+check(`${mid.name}: 공격 - 수비`, sec(ma.d) - sec(mdd.d), T.mid_gap);
+draw.routes.push({ team: "attack", pts: track(attack, ma.k), label: `${sec(ma.d).toFixed(1)}초` });
+draw.routes.push({ team: "defend", pts: track(defend, mdd.k), label: `${sec(mdd.d).toFixed(1)}초` });
+
+// 수비가 두 지점 사이를 도는 시간 (한 지점 안 어디서든 다른 지점까지)
+const rot = arrive(distances(cellsIn(s1.rect).map((k) => walk.center(k))), s2.rect);
+check(`수비가 ${wa(s1.name)} ${s2.name} 사이를 도는 시간`, sec(rot.d), T.defend_rotate);
+
+// ------------------------------------------------------------ 시야
+
+const nearestFree = ([x, y]) => {
+  let [i, j] = walk.toCell(x, y);
+  for (let r = 0; r < 40; r++) {
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const k = walk.idx(Math.min(walk.nx - 1, Math.max(0, i + di)), Math.min(walk.ny - 1, Math.max(0, j + dj)));
+      if (!walkBlocked[k]) return walk.center(k);
+    }
+  }
+  return [x, y];
+};
+
+// 주요 자리
+const spots = [
+  ...plan.sites.map((s) => ({ name: `${s.name} 가운데`, at: rectCenter(s.rect) })),
+  { name: `${mid.name} 가운데`, at: rectCenter(mid.rect) },
+  ...plan.chokepoints.map((c) => ({ name: `병목 ${c.name}`, at: [(c.from[0] + c.to[0]) / 2, (c.from[1] + c.to[1]) / 2] })),
+  ...plan.spawns.map((s) => ({ name: `시작 ${s.id}`, at: s.at })),
+];
+let worstSpot = { d: 0 };
+const spotRows = [];
+for (const s of spots) {
+  const [x, y] = nearestFree(s.at);
+  let best = { d: 0, a: 0 };
+  for (let a = 0; a < 360; a += SPOT_STEP_DEG) {
+    const r = (a * Math.PI) / 180;
+    const d = ray(x, y, Math.cos(r), Math.sin(r));
+    if (d > best.d) best = { d, a: r };
+  }
+  spotRows.push([s.name, best.d]);
+  if (best.d > worstSpot.d) worstSpot = { ...best, name: s.name, at: [x, y] };
+}
+check(`주요 자리에서 가장 긴 시야 (${worstSpot.name})`, worstSpot.d, T.spot_sight, "m");
+draw.spot = worstSpot;
+
+// 맵 어디서든 가장 긴 직선, 저격 직선
+const long = [];
+let longest = { len: 0 };
+const dirs = [];
+for (let a = 0; a < 180; a += LINE_STEP_DEG) dirs.push([Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180), a]);
+for (let y = LINE_SAMPLE / 2; y < H; y += LINE_SAMPLE) {
+  for (let x = LINE_SAMPLE / 2; x < W; x += LINE_SAMPLE) {
+    const [i, j] = walk.toCell(x, y);
+    if (walkBlocked[walk.idx(i, j)]) continue;
+    for (const [dx, dy, a] of dirs) {
+      const f = ray(x, y, dx, dy);
+      const b = ray(x, y, -dx, -dy);
+      const len = f + b;
+      if (len < T.sniper_range.min) continue;
+      const line = { len, a, p: [x - dx * b, y - dy * b], q: [x + dx * f, y + dy * f] };
+      long.push(line);
+      if (len > longest.len) longest = line;
+    }
+  }
+}
+check("맵 어디서든 가장 긴 직선", longest.len, T.longest_line, "m");
+draw.longest = longest.len ? longest : null;
+
+// 저격 직선을 갈래로 묶는다: 긴 것부터, 양 끝이 각각 앞 갈래의 양 끝에서 CLUSTER_END 안이면 같은 갈래
+long.sort((u, v) => v.len - u.len);
+const clusters = [];
+const near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= CLUSTER_END;
+for (const l of long) {
+  if (!clusters.some((c) => (near(l.p, c.p) && near(l.q, c.q)) || (near(l.p, c.q) && near(l.q, c.p)))) clusters.push(l);
+}
+check(`저격 직선 (${T.sniper_range.min}m 넘는) 갈래 수`, clusters.length, T.sniper_lines, "갈래", 0);
+draw.lines = clusters;
+
+// 두 시작 자리 사이 시야: 두 시작 영역의 몸이 설 수 있는 자리를 1m 간격으로 짝지어 본다
+const samples = (rect) => {
+  const out = [];
+  for (let y = Math.floor(rect[1]) + 0.5; y < rect[3]; y += 1) for (let x = Math.floor(rect[0]) + 0.5; x < rect[2]; x += 1) {
+    const [i, j] = walk.toCell(x, y);
+    if (!walkBlocked[walk.idx(i, j)]) out.push([x, y]);
+  }
+  return out;
+};
+const sa = samples(area("attack_spawn").rect);
+const sd = samples(area("defend_spawn").rect);
+let spawnLines = 0;
+for (const p of sa) for (const q of sd) if (sees(p, q)) spawnLines++;
+check("두 시작 영역 사이에 보이는 짝", spawnLines, T.spawn_sight, "짝", 0);
+
+// ------------------------------------------------------------ 출력
+
+console.log(`평면도 검사: ${plan.name} (${MAP_FILE.replace(ROOT, "")}), 달리기 ${speed}m/s, 눈 높이 ${EYE}m`);
+console.log(table(["항목", "잰 값", "목표 (docs/맵.md)", "결과"], rows));
+console.log(`\n참고: 맨눈 머리 크기 ${T.sniper_range.min}m ${HEAD_PX(T.sniper_range.min).toFixed(1)}px, 가장 긴 직선 ${longest.len.toFixed(1)}m 에서 ${HEAD_PX(longest.len).toFixed(1)}px`);
+const xy = ([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`;
+console.log("저격 직선: " + clusters.map((c) => `${c.len.toFixed(1)}m ${xy(c.p)}-${xy(c.q)}`).join(", "));
+console.log("주요 자리마다 가장 긴 시야: " + spotRows.map(([n, d]) => `${n} ${d.toFixed(1)}m`).join(", "));
+
+const OUT = makeOutDir("mapplan");
+const svg = drawSvg();
+writeFileSync(join(OUT, "평면도.svg"), svg);
+writeFileSync(join(OUT, "결과.json"), JSON.stringify({ rows, spots: spotRows, clusters: clusters.map((c) => ({ len: c.len, p: c.p, q: c.q })) }, null, 2));
+const docDir = join(ROOT, "docs", "맵");
+if (flag("--doc")) {
+  mkdirSync(docDir, { recursive: true });
+  writeFileSync(join(docDir, "평면도.svg"), svg);
+}
+if (!flag("--no-png")) {
+  const { browser, page } = await launch();
+  const [w, h] = svg.match(/width="(\d+)" height="(\d+)"/).slice(1).map(Number);
+  await page.setViewportSize({ width: w, height: h });
+  await page.setContent(`<html><body style="margin:0">${svg}</body></html>`);
+  await page.screenshot({ path: join(OUT, "평면도.png") });
+  if (flag("--doc")) await page.screenshot({ path: join(docDir, "평면도.png") });
+  await browser.close();
+}
+console.log(`그림: ${OUT}`);
+console.log(failed ? `\n목표 밖 ${failed}개` : "\n모두 목표 안");
+process.exit(failed ? 1 : 0);
+
+// ------------------------------------------------------------ 그림
+
+function drawSvg() {
+  const S = 12; // 1m 당 픽셀
+  const P = 24;
+  const PANEL = 430;
+  const X = (x) => (P + x * S).toFixed(1);
+  const Y = (y) => (P + (H - y) * S).toFixed(1);
+  const out = [];
+  const width = W * S + 2 * P + PANEL;
+  const height = H * S + 2 * P;
+  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="12">`);
+  out.push(`<rect width="100%" height="100%" fill="#f7f3ea"/>`);
+
+  // 바닥: 1m 칸마다 먼저 닿는 팀의 빛깔 (수비 파랑, 공격 주황, 1초 안으로 비슷하면 바탕색)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (inBlock(x + 0.5, y + 0.5)) continue;
+    let da = Infinity;
+    let dd = Infinity;
+    for (let j = 0; j < 10; j++) for (let i = 0; i < 10; i++) {
+      const k = walk.idx(x * 10 + i, y * 10 + j);
+      if (walkBlocked[k]) continue;
+      da = Math.min(da, attack.dist[k]);
+      dd = Math.min(dd, defend.dist[k]);
+    }
+    let fill = "#ece2cc";
+    if (Number.isFinite(da) && Number.isFinite(dd)) {
+      const diff = sec(da) - sec(dd);
+      const t = Math.min(1, Math.max(0, (Math.abs(diff) - 1) / 8));
+      if (Math.abs(diff) >= 1) fill = diff > 0 ? mix("#ece2cc", "#9cc1e0", t) : mix("#ece2cc", "#f0b07a", t);
+      else fill = "#fbf8f0";
+    }
+    out.push(`<rect x="${X(x)}" y="${Y(y + 1)}" width="${S}" height="${S}" fill="${fill}"/>`);
+  }
+  // 건물 덩어리
+  plan.layout.forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch !== ".") out.push(`<rect x="${X(c * plan.module)}" y="${Y(H - r * plan.module)}" width="${plan.module * S}" height="${plan.module * S}" fill="#b8a888"/>`);
+  }));
+  // 1m 눈금 (10m 마다 굵게)
+  for (let v = 0; v <= W; v += 10) out.push(`<line x1="${X(v)}" y1="${Y(0)}" x2="${X(v)}" y2="${Y(H)}" stroke="#00000014"/><text x="${X(v)}" y="${Y(0) - -14}" text-anchor="middle" fill="#8a7d66" font-size="10">${v}</text>`);
+  for (let v = 0; v <= H; v += 10) out.push(`<line x1="${X(0)}" y1="${Y(v)}" x2="${X(W)}" y2="${Y(v)}" stroke="#00000014"/><text x="${P - 4}" y="${Number(Y(v)) + 3}" text-anchor="end" fill="#8a7d66" font-size="10">${v}</text>`);
+  // 영역
+  const rect = ([x0, y0, x1, y1], attrs) => `<rect x="${X(x0)}" y="${Y(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" ${attrs}/>`;
+  for (const s of plan.sites) {
+    out.push(rect(s.rect, `fill="#d6453d22" stroke="#c0392b" stroke-width="2.5"`));
+    // 이름은 안쪽 위 두 모서리 가운데 병목 이름에서 5m 넘게 떨어진 쪽에
+    const mids = plan.chokepoints.map((c) => [(c.from[0] + c.to[0]) / 2, (c.from[1] + c.to[1]) / 2]);
+    const corners = [[s.rect[0] + 1, s.rect[3] - 1, "start", 6], [s.rect[2] - 1, s.rect[3] - 1, "end", -6]];
+    const [, , anchor, dx] = corners.find(([x, y]) => mids.every(([mx, my]) => Math.hypot(mx - x, my - y) > 5)) ?? corners[0];
+    out.push(`<text x="${Number(X(anchor === "start" ? s.rect[0] : s.rect[2])) + dx}" y="${Number(Y(s.rect[3])) + 19}" text-anchor="${anchor}" font-size="16" font-weight="700" fill="#a93226" stroke="#fff" stroke-width="3" paint-order="stroke">${s.name}</text>`);
+  }
+  out.push(rect(mid.rect, `fill="none" stroke="#6c3483" stroke-width="2" stroke-dasharray="6 4"`));
+  out.push(`<text x="${X(mid.rect[2]) - -4}" y="${Number(Y(mid.rect[1])) - 4}" font-size="13" font-weight="700" fill="#6c3483" stroke="#fff" stroke-width="3" paint-order="stroke">${mid.name}</text>`);
+  const teamColor = { attack: "#d35400", defend: "#1f5f99" };
+  for (const team of ["attack", "defend"]) {
+    const a = area(`${team}_spawn`);
+    out.push(rect(a.rect, `fill="${teamColor[team]}1f" stroke="${teamColor[team]}" stroke-width="2"`));
+    // 이름은 영역 밖에 (공격은 아래, 수비는 위)
+    out.push(`<text x="${X(a.rect[0])}" y="${team === "attack" ? Number(Y(a.rect[1])) + 16 : Number(Y(a.rect[3])) - 6}" font-size="13" font-weight="700" fill="${teamColor[team]}">${a.name}</text>`);
+  }
+  // 담과 상자
+  for (const w of plan.walls) out.push(`<line x1="${X(w.from[0])}" y1="${Y(w.from[1])}" x2="${X(w.to[0])}" y2="${Y(w.to[1])}" stroke="#4a3b28" stroke-width="2.2" stroke-linecap="square"/>`);
+  for (const cr of plan.crates) {
+    const h = cr.size / 2;
+    const c = Math.cos(((cr.yaw ?? 0) * Math.PI) / 180);
+    const s = Math.sin(((cr.yaw ?? 0) * Math.PI) / 180);
+    const pts = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => `${X(cr.at[0] + c * u * h - s * v * h)},${Y(cr.at[1] + s * u * h + c * v * h)}`);
+    const tall = (cr.z ?? 0) + cr.size >= EYE;
+    out.push(`<polygon points="${pts.join(" ")}" fill="${tall ? "#5b3a1e" : "#9a6a3c"}" stroke="#3b2612" stroke-width="0.8"/>`);
+  }
+  // 병목
+  for (const ch of plan.chokepoints) {
+    out.push(`<line x1="${X(ch.from[0])}" y1="${Y(ch.from[1])}" x2="${X(ch.to[0])}" y2="${Y(ch.to[1])}" stroke="#e1b12c" stroke-width="5" stroke-linecap="round" opacity="0.9"/>`);
+  }
+  for (const ch of plan.chokepoints) {
+    const vertical = ch.from[0] === ch.to[0];
+    const [mx, my] = [(ch.from[0] + ch.to[0]) / 2, (ch.from[1] + ch.to[1]) / 2];
+    out.push(`<text x="${Number(X(mx)) + (vertical ? 6 : 0)}" y="${Number(Y(my)) + (vertical ? 4 : ch.lane ? -7 : 14)}" font-size="10" text-anchor="${vertical ? "start" : "middle"}" fill="#7a5c00" stroke="#fff" stroke-width="2.5" paint-order="stroke">${ch.name}</text>`);
+  }
+  // 저격 직선과 가장 긴 직선
+  for (const l of draw.lines) out.push(`<line x1="${X(l.p[0])}" y1="${Y(l.p[1])}" x2="${X(l.q[0])}" y2="${Y(l.q[1])}" stroke="#c0392b" stroke-width="1.2" stroke-dasharray="3 3" opacity="0.8"/>`);
+  if (draw.longest) {
+    const l = draw.longest;
+    out.push(`<line x1="${X(l.p[0])}" y1="${Y(l.p[1])}" x2="${X(l.q[0])}" y2="${Y(l.q[1])}" stroke="#c0392b" stroke-width="2.5" stroke-dasharray="8 4"/>`);
+  }
+  // 길과 도착 시간
+  for (const r of draw.routes) {
+    const col = teamColor[r.team];
+    out.push(`<polyline points="${r.pts.map(([x, y]) => `${X(x)},${Y(y)}`).join(" ")}" fill="none" stroke="${col}" stroke-width="2.4" stroke-linejoin="round" opacity="0.85"/>`);
+    const [ex, ey] = r.pts.at(-1);
+    out.push(`<circle cx="${X(ex)}" cy="${Y(ey)}" r="3.5" fill="${col}"/>`);
+    out.push(`<text x="${Number(X(ex)) + 5}" y="${Number(Y(ey)) + (r.team === "attack" ? 14 : -6)}" font-size="12" font-weight="700" fill="${col}" stroke="#fff" stroke-width="3" paint-order="stroke">${r.label}</text>`);
+  }
+  // 시작 자리
+  for (const s of plan.spawns) out.push(`<circle cx="${X(s.at[0])}" cy="${Y(s.at[1])}" r="4.5" fill="#fff" stroke="${teamColor[s.team]}" stroke-width="2.2"/>`);
+  // 북쪽 표시
+  out.push(`<text x="${X(W) - 10}" y="${P + 14}" text-anchor="end" font-size="12" fill="#5a4a35">↑ 북</text>`);
+
+  // 오른쪽 설명
+  const px = W * S + 2 * P + 8;
+  let py = P + 4;
+  const text = (s, opts = "") => {
+    out.push(`<text x="${px}" y="${py}" ${opts}>${s}</text>`);
+    py += 17;
+  };
+  text(`${plan.name} 평면도`, `font-size="20" font-weight="700" fill="#3b2f20"`);
+  text(`${W}m × ${H}m, 칸 ${plan.module}m, 달리기 ${speed}m/s`, `fill="#6b5d48"`);
+  py += 6;
+  const key = (color, label, kind = "line") => {
+    out.push(kind === "line" ? `<line x1="${px}" y1="${py - 4}" x2="${px + 22}" y2="${py - 4}" stroke="${color}" stroke-width="3"/>` : `<rect x="${px}" y="${py - 11}" width="22" height="11" fill="${color}"/>`);
+    out.push(`<text x="${px + 30}" y="${py}">${label}</text>`);
+    py += 17;
+  };
+  key(teamColor.attack, "공격 팀의 길과 닿는 시간 (갈래마다)");
+  key(teamColor.defend, "수비 팀의 길과 닿는 시간");
+  key("#e1b12c", "병목 (지점으로 들어가는 길목)");
+  key("#c0392b", `저격 직선 (${T.sniper_range.min}m 넘음), 굵은 것이 가장 긴 직선`);
+  key("#f0b07a", "공격이 1초 넘게 먼저 닿는 바닥", "box");
+  key("#9cc1e0", "수비가 1초 넘게 먼저 닿는 바닥", "box");
+  key("#fbf8f0", "두 팀이 1초 안으로 함께 닿는 바닥", "box");
+  key("#5b3a1e", "눈 높이를 가리는 상자 (쌓은 것)", "box");
+  key("#9a6a3c", "몸만 가리는 상자 (1.2m 이하)", "box");
+  py += 8;
+  for (const [label, value, target, result] of rows) {
+    if (/^(담이|덩어리 |.*자리 다섯)/.test(label)) continue;
+    const bad = result !== "통과";
+    out.push(`<text x="${px}" y="${py}" font-size="11.5" fill="${bad ? "#c0392b" : "#3b2f20"}">${esc(label)}</text>`);
+    out.push(`<text x="${px + PANEL - 30}" y="${py}" font-size="11.5" text-anchor="end" fill="${bad ? "#c0392b" : "#3b2f20"}" font-weight="700">${esc(value)} <tspan font-weight="400" fill="#8a7d66">(${esc(target)})</tspan></text>`);
+    py += 15.5;
+  }
+  out.push("</svg>");
+  return out.join("\n");
+}
+
+function mix(a, b, t) {
+  const p = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return `#${x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("")}`;
+}
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
+}

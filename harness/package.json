@@ -8,6 +8,7 @@
     "playthrough": "node playthrough.mjs",
     "spray": "node spray.mjs",
     "art": "node art.mjs",
+    "mapplan": "node mapplan.mjs",
     "viewmodels": "node viewmodels.mjs",
     "actions": "node actions.mjs",
     "sway": "node sway.mjs",

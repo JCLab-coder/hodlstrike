@@ -13,6 +13,7 @@ import { makeOutDir, table } from "./lib.mjs";
 const JOBS = [
   ["단위 시험", "npm", ["test", "--silent"], "../client"],
   ["화풍 검사", "node", ["art.mjs"]],
+  ["평면도 검사", "node", ["mapplan.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],
