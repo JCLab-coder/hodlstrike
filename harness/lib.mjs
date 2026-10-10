@@ -1,6 +1,7 @@
 // 하네스 스크립트들이 함께 쓰는 것: 개발 서버 띄우기, 화면 없는 크롬 열기, 출력 폴더, 표 출력.
 
 import { spawn } from "node:child_process";
+import { get as httpGet } from "node:http";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,18 @@ export function makeOutDir(name) {
   return dir;
 }
 
+// 주소가 200 으로 답하는지 (오류는 모두 '아직' 으로 친다)
+function ping(url) {
+  return new Promise((resolve) => {
+    const req = httpGet(url, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on("error", () => resolve(false));
+    req.setTimeout(1000, () => (req.destroy(), resolve(false)));
+  });
+}
+
 // 개발 서버를 띄운다. HARNESS_URL 을 주면 이미 떠 있는 서버를 쓴다.
 // 스크립트마다 다른 포트를 써서 둘이 함께 돌아도 부딪히지 않게 한다.
 export async function startServer(port) {
@@ -36,9 +49,9 @@ export async function startServer(port) {
   const url = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 100; i++) {
     if (proc.exitCode !== null) throw new Error(`개발 서버가 꺼졌다:\n${output}`);
-    try {
-      if ((await fetch(url)).ok) return { url, stop: () => proc.kill() };
-    } catch {}
+    // fetch(undici) 대신 node:http 로 묻는다. 이 맥의 node 25 에서 fetch 의 소켓 설정(setTypeOfService)이 가끔 EINVAL 을 던졌고,
+    // 그 오류는 잡히지 않아 스크립트가 시작하자마자 죽었다 (2026-10-10 편 마무리의 '두 팀 군인 사진')
+    if (await ping(url)) return { url, stop: () => proc.kill() };
     await new Promise((r) => setTimeout(r, 200));
   }
   proc.kill();

@@ -236,6 +236,34 @@ async function loadAssets() {
     viewCamera,
   });
   grenadeViews = createGrenadeViews(scene, thrown);
+  warmUpShaders();
+}
+
+// 셰이더를 미리 만든다: 처음 쓰는 효과(핏자국, 불꽃 등)를 게임 중에 처음 그리면 그 장에서 셰이더를 만드느라 멈춘다
+// (2026-10-10 이 맥의 실제 크롬에서 첫 연사에 한 장 176ms. harness/perf.mjs 가 연사하는 동안 셰이더 프로그램이 19 → 21 로
+// 느는 것으로 찾았다). 숨겨 둔 것도 잠깐 보이게 하고 두 장면을 미리 만든 뒤 처음대로 둔다. 그리지는 않는다.
+function warmUpShaders() {
+  const hidden = [];
+  for (const root of [scene, viewScene]) {
+    root.traverse((o) => {
+      if (!o.visible) {
+        hidden.push(o);
+        o.visible = true;
+      }
+    });
+  }
+  // 아무것도 그리지 않은 인스턴스 메시(구멍, 핏자국, 탄피, 튀는 것)도 하나는 그릴 것이 있어야 셰이더가 정해진다
+  const emptied = [];
+  scene.traverse((o) => {
+    if (o.isInstancedMesh && o.count === 0) {
+      emptied.push(o);
+      o.count = 1;
+    }
+  });
+  renderer.compile(scene, camera);
+  renderer.compile(viewScene, viewCamera);
+  for (const o of emptied) o.count = 0;
+  for (const o of hidden) o.visible = false;
 }
 
 // 탄이 벽, 바닥, 상자, 문에 맞았다: 구멍과 튀는 것(view/impacts.js), 재질마다 맞은 소리 (멀수록 작게)
@@ -497,7 +525,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
       );
     }
   })

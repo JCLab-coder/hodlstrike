@@ -16,7 +16,9 @@
     "impacts": "node impacts.mjs",
     "holes": "node holes.mjs",
     "soldiers": "node soldiers.mjs",
-    "motion": "node soldiermotion.mjs"
+    "motion": "node soldiermotion.mjs",
+    "perf": "node perf.mjs",
+    "finish": "node finish.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

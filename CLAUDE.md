@@ -17,4 +17,4 @@
    - MCP 없이 `blender -b --python 파일.py` 로 실행해도 같은 결과가 나와야 한다.
    - 스크립트는 프로젝트 폴더 밖의 파일을 읽거나 쓰지 않고, 인터넷에 접속하지 않는다.
    - 만든 결과는 Blender 화면을 이미지로 받아 눈으로 확인한다.
-7. **검사를 건너뛰지 않는다.** 커밋 전 검사(`.githooks/pre-commit`)가 실패하면 고쳐서 통과시킨다. `--no-verify` 나 `core.hooksPath` 를 바꿔 건너뛰지 않는다. 편을 마무리할 때는 `harness/` 에서 `npm run playthrough` 를 돌린다 (`docs/하네스.md`).
+7. **검사를 건너뛰지 않는다.** 커밋 전 검사(`.githooks/pre-commit`)가 실패하면 고쳐서 통과시킨다. `--no-verify` 나 `core.hooksPath` 를 바꿔 건너뛰지 않는다. 편을 마무리할 때는 `harness/` 에서 `npm run finish` 를 돌린다 (실사용 검증 전부, 사진과 재기 스크립트, 한 판 플레이, 실제 크롬 프레임. `docs/하네스.md` 17장).

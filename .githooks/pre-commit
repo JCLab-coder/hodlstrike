@@ -3,7 +3,9 @@
 #  1) 전역 훅(git config --global core.hooksPath 의 pre-commit, 이 맥에서는 비밀키 검사)
 #  2) 단위 시험 (client 의 npm test)
 #  3) 화풍 검사 (harness 의 npm run art, 재료의 삼각형, 텍스처, 용량과 첫 로딩, 몇 초)
-#  4) 실사용 검증 (harness 의 npm run verify, 화면 없는 크롬, 30초쯤)
+#  4) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
+#     150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)와 사진, 한 판, 실제 크롬 프레임은 편을 마무리할 때
+#     harness 의 npm run finish 로 돈다 (docs/하네스.md 17).
 #
 # 이 저장소는 core.hooksPath 를 .githooks 로 둔다. 처음 받은 뒤 한 번: git config core.hooksPath .githooks
 # 그러면 전역 훅 폴더는 이 저장소에서 쓰이지 않으므로, 1) 에서 직접 불러 이어 준다.
@@ -42,8 +44,8 @@ rm -f "$LOG"
 echo "[커밋 전 검사 3/4] 화풍 검사" >&2
 (cd harness && node art.mjs) >&2 || fail "화풍 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 의 기준표를 본다)"
 
-echo "[커밋 전 검사 4/4] 실사용 검증 (화면 없는 크롬)" >&2
-(cd harness && node verify.mjs) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
+echo "[커밋 전 검사 4/4] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
+(cd harness && node verify.mjs --quick) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
 
 echo "커밋 전 검사 통과" >&2
 exit 0

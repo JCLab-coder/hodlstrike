@@ -1,0 +1,54 @@
+// 편 마무리 검사: 편을 마무리할 때 돈다 (커밋 전 검사는 이것의 빠른 일부만 돈다, docs/하네스.md 17).
+// 차례로 돌리고 걸린 시간과 결과를 표로 낸다. 하나라도 실패하면 종료 코드 1. 모두 30분쯤 걸리고, 마지막 perf 는 이 맥의
+// 실제 크롬 창을 하나 띄운다 (그래픽 카드로 프레임을 잰다).
+//   cd harness && npm run finish
+//   cd harness && npm run finish -- --skip perf     # 창을 띄울 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { makeOutDir, table } from "./lib.mjs";
+
+const JOBS = [
+  ["단위 시험", "npm", ["test", "--silent"], "../client"],
+  ["화풍 검사", "node", ["art.mjs"]],
+  ["실사용 검증 (전부)", "node", ["verify.mjs"]],
+  ["손 자리 사진", "node", ["viewmodels.mjs"]],
+  ["손 동작", "node", ["actions.mjs"]],
+  ["흔들림 크기", "node", ["sway.mjs"]],
+  ["쏠 때 튐", "node", ["kick.mjs"]],
+  ["쏘는 순간 꾸밈 사진", "node", ["shotfx.mjs"]],
+  ["맞은 자리 사진", "node", ["impacts.mjs"]],
+  ["구멍 크기", "node", ["holes.mjs"]],
+  ["두 팀 군인 사진", "node", ["soldiers.mjs"]],
+  ["군인 동작과 피", "node", ["soldiermotion.mjs"]],
+  ["탄착군", "node", ["spray.mjs"]],
+  ["한 판 플레이", "node", ["playthrough.mjs"]],
+  ["실제 크롬 프레임과 첫 로딩", "node", ["perf.mjs"], ".", "perf"],
+];
+
+const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));
+const out = makeOutDir("finish");
+const rows = [];
+let failed = 0;
+for (const [name, cmd, args, cwd = ".", key] of JOBS) {
+  if (key && skip.has(key)) {
+    rows.push([name, "건너뜀", "-", "--skip"]);
+    continue;
+  }
+  const t0 = Date.now();
+  const r = spawnSync(cmd, args, { cwd: join(import.meta.dirname, cwd), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const sec = Math.round((Date.now() - t0) / 1000);
+  const log = (r.stdout ?? "") + (r.stderr ?? "");
+  const file = `${String(rows.length + 1).padStart(2, "0")}-${args[0].replace(/\.mjs$/, "")}.log`;
+  writeFileSync(join(out, file), log);
+  const ok = r.status === 0;
+  if (!ok) failed++;
+  rows.push([name, ok ? "통과" : "실패", `${sec}초`, file]);
+  console.log(`${ok ? "통과" : "실패"} ${name} (${sec}초)`);
+}
+console.log("\n" + table(["검사", "결과", "걸린 시간", "출력"], rows));
+console.log(`출력: ${out}`);
+writeFileSync(join(out, "결과.json"), JSON.stringify(rows, null, 2));
+process.exit(failed ? 1 : 0);

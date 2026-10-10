@@ -92,11 +92,20 @@ try {
     await page.evaluate(() => window.__harness.frame());
     const withoutShot = await page.screenshot();
     await page.evaluate(() => window.__harness.showViewmodel(true));
-    const c = await coverage(page, withShot, withoutShot);
+    // 덮은 넓이는 세상을 숨긴 한 가지 색 바탕에서 잰다 (2026-10-10 바꿈). 처음에는 세상 앞에서 켠 화면과 끈 화면의 색
+    // 차이로 쟀는데, 맵을 재질표로 다시 칠해 바닥 색이 바뀌자 어두운 수류탄 뒤의 비슷한 색 바닥은 세지 않아, 손과 쥔 자세는
+    // 그대로인데 천둥이 4.11% → 3.97% 로 하한에 걸렸다 (커밋마다 다시 재서 찾음: 82c00df 와 aa932f3 사이). 예전 잣대 값도 적는다.
+    const old = await coverage(page, withShot, withoutShot);
+    await page.evaluate(() => (window.__harness.maskWorld(true), window.__harness.frame()));
+    const maskWith = await page.screenshot();
+    await page.evaluate(() => (window.__harness.showViewmodel(false), window.__harness.frame()));
+    const maskWithout = await page.screenshot();
+    await page.evaluate(() => (window.__harness.showViewmodel(true), window.__harness.maskWorld(false), window.__harness.frame()));
+    const c = { ...(await coverage(page, maskWith, maskWithout)), oldCover: old.cover };
     covers[id] = c;
     const ok = held === id && judge(c, id);
     if (!ok) failed++;
-    rows.push([id, WEAPONS[id].name, held, `${(c.cover * 100).toFixed(1)}%`, `${(c.right * 100).toFixed(0)}%`, `${(c.lower * 100).toFixed(0)}%`, `${(c.box[1] * 100).toFixed(0)}%`, ok ? "통과" : "실패", file]);
+    rows.push([id, WEAPONS[id].name, held, `${(c.cover * 100).toFixed(1)}% (세상 앞 ${(c.oldCover * 100).toFixed(1)}%)`, `${(c.right * 100).toFixed(0)}%`, `${(c.lower * 100).toFixed(0)}%`, `${(c.box[1] * 100).toFixed(0)}%`, ok ? "통과" : "실패", file]);
   }
   // 담에 붙어 서기: 남쪽 담(y=0)을 보고, 몸 반지름(0.3m)보다 조금 떨어져
   await page.evaluate(([x]) => window.__harness.placePlayer({ x, y: 0.32, yaw: 180, pitch: -4 }), spawn.at);

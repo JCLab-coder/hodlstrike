@@ -1,5 +1,7 @@
-// 한 판 플레이 (1편): 편을 마무리할 때 돌린다. 사람처럼 시작 위치에서 걸어가며 무기를 바꿔 써서(소총, 권총, 저격총, 칼,
-// 폭발 수류탄) 과녁 다섯을 모두 쓰러뜨리고, 되쏘는 과녁에게 맞으면서도 살아남아 시작 위치로 돌아온다.
+// 한 판 플레이 (2편): 편을 마무리할 때 돌린다. 사람처럼 시작 위치에서 걸어가며 무기를 바꿔 써서(소총, 권총, 저격총, 칼,
+// 폭발 수류탄) 두 팀 군인(청랑, 적호) 다섯을 모두 쓰러뜨리고, 되쏘는 군인에게 맞으면서도 살아남아 시작 위치로 돌아온다.
+// 그동안 흔적이 실제로 남았는지 본다: 총을 쏠 때마다 탄피, 사람을 맞히면 피(튀는 것과 핏자국), 빗나간 탄(되쏘는 군인의
+// 빗나간 탄도)이 벽과 바닥에 남긴 구멍. 이 판은 흔적을 일부러 만들지 않는다 (벽을 따로 쏘지 않는다).
 // 실행: cd harness && npm run playthrough
 //
 // - 순간이동(placePlayer), aimAt, 과녁 되살리기, 무기 되돌리기, 체력 채우기, 과녁 옮기기, 터뜨리기, 방어구 바꾸기,
@@ -349,17 +351,29 @@ async function attack(targetId, weaponId) {
     const t = s.targets.find((t) => t.id === targetId);
     if (t.down) break;
     const { yaw, pitch } = aimAtHead(s, t);
-    const evs = await H_(
+    // 쏘고 2틱 뒤에 흔적을 읽는다 (피 튀는 것은 0.4초 안에 사라진다. 탄피는 화면 한 장을 잡을 때 나온다)
+    const { evs, trace } = await H_(
       ({ yaw, pitch, wait }) => {
         const h = window.__harness;
         h.look(yaw, pitch);
         h.shoot();
-        return h.step(wait);
+        const evs = h.step(2);
+        h.probe(1);
+        const s = h.state();
+        const trace = { shells: s.shotfx.live.length, holes: s.impacts.holes.length, stains: s.impacts.stains.length, blood: s.impacts.particles.filter((q) => q.material === "blood").length };
+        // 탄피는 다음 발을 쏠 때까지 본 가장 많은 수 (저격총은 쏜 뒤 노리쇠를 열 때 나온다)
+        for (let i = 2; i < wait; i++) {
+          evs.push(...h.step(1));
+          h.probe(1);
+          trace.shells = Math.max(trace.shells, h.state().shotfx.live.length);
+        }
+        return { evs, trace };
       },
       { yaw, pitch, wait: Math.max(30, def.fireIntervalTicks + 1) },
     );
     const shot = evs.find((e) => e.type === "shot" || e.type === "swing");
     const hit = evs.find((e) => e.type === "hit" && e.targetId === targetId);
+    traces.note(trace, shot?.type === "shot");
     shots.push({ weapon: weaponId, yaw, pitch, hit: shot?.hit ?? null, hitTarget: hit ? hit.part : null, damage: hit?.damage ?? 0, killed: hit?.killed ?? false });
   }
   if (def.scope) await H_(() => {
@@ -450,6 +464,30 @@ async function snap(name) {
   writeFileSync(join(OUT, `${name}.json`), JSON.stringify(await state(), null, 2));
   return `${name}.png`;
 }
+
+// ------------------------------------------------------------ 흔적 세기
+
+// 쏘고 2틱 뒤마다 읽은 것을 모은다: 지금 살아 있는 탄피(갓 나온 것), 구멍, 핏자국, 피 튀는 것
+const traces = {
+  shots: 0, // 총(탄피가 나오는 무기)으로 쏜 발
+  shellsSeen: 0, // 쏜 뒤 읽었을 때 탄피가 하나 이상 있던 발
+  maxShells: 0,
+  bloodSeen: 0, // 쏘고 2틱 뒤 피 튀는 것이 있던 발
+  async read() {
+    return H_(() => {
+      const s = window.__harness.state();
+      return { shells: s.shotfx.live.length, holes: s.impacts.holes.length, stains: s.impacts.stains.length, blood: s.impacts.particles.filter((q) => q.material === "blood").length };
+    });
+  },
+  note(r, gun) {
+    if (gun) {
+      this.shots += 1;
+      if (r.shells > 0) this.shellsSeen += 1;
+    }
+    this.maxShells = Math.max(this.maxShells, r.shells);
+    if (r.blood > 0) this.bloodSeen += 1;
+  },
+};
 
 // ------------------------------------------------------------ 걸은 길 지도
 
@@ -609,7 +647,8 @@ async function play() {
     row.photo = await snap(`${String(order + 1).padStart(2, "0")}-돌아옴`);
   }
   drawMap(legs, spawn);
-  return { rows, end: await state() };
+  // 끝에 남은 흔적을 한 장 더: 마지막 과녁 자리 쪽은 이미 찍었으니 숫자만
+  return { rows, end: await state(), traces: { ...traces, end: await traces.read() } };
 }
 
 // ------------------------------------------------------------ 시작
@@ -621,7 +660,7 @@ let pass = false;
 try {
   ({ browser, page, consoleErrors } = await launch());
   await openHarness(page, server.url);
-  const { rows, end } = await play();
+  const { rows, end, traces: tr } = await play();
 
   const body = rows.filter((r) => r.id);
   const general = rows.filter((r) => r.fail).map((r) => r.fail);
@@ -656,6 +695,13 @@ try {
   const checks = [
     ["시작 위치에서 시작", general.length === 0, general.join(", ") || `(${plan.spawns[0].at.join(", ")})`],
     ["과녁 다섯을 모두 쓰러뜨림", targetRows.filter((r) => r.result === "통과").length === plan.targets.length, `${targetRows.filter((r) => r.result === "통과").length}/${plan.targets.length}`],
+    (() => {
+      const teams = new Set(targetRows.filter((r) => r.result === "통과").map((r) => end.targets.find((t) => t.id === r.id)?.team));
+      return ["두 팀 군인(청랑, 적호)을 모두 쓰러뜨림", teams.has("wolf") && teams.has("tiger"), [...teams].map((t) => (t === "wolf" ? "청랑" : t === "tiger" ? "적호" : t)).join(", ")];
+    })(),
+    ["총을 쏠 때마다 탄피가 나왔다", tr.shots > 0 && tr.shellsSeen === tr.shots, `총 ${tr.shots}발 가운데 ${tr.shellsSeen}발 뒤 탄피, 한꺼번에 가장 많을 때 ${tr.maxShells}개`],
+    ["사람을 맞혀 피가 튀고 핏자국이 남았다", tr.bloodSeen > 0 && tr.end.stains > 0, `피 튀는 것을 본 읽기 ${tr.bloodSeen}번, 끝에 남은 핏자국 ${tr.end.stains}장`],
+    ["빗나간 탄의 구멍이 남았다", tr.end.holes > 0, `끝에 남은 구멍 ${tr.end.holes}개`],
     ["무기 다섯(소총, 권총, 저격총, 칼, 수류탄)을 모두 씀", MUST.every((w) => used.has(w)), [...used].map((w) => WEAPONS[w].name).join(", ")],
     ["쏘거나 휘두르거나 던진 것이 모두 노린 과녁에 맞음", shotsAll === hitsAll, `${shotsAll}번 ${hitsAll}맞힘`],
     ["되쏘는 과녁에게 한 발 이상 맞음", taken.length > 0, taken.map((r) => `${r.id} ${r.takenHit.part} ${f2(r.takenHit.damage)}`).join(", ") || "안 맞음"],

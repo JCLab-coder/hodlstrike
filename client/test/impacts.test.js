@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { IMPACT } from "../src/config.js";
 import { buildColliders, materialDefaults } from "../src/sim/collision.js";
-import { createGame, traceShot } from "../src/sim/game.js";
+import { createGame, stepGame, traceShot } from "../src/sim/game.js";
 import { addBlood, addImpact, createImpacts, holeFits, stepImpacts } from "../src/view/impacts.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
@@ -168,4 +168,36 @@ test("사람을 맞히면 피: 핏방울과 붉은 안개가 탄이 날아간 �
   assert.equal(st.stains.length, IMPACT.blood.stains.max);
   // 세상에 맞은 일은 피가 아니다
   assert.equal(addBlood(createImpacts(), { kind: "world", point: [5, 0.05, 1] }, [0, -1, 0], 1, boxes), null);
+});
+
+test("흔적(구멍, 튀는 것, 피)을 만들든 안 만들든 같은 seed 로 걸으며 쏘면 탄 자리, 피해, 끝 상태가 같다 (그림이 판정을 바꾸지 않는다)", () => {
+  const run = (traces) => {
+    const g = createGame(plan, 5);
+    Object.assign(g.player, { x: 15.5, y: 9.0 }); // target_03 (서쪽을 봄) 2m 앞
+    const st = createImpacts();
+    const log = [];
+    let bloodSeen = 0;
+    for (let t = 0; t < 240; t++) {
+      // 앞뒤로 걸으며 target_03 둘레(과녁과 그 뒤 담)를 좌우로 흔들어 쏜다
+      const input = { yaw: -Math.PI / 2 + Math.sin(t / 9) * 0.35, pitch: -0.05 + Math.sin(t / 13) * 0.08, forward: t % 80 < 20, back: t % 80 >= 40 && t % 80 < 60, fire: t % 9 === 0 };
+      for (const ev of stepGame(g, input)) {
+        if (ev.type === "shot") log.push([ev.hit?.kind, ev.hit?.part ?? ev.hit?.material, ev.hit?.point?.map((v) => v.toFixed(6)).join(",")]);
+        if (ev.type === "hit") log.push(["hit", ev.targetId, ev.part, ev.damage]);
+        if (traces && ev.type === "shot") {
+          addImpact(st, ev.hit, t, g.boxes);
+          addBlood(st, ev.hit, ev.dir, t, g.boxes);
+        }
+      }
+      if (traces) {
+        bloodSeen += st.particles.filter((q) => q.material === "blood").length > 0 ? 1 : 0;
+        stepImpacts(st, t);
+      }
+    }
+    return { log, end: JSON.stringify({ player: g.player, targets: g.targets, weapon: g.weapon, recoil: g.recoil, stats: g.stats, tick: g.tick }), st, bloodSeen };
+  };
+  const on = run(true), off = run(false);
+  assert.ok(on.log.some((l) => l[0] === "world") && on.log.some((l) => l[0] === "hit"), "벽과 과녁을 둘 다 맞혔다");
+  assert.ok(on.st.holes.length > 0 && on.bloodSeen > 0, `흔적이 실제로 생겼다: 구멍 ${on.st.holes.length}, 피를 본 틱 ${on.bloodSeen}, 핏자국 ${on.st.stains.length}`);
+  assert.deepEqual(on.log, off.log);
+  assert.equal(on.end, off.end);
 });

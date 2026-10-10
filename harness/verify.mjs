@@ -19,6 +19,9 @@ import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5199;
+// --quick: 커밋 전 검사용 빠른 판. 오래 걸리는 것(흔들림 두 판 견주기, 150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)은
+// 건너뛰고, 편을 마무리할 때(npm run finish) 전부 돈다. 건너뛴 것은 결과 표 아래에 적는다 (docs/하네스.md 17).
+const QUICK = process.argv.includes("--quick");
 const OUT = makeOutDir("verify");
 
 // 부위별 판정 상자의 가운데 높이
@@ -1246,34 +1249,37 @@ async function checkShotFx(browser) {
     });
     add("저격총: 쏜 틱에는 탄피가 없고 노리쇠를 여는 틱에 나온다", sniper.id === "sniper" && sniper.atShot === 0 && sniper.appear !== null && sniper.appear === sniper.bolt && sniper.kind === "sniper", `쏜 틱 ${sniper.atShot}개, 나온 틱 ${sniper.appear}, boltOpen ${sniper.bolt}`);
 
-    // 5) 오래 쏘기: 탄창 다섯 번(150발)을 쏘고 갈아도 탄피는 상한 안, 그리는 양과 올린 모양, 텍스처 수가 늘지 않는다
-    const long = await p.evaluate(async (S) => {
-      const h = window.__harness;
-      h.resetWeapon();
-      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: -20 });
-      h.step(60);
-      await h.frame();
-      const before = h.state().render;
-      let maxLive = 0;
-      const marks = [];
-      for (let mag = 0; mag < 5; mag++) {
-        for (let i = 0; i < 190; i++) {
-          h.hold(["fire"], 1);
-          h.step(1);
-          maxLive = Math.max(maxLive, h.state().shotfx.live.length);
-        }
+    // 편 마무리에서만 (--quick 이면 건너뛴다): 150발 오래 쏘기
+    if (!QUICK) {
+      // 5) 오래 쏘기: 탄창 다섯 번(150발)을 쏘고 갈아도 탄피는 상한 안, 그리는 양과 올린 모양, 텍스처 수가 늘지 않는다
+      const long = await p.evaluate(async (S) => {
+        const h = window.__harness;
+        h.resetWeapon();
+        h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: -20 });
+        h.step(60);
         await h.frame();
-        marks.push(h.state().render);
-        h.hold(["reload"], 1);
-        h.step(125);
-      }
-      return { before, marks, maxLive, shots: h.state().stats.shots };
-    }, S);
-    add(`오래 쏘기: ${long.shots}발 동안 탄피는 상한 ${S.shell.max}개 안`, long.shots >= 150 && long.maxLive <= S.shell.max, `가장 많을 때 ${long.maxLive}개`);
-    const calls = long.marks.map((m) => m.calls), geos = long.marks.map((m) => m.geometries), texs = long.marks.map((m) => m.textures);
-    add("오래 쏘기: 탄창마다 잰 그리기 호출이 늘지 않는다 (첫 탄창 뒤와 같거나 적다)", calls.slice(1).every((c) => c <= calls[0]), `${long.before.calls} → ${calls.join(", ")}`);
-    add("오래 쏘기: 올린 모양과 텍스처 수가 늘지 않는다", geos.every((g) => g === geos[0]) && texs.every((t) => t === texs[0]), `모양 ${geos.join(",")}, 텍스처 ${texs.join(",")}`);
-    r.long = long;
+        const before = h.state().render;
+        let maxLive = 0;
+        const marks = [];
+        for (let mag = 0; mag < 5; mag++) {
+          for (let i = 0; i < 190; i++) {
+            h.hold(["fire"], 1);
+            h.step(1);
+            maxLive = Math.max(maxLive, h.state().shotfx.live.length);
+          }
+          await h.frame();
+          marks.push(h.state().render);
+          h.hold(["reload"], 1);
+          h.step(125);
+        }
+        return { before, marks, maxLive, shots: h.state().stats.shots };
+      }, S);
+      add(`오래 쏘기: ${long.shots}발 동안 탄피는 상한 ${S.shell.max}개 안`, long.shots >= 150 && long.maxLive <= S.shell.max, `가장 많을 때 ${long.maxLive}개`);
+      const calls = long.marks.map((m) => m.calls), geos = long.marks.map((m) => m.geometries), texs = long.marks.map((m) => m.textures);
+      add("오래 쏘기: 탄창마다 잰 그리기 호출이 늘지 않는다 (첫 탄창 뒤와 같거나 적다)", calls.slice(1).every((c) => c <= calls[0]), `${long.before.calls} → ${calls.join(", ")}`);
+      add("오래 쏘기: 올린 모양과 텍스처 수가 늘지 않는다", geos.every((g) => g === geos[0]) && texs.every((t) => t === texs[0]), `모양 ${geos.join(",")}, 텍스처 ${texs.join(",")}`);
+      r.long = long;
+    }
   } catch (e) {
     r.error = e.message;
   }
@@ -1394,37 +1400,40 @@ async function checkImpacts(browser) {
       document.querySelector("#crosshair").style.visibility = "";
     });
 
-    // 4) 벽 하나에 계속 쏘기: 300발 넘게 쏴도 구멍은 상한 안, 그리기 호출과 올린 모양, 텍스처 수가 늘지 않는다
-    const long = await p.evaluate(async (max) => {
-      const h = window.__harness;
-      h.resetWeapon();
-      h.clearImpacts();
-      h.placePlayer({ x: 5, y: 3, yaw: 180, pitch: 0 });
-      h.step(30);
-      const marks = [];
-      let maxParts = 0;
-      for (let k = 0; k < 330; k++) {
-        h.setAmmo(30);
-        h.aimAt([3 + (k % 22) * 0.18, 0.05, 0.6 + Math.floor(k / 22) * 0.22]);
-        h.shoot();
-        h.step(7);
-        maxParts = Math.max(maxParts, h.state().impacts.particles.length);
-        if (k === 60 || k === 200 || k === 329) {
-          h.aimAt([4, 0.05, 1.5]);
-          h.step(20);
-          await h.frame();
-          marks.push({ holes: h.state().impacts.holes.length, ...h.state().render });
+    // 편 마무리에서만 (--quick 이면 건너뛴다): 벽 하나에 330발, 거리별 구멍 크기
+    if (!QUICK) {
+      // 4) 벽 하나에 계속 쏘기: 300발 넘게 쏴도 구멍은 상한 안, 그리기 호출과 올린 모양, 텍스처 수가 늘지 않는다
+      const long = await p.evaluate(async (max) => {
+        const h = window.__harness;
+        h.resetWeapon();
+        h.clearImpacts();
+        h.placePlayer({ x: 5, y: 3, yaw: 180, pitch: 0 });
+        h.step(30);
+        const marks = [];
+        let maxParts = 0;
+        for (let k = 0; k < 330; k++) {
+          h.setAmmo(30);
+          h.aimAt([3 + (k % 22) * 0.18, 0.05, 0.6 + Math.floor(k / 22) * 0.22]);
+          h.shoot();
+          h.step(7);
+          maxParts = Math.max(maxParts, h.state().impacts.particles.length);
+          if (k === 60 || k === 200 || k === 329) {
+            h.aimAt([4, 0.05, 1.5]);
+            h.step(20);
+            await h.frame();
+            marks.push({ holes: h.state().impacts.holes.length, ...h.state().render });
+          }
         }
-      }
-      return { marks, maxParts, shots: h.state().stats.shots };
-    }, IMPACT.holes.max);
-    const calls = long.marks.map((m) => m.calls);
-    add(`벽 하나에 ${long.shots}발: 구멍은 최근 ${IMPACT.holes.max}개만 남는다`, long.marks.at(-1).holes === IMPACT.holes.max && long.marks.every((m) => m.holes <= IMPACT.holes.max), long.marks.map((m) => m.holes).join(", "));
-    add(`벽 하나에 계속 쏘기: 튀는 것은 상한 ${IMPACT.particles.max} 안`, long.maxParts <= IMPACT.particles.max, `가장 많을 때 ${long.maxParts}`);
-    // 5) 구멍이 멀리서도 보인다: 재질 셋을 3, 6, 10m 에서 (harness/holelib.mjs, 북쪽 길 끝의 시험 판. 이 페이지의 마지막에 한다)
-    await setupPanels(p);
-    r.checks.push(...judgeHoles(await measureHoleSizes(p)));
-    add("벽 하나에 계속 쏘기: 그리기 호출, 올린 모양과 텍스처 수가 늘지 않는다", calls.every((c) => c === calls[0]) && long.marks.every((m) => m.geometries === long.marks[0].geometries && m.textures === long.marks[0].textures), `호출 ${calls.join(", ")}, 모양 ${long.marks.map((m) => m.geometries).join(",")}, 텍스처 ${long.marks.map((m) => m.textures).join(",")}`);
+        return { marks, maxParts, shots: h.state().stats.shots };
+      }, IMPACT.holes.max);
+      const calls = long.marks.map((m) => m.calls);
+      add(`벽 하나에 ${long.shots}발: 구멍은 최근 ${IMPACT.holes.max}개만 남는다`, long.marks.at(-1).holes === IMPACT.holes.max && long.marks.every((m) => m.holes <= IMPACT.holes.max), long.marks.map((m) => m.holes).join(", "));
+      add(`벽 하나에 계속 쏘기: 튀는 것은 상한 ${IMPACT.particles.max} 안`, long.maxParts <= IMPACT.particles.max, `가장 많을 때 ${long.maxParts}`);
+      // 5) 구멍이 멀리서도 보인다: 재질 셋을 3, 6, 10m 에서 (harness/holelib.mjs, 북쪽 길 끝의 시험 판. 이 페이지의 마지막에 한다)
+      await setupPanels(p);
+      r.checks.push(...judgeHoles(await measureHoleSizes(p)));
+      add("벽 하나에 계속 쏘기: 그리기 호출, 올린 모양과 텍스처 수가 늘지 않는다", calls.every((c) => c === calls[0]) && long.marks.every((m) => m.geometries === long.marks[0].geometries && m.textures === long.marks[0].textures), `호출 ${calls.join(", ")}, 모양 ${long.marks.map((m) => m.geometries).join(",")}, 텍스처 ${long.marks.map((m) => m.textures).join(",")}`);
+    }
   } catch (e) {
     r.error = e.message;
   }
@@ -1444,6 +1453,8 @@ async function checkSoldiers(browser) {
   const E = (fn, a) => p.evaluate(fn, a);
   try {
     await openHarness(p, server.url);
+    // 페이지를 막 연 때(아무 효과도 그리기 전)의 셰이더 프로그램 수. 이 단계에서 쏘고 피, 구멍, 탄피, 불꽃을 그린 뒤에도 같아야 한다
+    const programsAtOpen = await E(async () => (await window.__harness.frame(), window.__harness.state().render.programs));
     // 1) 겉모습과 판정 상자: 두 팀 (청랑 target_02, 적호 target_03)
     for (const id of ["target_02", "target_03"]) {
       const fits = await measureFits(p, id);
@@ -1604,6 +1615,39 @@ async function checkSoldiers(browser) {
       return { stains: h.state().impacts.stains.length, hits: h.state().stats.hits };
     });
     add(`핏자국은 최근 ${IMPACT.blood.stains.max}장만 남는다`, cap.stains <= IMPACT.blood.stains.max && cap.stains >= Math.min(IMPACT.blood.stains.max, 30), `${cap.hits}번 맞혀 ${cap.stains}장`);
+    // 7) 30발 연사 한 판 (기획서 2-1): 나무 상자 10발, 군인 10발, 돌바닥 10발을 이어서. 탄피 30개, 구멍, 나무 조각, 피
+    await setup({ id: "target_02", place: { x: 5.6, y: 4.6, yaw: 180 }, player: { x: 4.4, y: 2.0, yaw: 0, pitch: 0 }, hp: 1e9, aim: [3.0, 3.4, 0.6] });
+    const spray30 = await E(async () => {
+      const h = window.__harness;
+      h.clearImpacts();
+      h.step(30);
+      await h.frame();
+      const programs0 = h.state().render.programs;
+      const t0 = h.state().tick;
+      let shots = 0, wood = 0, blood = 0, hitsOnSoldier = 0;
+      for (let i = 0; i < 260 && shots < 30; i++) {
+        if (shots < 10) h.aimAt([3.0, 3.4, 0.6]);
+        else if (shots < 20) h.aimPart("target_02", "body");
+        else h.aimAt([4.8, 3.2, 0]);
+        h.hold(["fire"], 1);
+        const ev = h.step(1);
+        h.probe(1); // 탄피는 화면 한 장을 잡을 때 배출구에서 내보낸다
+        shots += ev.filter((e) => e.type === "shot").length;
+        hitsOnSoldier += ev.filter((e) => e.type === "hit" && e.targetId === "target_02").length;
+        const ps = h.state().impacts.particles;
+        if (ps.some((q) => q.material === "wood" && q.type === "chip")) wood++;
+        if (ps.some((q) => q.material === "blood")) blood++;
+      }
+      h.step(1);
+      h.probe(1);
+      await h.frame();
+      const s = h.state();
+      return { programs: [programs0, s.render.programs], shots, shells: s.shotfx.live.length, holes: s.impacts.holes.map((x) => x.material), wood, blood, hitsOnSoldier, stains: s.impacts.stains.length, ticks: s.tick - t0 };
+    });
+    const holeKinds = [...new Set(spray30.holes)];
+    add("30발 연사 한 판: 탄피 30개, 나무 상자에 구멍과 나무 조각, 돌바닥에 구멍, 군인에게 피", spray30.shots === 30 && spray30.shells === 30 && holeKinds.includes("wood") && holeKinds.includes("stone") && spray30.wood > 0 && spray30.blood > 0 && spray30.hitsOnSoldier >= 5, `${spray30.shots}발 ${spray30.ticks}틱, 탄피 ${spray30.shells}, 구멍 ${spray30.holes.length}(${holeKinds.join(", ")}), 나무 조각 본 틱 ${spray30.wood}, 군인 맞음 ${spray30.hitsOnSoldier}, 피 본 틱 ${spray30.blood}, 핏자국 ${spray30.stains}`);
+    // 처음 그리는 효과가 게임 중에 셰이더를 만들면 그 장이 멈춘다 (main.js 의 warmUpShaders, harness/perf.mjs 에서 찾음)
+    add("쏘고 피, 구멍, 탄피, 불꽃을 그려도 셰이더 프로그램이 페이지를 연 때보다 늘지 않는다 (불러올 때 미리 만든다)", programsAtOpen !== null && spray30.programs[1] === programsAtOpen, `연 때 ${programsAtOpen}, 30발 연사 앞 ${spray30.programs[0]}, 뒤 ${spray30.programs[1]}`);
   } catch (e) {
     r.error = e.message;
   }
@@ -1687,15 +1731,23 @@ try {
   // VERIFY_ONLY=impacts,shotfx 처럼 주면 그 뒤쪽 단계만 돈다 (고치는 동안 빨리 보려고. 커밋 전 검사는 늘 전부 돈다)
   const only = process.env.VERIFY_ONLY?.split(",") ?? null;
   const want = (k) => !only || only.includes(k);
-  if (want("main")) await run(plain);
-  if (want("sway")) await checkSwayIsVisualOnly(browser);
-  if (want("kick")) await checkKick(browser);
-  if (want("shotfx")) await checkShotFx(browser);
-  if (want("impacts")) await checkImpacts(browser);
-  if (want("soldiers")) await checkSoldiers(browser);
+  const times = [];
+  const timed = async (name, fn) => {
+    const t0 = Date.now();
+    await fn();
+    times.push([name, `${Math.round((Date.now() - t0) / 1000)}초`]);
+  };
+  if (want("main")) await timed("main", () => run(plain));
+  if (want("sway") && !QUICK) await timed("sway", () => checkSwayIsVisualOnly(browser));
+  if (want("kick")) await timed("kick", () => checkKick(browser));
+  if (want("shotfx")) await timed("shotfx", () => checkShotFx(browser));
+  if (want("impacts")) await timed("impacts", () => checkImpacts(browser));
+  if (want("soldiers")) await timed("soldiers", () => checkSoldiers(browser));
   await browser.close();
   browser = null;
-  if (want("build")) await checkBuild();
+  if (want("build")) await timed("build", () => checkBuild());
+  console.log("\n" + table(["단계 묶음", "걸린 시간"], times));
+  if (QUICK) console.log("빠른 판(--quick): 흔들림은 화면에만(두 판 견주기), 150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기는 건너뛰었다. 편 마무리(npm run finish)에서 돈다.");
   pass = report() && !only;
 } catch (e) {
   console.error("검증을 끝까지 돌리지 못했다:", e.message);

@@ -30,6 +30,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
+  let maskSaved = null; // maskWorld 가 숨기기 전의 것
 
   control.beforeTick = (tick) => {
     for (const [name, until] of holds) {
@@ -128,6 +129,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         },
         targets: game.targets.map((t) => ({
           id: t.id,
+          team: t.team, // wolf 청랑, tiger 적호 (겉모습)
           x: t.x,
           y: t.y,
           yaw: deg(t.yaw),
@@ -432,6 +434,20 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 1인칭 손과 총을 그릴지. 사진 검사에서 손과 총이 화면 어디를 덮는지 재려고 끄고 켠다 (판정과는 상관없다)
     showViewmodel(on) {
       viewScene.visible = on;
+    },
+
+    // 세상을 숨기고 바탕을 한 가지 색(자홍)으로 칠한다. 손과 총이 화면을 덮은 넓이를 뒤 배경과 상관없이 재려고 둔다
+    // (harness/viewmodels.mjs). 끄면 처음대로.
+    maskWorld(on) {
+      if (on && !maskSaved) {
+        maskSaved = { background: scene.background, visible: scene.children.map((o) => o.visible) };
+        scene.children.forEach((o) => (o.visible = false));
+        scene.background = new THREE.Color(1, 0, 1);
+      } else if (!on && maskSaved) {
+        scene.children.forEach((o, i) => (o.visible = maskSaved.visible[i] ?? true));
+        scene.background = maskSaved.background;
+        maskSaved = null;
+      }
     },
 
     // 무기를 모두 처음 상태(탄창 가득, 퍼짐 최소, 확대 안 함)로 되돌리고, 시작 무기를 꺼낸 채로 든다
