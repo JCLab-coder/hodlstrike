@@ -28,6 +28,10 @@ export function createSway() {
     landTick: null,
     landStrength: 0,
     climb: 0, // 연사로 들린 정도 (발 수, 이어서 바뀐다)
+    shots: 0, // 지난 틱의 반동 발 수
+    peakShots: 0,
+    peakMag: 0, // 마지막 발 때의 발 수와 반동 크기 (놓으면 이것에 대한 몫만큼 내려온다)
+    lastShotTick: -Infinity,
     jitter: 0, // 연사로 좌우로 흔들린 각도 (도)
     prev: null, // 지난 틱에 읽은 값
     out: ZERO(),
@@ -65,11 +69,22 @@ export function stepSway(s, player, recoil, tick) {
     s.landStrength = clamp(-prev.vz / 6, 0.3, 1);
   }
 
-  // 연사: 반동의 발 수만큼 들리고, 발마다 좌우로 흔들린다. 다 돌아오면(발 수 0) 천천히 가라앉는다.
+  // 연사: 쏘는 동안은 반동의 발 수만큼 들리고, 발마다 좌우로 흔들린다. 놓으면 화면 반동(sim 의 recoil 어긋남)이
+  // 돌아오는 만큼 함께 내려온다 (마지막 발 때 반동 크기에 대한 지금 크기의 몫). 화면 반동이 다 돌아오면 총도 제자리다.
   const shots = recoil.shots;
-  const up = shots > s.climb;
-  s.climb += (shots - s.climb) * follow(up ? S.climbTicks : S.climbTicks * 4);
-  const j = shots > 0 ? shotNoise(shots) * S.jitter : 0;
+  const mag = Math.hypot(recoil.yaw, recoil.pitch);
+  if (shots > s.shots) {
+    s.peakShots = shots;
+    s.peakMag = mag;
+    s.lastShotTick = tick;
+  }
+  s.shots = shots;
+  // 들림의 끝(climbMax)에 닿았으면 끝을 기준으로 몫을 매긴다 (끝에 붙어 있다 늦게 내려오지 않게)
+  const peak = Math.min(s.peakShots, S.climbMax / S.climbPerShot);
+  const climbTarget = shots === 0 ? 0 : s.peakMag > 0 ? peak * Math.min(1, mag / s.peakMag) : shots;
+  s.climb += (climbTarget - s.climb) * follow(S.climbTicks);
+  const firing = shots > 0 && tick - s.lastShotTick < S.jitterHoldTicks;
+  const j = firing ? shotNoise(shots) * S.jitter : 0;
   s.jitter += (j - s.jitter) * follow(S.climbTicks);
 
   s.prev = { yaw: player.yaw, pitch: player.pitch, grounded: player.grounded, vz: player.vz };

@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { HEALTH, MOVE, PLAYER, SHOOTER, TARGET, VIEW } from "../client/src/config.js";
+import { HEALTH, MOVE, PLAYER, SHOOTER, SHOTFX, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
@@ -1144,6 +1144,153 @@ async function checkKick(browser) {
   results.push(r);
 }
 
+// 쏘는 순간 꾸밈 (view/shotfx.js, view/effects.js): 총구 불꽃, 탄피, 총구 연기, 개수 상한과 그리는 양.
+// 화면 한 장은 그리지 않고 probe 로 자리만 잡아 읽는다 (그리는 양만 실제로 그려 잰다).
+async function checkShotFx(browser) {
+  const r = { name: "쏘는 순간 꾸밈", checks: [], shots: [], consoleErrors: [], error: null };
+  const add = (label, ok, got) => r.checks.push({ label, ok: !!ok, got: String(got) });
+  const p = await browser.newPage({ viewport: VIEWPORT });
+  p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
+  try {
+    await openHarness(p, server.url);
+    const S = SHOTFX;
+    // 1) 소총 30발: 쏜 틱마다 불꽃(그림, 돌림), flash.ticks 뒤 꺼짐, 탄피 30개가 나와 바닥에 멈추고 소리, 연사 끝 연기, 잠깐 뒤 사라짐
+    const rifle = await p.evaluate((S) => {
+      const h = window.__harness;
+      h.setShooting(false);
+      h.resetWeapon();
+      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 });
+      h.step(60);
+      const t0 = h.state().tick;
+      const looks = [];
+      let maxPuffs = 0;
+      for (let i = 0; i < 260; i++) {
+        if (i < 190) h.hold(["fire"], 1);
+        const ev = h.step(1);
+        h.probe(1);
+        const fx = h.state().shotfx;
+        if (ev.some((e) => e.type === "shot")) looks.push(fx.flash);
+        maxPuffs = Math.max(maxPuffs, fx.puffs);
+      }
+      const ejected = h.state().shotfx.live.length; // 마지막 발 뒤 70틱: 처음 탄피도 아직 남아 있다
+      h.step(60); // 마지막 탄피가 굴러 멈추도록 (처음 것들은 멈춘 뒤 restTicks 가 지나 사라지기 시작한다)
+      const st = h.state();
+      const shellSounds = h.sounds(t0).filter((x) => x.name === "shell").length;
+      const live = st.shotfx.live;
+      h.step(S.shell.restTicks + S.shell.sinkTicks);
+      h.probe(1);
+      return { looks, shots: st.stats.shots, ejected, live, shellSounds, maxPuffs, after: h.state().shotfx.live.length, afterDrawn: h.state().shotfx.shells.rifle };
+    }, S);
+    const variants = new Set(rifle.looks.filter(Boolean).map((l) => l.variant));
+    const rots = new Set(rifle.looks.filter(Boolean).map((l) => l.rotation.toFixed(2)));
+    add("소총: 쏜 틱마다 총구 불꽃이 보인다", rifle.looks.length === 30 && rifle.looks.every(Boolean), `${rifle.looks.filter(Boolean).length}/${rifle.looks.length}`);
+    add("소총: 불꽃 그림과 돌림이 발마다 다르다 (그림 4가지 모두, 돌림 25가지 넘게)", variants.size === S.flash.variants && rots.size > 25, `그림 ${variants.size}, 돌림 ${rots.size}`);
+    add("소총: 30발에 탄피 30개가 나왔다", rifle.shots === 30 && rifle.ejected === 30, `${rifle.shots}발, 탄피 ${rifle.ejected}개`);
+    add("소총: 탄피가 모두 바닥(또는 상자 위)에 멈췄다", rifle.live.length > 0 && rifle.live.every((x) => x.resting), `남은 ${rifle.live.length}개 가운데 멈춤 ${rifle.live.filter((x) => x.resting).length}`);
+    add("소총: 탄피가 부딪치는 소리가 난다 (탄피마다 한 번 넘게, 세 번까지)", rifle.shellSounds >= 30 && rifle.shellSounds <= 90, `${rifle.shellSounds}번`);
+    add("소총: 연사 끝에 총구 연기", rifle.maxPuffs > 0, `${rifle.maxPuffs}덩이`);
+    add(`소총: 멈추고 ${(S.shell.restTicks + S.shell.sinkTicks) / 60}초 뒤 탄피가 사라진다`, rifle.after === 0 && rifle.afterDrawn === 0, `${rifle.after}개`);
+
+    // 2) 불꽃은 아주 짧게: 쏜 뒤 flash.ticks 틱부터는 꺼져 있다
+    const flashLen = await p.evaluate(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.step(30);
+      h.shoot();
+      h.step(1); // 쏜 틱이 돌았다. 그 뒤 네 틱을 240Hz 장으로
+      const seen = [];
+      for (let k = 0; k < 4; k++) {
+        for (const a of [0.25, 0.5, 0.75, 1]) {
+          h.probe(a);
+          seen.push(h.state().shotfx.flash !== null);
+        }
+        h.step(1);
+      }
+      return seen;
+    });
+    const lit = flashLen.filter(Boolean).length / 4;
+    add(`불꽃은 ${S.flash.ticks}틱(60Hz ${S.flash.ticks}장) 안만 보인다`, lit > 0 && lit <= S.flash.ticks, `${lit}틱`);
+
+    // 3) 칼과 수류탄: 탄피와 불꽃이 없다
+    const melee = await p.evaluate(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.selectSlot(3);
+      h.step(40);
+      let flash = 0;
+      for (let i = 0; i < 3; i++) {
+        h.shoot();
+        h.step(1);
+        h.probe(1);
+        if (h.state().shotfx.flash) flash++;
+        h.step(30);
+      }
+      h.selectSlot(4);
+      h.step(40);
+      h.shoot();
+      h.step(70);
+      h.probe(1);
+      const st = h.state();
+      return { swings: h.events(0).filter((e) => e.type === "swing").length, throws: h.events(0).filter((e) => e.type === "throw").length, shells: st.shotfx.live.length, flash };
+    });
+    add("칼 휘두르기와 수류탄 던지기에는 탄피와 불꽃이 없다", melee.swings >= 3 && melee.throws >= 1 && melee.shells === 0 && melee.flash === 0, `휘두름 ${melee.swings}, 던짐 ${melee.throws}, 탄피 ${melee.shells}, 불꽃 ${melee.flash}`);
+
+    // 4) 저격총: 쏜 틱에는 탄피가 없고, 노리쇠를 여는 소리(boltOpen)가 난 틱에 하나
+    const sniper = await p.evaluate(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.selectSlot(1); // 소총을 든 채 1 → 저격총
+      h.step(80);
+      const t0 = h.state().tick;
+      h.shoot();
+      h.step(1);
+      const atShot = h.state().shotfx.live.length;
+      let appear = null;
+      for (let i = 0; i < 90 && appear === null; i++) {
+        h.step(1);
+        if (h.state().shotfx.live.length > 0) appear = h.state().tick - 1;
+      }
+      const bolt = h.sounds(t0).find((x) => x.name === "boltOpen");
+      return { id: h.state().weapon.id, atShot, appear, bolt: bolt?.tick ?? null, kind: h.state().shotfx.live[0]?.kind };
+    });
+    add("저격총: 쏜 틱에는 탄피가 없고 노리쇠를 여는 틱에 나온다", sniper.id === "sniper" && sniper.atShot === 0 && sniper.appear !== null && sniper.appear === sniper.bolt && sniper.kind === "sniper", `쏜 틱 ${sniper.atShot}개, 나온 틱 ${sniper.appear}, boltOpen ${sniper.bolt}`);
+
+    // 5) 오래 쏘기: 탄창 다섯 번(150발)을 쏘고 갈아도 탄피는 상한 안, 그리는 양과 올린 모양, 텍스처 수가 늘지 않는다
+    const long = await p.evaluate(async (S) => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: -20 });
+      h.step(60);
+      await h.frame();
+      const before = h.state().render;
+      let maxLive = 0;
+      const marks = [];
+      for (let mag = 0; mag < 5; mag++) {
+        for (let i = 0; i < 190; i++) {
+          h.hold(["fire"], 1);
+          h.step(1);
+          maxLive = Math.max(maxLive, h.state().shotfx.live.length);
+        }
+        await h.frame();
+        marks.push(h.state().render);
+        h.hold(["reload"], 1);
+        h.step(125);
+      }
+      return { before, marks, maxLive, shots: h.state().stats.shots };
+    }, S);
+    add(`오래 쏘기: ${long.shots}발 동안 탄피는 상한 ${S.shell.max}개 안`, long.shots >= 150 && long.maxLive <= S.shell.max, `가장 많을 때 ${long.maxLive}개`);
+    const calls = long.marks.map((m) => m.calls), geos = long.marks.map((m) => m.geometries), texs = long.marks.map((m) => m.textures);
+    add("오래 쏘기: 탄창마다 잰 그리기 호출이 늘지 않는다 (첫 탄창 뒤와 같거나 적다)", calls.slice(1).every((c) => c <= calls[0]), `${long.before.calls} → ${calls.join(", ")}`);
+    add("오래 쏘기: 올린 모양과 텍스처 수가 늘지 않는다", geos.every((g) => g === geos[0]) && texs.every((t) => t === texs[0]), `모양 ${geos.join(",")}, 텍스처 ${texs.join(",")}`);
+    r.long = long;
+  } catch (e) {
+    r.error = e.message;
+  }
+  await p.close();
+  r.pass = !r.error && r.checks.every((c) => c.ok) && r.consoleErrors.length === 0;
+  results.push(r);
+}
+
 // 배포 빌드를 임시 폴더에 만들어 하네스 코드가 빠졌는지 본다
 async function checkBuild() {
   const dir = mkdtempSync(join(tmpdir(), "hodlstrike-build-"));
@@ -1219,6 +1366,7 @@ try {
   await run(plain);
   await checkSwayIsVisualOnly(browser);
   await checkKick(browser);
+  await checkShotFx(browser);
   await browser.close();
   browser = null;
   await checkBuild();

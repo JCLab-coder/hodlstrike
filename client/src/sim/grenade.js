@@ -44,7 +44,7 @@ function sphereBox(p, r, b) {
 }
 
 // 면에 부딪쳤다: 밀어내고, 면에 수직인 속도는 restitution 만큼 뒤집고, 면을 따라가는 속도는 friction 만큼 남긴다
-function bounce(gr, n, depth) {
+function bounce(gr, n, depth, P) {
   gr.x += n[0] * depth;
   gr.y += n[1] * depth;
   gr.z += n[2] * depth;
@@ -53,40 +53,45 @@ function bounce(gr, n, depth) {
   const tx = gr.vx - vn * n[0];
   const ty = gr.vy - vn * n[1];
   const tz = gr.vz - vn * n[2];
-  gr.vx = tx * GRENADE.friction - vn * GRENADE.restitution * n[0];
-  gr.vy = ty * GRENADE.friction - vn * GRENADE.restitution * n[1];
-  gr.vz = tz * GRENADE.friction - vn * GRENADE.restitution * n[2];
+  gr.vx = tx * P.friction - vn * P.restitution * n[0];
+  gr.vy = ty * P.friction - vn * P.restitution * n[1];
+  gr.vz = tz * P.friction - vn * P.restitution * n[2];
   return -vn;
 }
 
 // 한 틱 날아간다. 한 조각에 maxStep 이하로 움직이게 틱을 쪼개고, 조각마다 정확한 포물선으로 옮긴다.
 // 튕긴 일 목록을 돌려준다: [{ speed: 부딪친 빠르기, floor: 바닥인지 }]
 export function stepGrenade(gr, boxes) {
+  return stepBall(gr, boxes, GRENADE);
+}
+
+// 공 하나를 한 틱 날린다 (수류탄과 화면의 탄피가 함께 쓴다). P: { radius, gravity, restitution, friction, restSpeed, maxStep }
+export function stepBall(gr, boxes, P) {
   if (gr.resting) return [];
   const bounces = [];
-  const speed = Math.hypot(gr.vx, gr.vy, gr.vz) + GRENADE.gravity * TICK_SECONDS;
-  const n = Math.max(1, Math.ceil((speed * TICK_SECONDS) / GRENADE.maxStep));
+  const speed = Math.hypot(gr.vx, gr.vy, gr.vz) + P.gravity * TICK_SECONDS;
+  const n = Math.max(1, Math.ceil((speed * TICK_SECONDS) / P.maxStep));
   const dt = TICK_SECONDS / n;
-  const r = GRENADE.radius;
+  const r = P.radius;
   for (let i = 0; i < n; i++) {
     gr.x += gr.vx * dt;
     gr.y += gr.vy * dt;
-    gr.z += gr.vz * dt - 0.5 * GRENADE.gravity * dt * dt;
-    gr.vz -= GRENADE.gravity * dt;
+    gr.z += gr.vz * dt - 0.5 * P.gravity * dt * dt;
+    gr.vz -= P.gravity * dt;
     for (const b of boxes) {
       const hit = sphereBox([gr.x, gr.y, gr.z], r, b);
       if (!hit) continue;
-      const v = bounce(gr, hit.n, hit.depth);
+      const v = bounce(gr, hit.n, hit.depth, P);
       if (v > 0) bounces.push({ speed: v, floor: hit.n[2] > 0.7 });
     }
     if (gr.z < r) {
-      const v = bounce(gr, [0, 0, 1], r - gr.z);
+      const v = bounce(gr, [0, 0, 1], r - gr.z, P);
       if (v > 0) bounces.push({ speed: v, floor: true });
     }
   }
   // 바닥(또는 상자 윗면)에 붙어 느려지면 멈춘다
-  const onGround = gr.z <= r + 1e-6 || boxes.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * GRENADE.maxStep], r, b));
-  if (onGround && Math.hypot(gr.vx, gr.vy, gr.vz) < GRENADE.restSpeed) {
+  const onGround = gr.z <= r + 1e-6 || boxes.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * P.maxStep], r, b));
+  if (onGround && Math.hypot(gr.vx, gr.vy, gr.vz) < P.restSpeed) {
     gr.vx = gr.vy = gr.vz = 0;
     gr.resting = true;
   }

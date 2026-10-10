@@ -139,6 +139,52 @@ export const VIEWMODEL = {
     climbBack: 0.003, // 한 발마다 뒤로 밀리는 거리
     climbBackMax: 0.015,
     jitter: 0.35, // 연사할 때 발마다 좌우로 흔들리는 각도의 끝 (도, 발 수로 정해지는 값)
-    climbTicks: 3, // 올라가는 쪽 시간 상수 (돌아오는 쪽은 4배)
+    climbTicks: 3, // 들린 정도가 따라가는 시간 상수. 놓으면 화면 반동이 돌아오는 몫만큼 함께 내려온다
+    jitterHoldTicks: 12, // 마지막 발 뒤 이 틱까지 좌우 흔들림을 붙잡고, 그 뒤로 가라앉는다
+  },
+};
+
+// 쏘는 순간 꾸밈: 총구 불꽃, 탄피, 총구 연기 (계산은 client/src/view/shotfx.js, 그리기는 view/effects.js).
+// 화면에만 있고 판정과 상관없다. 시간은 틱(게임 시계). 그림과 탄피 모델은 blender/effects_v1.py 가 만든다.
+export const SHOTFX = {
+  flash: {
+    ticks: 2, // 총구 불꽃이 보이는 시간 (60Hz 두 장). 그동안 70% 크기로 줄고 옅어진다
+    variants: 4, // assets/fx/muzzle_0~3.png 가운데 발마다 하나
+    size: { rifle: 0.42, pistol: 0.28, sniper: 0.5 }, // 1인칭 장면에서 한 변 (m)
+    ahead: 0.3, // 불꽃 가운데를 총구에서 한 변의 이만큼 앞에 둔다
+    sizeJitter: 0.15, // 발마다 크기를 ±15%
+  },
+  shell: {
+    max: 40, // 동시에 있는 탄피의 상한. 넘으면 가장 오래된 것부터 지운다 (오래 쏴도 그리는 양이 늘지 않게)
+    restTicks: ticks(3), // 바닥에 멈춘 뒤 남는 시간
+    sinkTicks: ticks(0.4), // 그 뒤 바닥으로 가라앉아 사라지는 시간
+    // 튕김 (sim/grenade.js 의 stepBall 에 넘긴다). 중력은 게임(20)보다 약하게 해 화면 안에서 포물선이 보이게 한다
+    radius: 0.006,
+    gravity: 12,
+    restitution: 0.45,
+    friction: 0.6,
+    restSpeed: 0.35,
+    maxStep: 0.03,
+    // 배출구: 총 좌표 (m, three.js: +x 오른쪽, +y 위, +z 뒤). 1인칭 묶음의 총 자리에서 세상으로 옮긴다
+    port: { rifle: [0.026, 0.088, -0.11], pistol: [0.014, 0.092, -0.045], sniper: [0.022, 0.104, 0.02] },
+    // 나가는 방향 (총 좌표, 위로 튀며 오른쪽으로)과 빠르기 (m/s, 발마다 ±jitter)
+    dir: [0.4, 1, 0.1],
+    speed: { rifle: 2.3, pistol: 1.9, sniper: 1.7 },
+    scale: 1.6, // 그리는 크기 배율. 실제 크기(소총 45mm)로는 2m 앞 바닥에서 10px 남짓이라 그 시절 게임처럼 키워 그린다
+    speedJitter: 0.2,
+    spin: 25, // 날아가며 도는 빠르기 (rad/s, 발마다 ±40%)
+    sound: { minSpeed: 0.6, bounces: 3 }, // 이 빠르기 넘게 부딪치면 소리, 탄피마다 처음 세 번까지
+    // 저격총은 쏜 뒤 노리쇠를 열 때(손 동작 소리 boltOpen) 나온다. 나머지는 쏜 틱에
+    ejectOnCue: { sniper: "boltOpen" },
+  },
+  smoke: {
+    minShots: 3, // 이 발 넘게 이어 쏘고 멈추면 총구에서 연기
+    puffs: 3,
+    ticks: ticks(1.0), // 한 덩이가 보이는 시간
+    max: 12, // 동시에 있는 덩이의 상한
+    rise: 0.25, // 올라가는 빠르기 (m/s)
+    size: [0.08, 0.3], // 처음과 끝 크기 (m)
+    opacity: 0.5,
+    color: 0x8a8a8a, // 그림(흰 회색)에 곱하는 색. 밝은 벽 앞에서도 보이게
   },
 };

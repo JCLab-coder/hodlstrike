@@ -21,7 +21,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway, probeView }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, renderInfo }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -97,6 +97,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
         // 그려진 화면: 세로 시야각(도), 마우스 감도 배율(조준경으로 확대하면 준다),
         // 카메라가 실제로 보는 yaw, pitch(도, 마우스 시점 + 반동). 화면을 그린 뒤(frame) 읽는다.
+        // 쏘는 순간 꾸밈: 보이는 불꽃(그림, 돌림, 크기), 종류마다 탄피 수, 연기 수, 꾸밈 물체 수 (그린 뒤 읽는다),
+        // 그리고 계산 쪽 탄피(자리, 멈췄는지)와 연사 (view/shotfx.js, view/effects.js)
+        shotfx: { ...shotfx(), live: control.shotFx.shells.map((x) => ({ kind: x.kind, at: [x.x, x.y, x.z].map((v) => +v.toFixed(4)), resting: x.resting, bounces: x.bounces })), burst: { ...control.shotFx.burst } },
+        render: renderInfo(), // 지난 화면 한 장을 그린 양 (그리기 호출, 삼각형, 올린 모양과 텍스처 수)
         sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
         // kick: 시점 반동 가운데 화면에 아직 덜 그린 양(도, 0 이하). 멈춘 채 그린 화면(지금 틱) 기준 (view/viewkick.js)
@@ -346,6 +350,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       game.blind = null;
       Object.assign(prev, { recoilYaw: 0, recoilPitch: 0 });
       if (control.viewKick) control.viewKick.kicks.length = 0; // 화면에 나눠 그리던 반동도
+      if (control.shotFx) Object.assign(control.shotFx, { shells: [], puffs: [], burst: { weapon: null, shots: 0, lastTick: -Infinity } }); // 탄피와 연기도
     },
   };
 

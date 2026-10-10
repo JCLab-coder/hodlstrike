@@ -16,13 +16,21 @@ import fragUrl from "../../assets/frag_v1.glb?url";
 import flashUrl from "../../assets/flash_v1.glb?url";
 import smokeUrl from "../../assets/smoke_v1.glb?url";
 import armsUrl from "../../assets/arms_v1.glb?url";
+import shellRifleUrl from "../../assets/shell_rifle.glb?url";
+import shellPistolUrl from "../../assets/shell_pistol.glb?url";
+import shellSniperUrl from "../../assets/shell_sniper.glb?url";
+import muzzle0Url from "../../assets/fx/muzzle_0.png?url";
+import muzzle1Url from "../../assets/fx/muzzle_1.png?url";
+import muzzle2Url from "../../assets/fx/muzzle_2.png?url";
+import muzzle3Url from "../../assets/fx/muzzle_3.png?url";
+import smokePuffUrl from "../../assets/fx/smoke_puff.png?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
 import { sounds, unlock as unlockAudio } from "./audio.js";
-import { createGame, stepGame } from "./sim/game.js";
+import { aimAngles, createGame, eyePosition, stepGame } from "./sim/game.js";
 import { flashWhite } from "./sim/grenade.js";
 import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
@@ -32,6 +40,7 @@ import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues }
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
 import { createTargetViews } from "./view/targets.js";
+import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
 const SUN_ELEVATION = 50;
@@ -78,6 +87,7 @@ let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 // ------------------------------------------------------------ 그리기 준비
 
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.info.autoReset = false;
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.6;
@@ -159,6 +169,8 @@ const vm = createViewmodelState(); // 1인칭 손 동작을 고르는 데 쓰는
 const sway = createSway(); // 몸을 따라 움직이는 손과 총의 흔들림 (화면에만)
 const viewKick = createViewKick(); // 화면에만 나눠 그리는 시점 반동
 control.viewKick = viewKick; // 하네스가 무기를 되돌릴 때 비운다
+const shotFx = createShotFx(); // 쏘는 순간 꾸밈: 탄피, 총구 연기 (화면에만)
+control.shotFx = shotFx;
 let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
@@ -170,6 +182,17 @@ async function loadAssets() {
   const [map, arms, ...guns] = await Promise.all(
     [mapUrl, armsUrl, ...WEAPON_ORDER.map((id) => WEAPON_MODELS[id].url)].map((u) => loader.loadAsync(u)),
   );
+  // 쏘는 순간 꾸밈의 재료 (blender/effects_v1.py)
+  const textures = new THREE.TextureLoader();
+  const loadTex = async (u) => {
+    const t = await textures.loadAsync(u);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const [shellRifle, shellPistol, shellSniper, ...fxTex] = await Promise.all([
+    ...[shellRifleUrl, shellPistolUrl, shellSniperUrl].map((u) => loader.loadAsync(u)),
+    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl].map(loadTex),
+  ]);
 
   map.scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -192,8 +215,14 @@ async function loadAssets() {
     if (weaponDef(id).kind === "grenade") thrown[id] = root;
   });
   viewmodels = createViewmodels(viewScene, arms, gunsById, rootNames);
-  const views = Object.fromEntries(Object.entries(viewmodels.views).map(([id, v]) => [id, v.view]));
-  effects = createEffects(scene, views);
+  effects = createEffects({
+    scene,
+    views: viewmodels.views,
+    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4] },
+    shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper },
+    worldCamera: camera,
+    viewCamera,
+  });
   grenadeViews = createGrenadeViews(scene, thrown);
 }
 
@@ -360,7 +389,20 @@ function runTick() {
   input.cycleGrenadeQueued = false;
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
-  for (const cue of soundCues(vm, game.weapon, tick, viewmodels.anim.sounds)) sounds[cue]?.();
+  const cues = soundCues(vm, game.weapon, tick, viewmodels.anim.sounds);
+  for (const cue of cues) sounds[cue]?.();
+  // 쏘는 순간 꾸밈 (화면에만): 탄피를 내보내고, 연사가 끝났으면 총구 연기, 탄피를 한 틱 날리고 부딪친 소리
+  const eye = eyePosition(player);
+  const aim = aimAngles(game);
+  for (const id of noteShotFx(shotFx, events, cues, game.weapon.id, tick)) {
+    const e = effects.ejectFrom(id, eye, aim, [player.vx, player.vy, player.vz], shellVelocity, tick);
+    if (e) ejectShell(shotFx, { kind: id, ...e, tick });
+  }
+  if (burstEnded(shotFx, tick)) {
+    const at = effects.muzzleWorld(shotFx.burst.weapon, eye, aim);
+    if (at) puffSmoke(shotFx, at, tick);
+  }
+  for (const hit of stepShotFx(shotFx, game.boxes, tick)) sounds.shell(hit.kind, hit.speed);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
   noteViewKick(viewKick, recoilBefore, game.recoil, tick);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
@@ -379,6 +421,7 @@ function frame(nowMs) {
   }
   placeView(alpha);
 
+  renderer.info.reset(); // 세상과 1인칭 두 번 그린 것을 합쳐 센다 (하네스가 그리는 양을 잰다)
   renderer.clear();
   renderer.render(scene, camera);
   renderer.clearDepth();
@@ -414,7 +457,7 @@ function placeView(alpha) {
   updateTargets(tickNow);
   grenadeViews.update(tickNow, game);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
-  effects.update(tickNow, game.weapon);
+  effects.update(tickNow, game.weapon, alpha, shotFx);
   updateHud(tickNow);
 }
 
@@ -425,7 +468,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }) }),
       );
     }
   })

@@ -35,7 +35,7 @@ async function scene(name, n, plan) {
       if (plan.shootEvery && i % plan.shootEvery === 0 && i < (plan.shootUntil ?? n)) h.shoot();
       h.step(1);
       const s = h.state();
-      rows.push({ i, sway: s.sway, grounded: s.player.grounded, speed: Math.hypot(s.player.vx, s.player.vy), shots: s.recoil?.shots });
+      rows.push({ i, sway: s.sway, grounded: s.player.grounded, speed: Math.hypot(s.player.vx, s.player.vy), shots: s.recoil?.shots, recoil: Math.hypot(s.recoil.yaw, s.recoil.pitch) });
     }
     return rows;
   }, { n, plan });
@@ -102,9 +102,11 @@ try {
   const spray = await scene("연사", 450, { place: east, keys: 'i < 190 ? ["fire"] : []' });
   put("연사 30발", "총구가 들린 끝", dg(Math.max(...rot(spray.slice(0, 190), 0))), Math.max(...rot(spray.slice(0, 190), 0)));
   put("연사 30발", "좌우 흔들림 폭", dg(rng(rot(spray.slice(20, 190), 1))), rng(rot(spray.slice(20, 190), 1)));
-  // 반동이 다 돌아와(발 수 0) 시점이 제자리에 온 뒤 가라앉는다
+  // 놓으면 화면 반동이 돌아오는 몫만큼 함께 내려온다
   const down = spray.findIndex((r) => r.i >= 190 && r.sway.rot[0] < 0.5) - 190;
   put("연사 30발", "놓고 앞 들기 0.5도 아래까지", `${down}틱 (${(down / 60).toFixed(2)}초)`, down);
+  const recoilBack = spray.findIndex((r) => r.i >= 190 && r.recoil === 0) - 190;
+  put("연사 30발", "놓고 화면 반동이 다 돌아오기까지", `${recoilBack}틱 (${(recoilBack / 60).toFixed(2)}초)`, recoilBack);
   put("연사 30발", "놓고 260틱 뒤 앞 들기", dg(spray.at(-1).sway.rot[0]), spray.at(-1).sway.rot[0]);
 
   // 저격총 조준경: 손과 총을 숨긴다

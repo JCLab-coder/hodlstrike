@@ -127,3 +127,24 @@ test("그릴 때는 두 틱 사이를 잇는다", () => {
   const m = swayAt(s, 0.5);
   assert.deepEqual({ pos: m.pos, rot: m.rot }, { pos: [0.005, 0.01, 0], rot: [0.5, 1, 1.5] });
 });
+
+test("연사를 놓으면 화면 반동이 돌아오는 몫만큼 총도 함께 내려오고, 반동이 다 돌아오면 곧 제자리다", () => {
+  const g = createGame(plan, 1);
+  const s = createSway();
+  const rows = [];
+  for (let i = 0; i < 420; i++) {
+    const tick = g.tick;
+    stepGame(g, { yaw: 0, pitch: 0, fire: i < 190 }); // 30발
+    const o = stepSway(s, g.player, g.recoil, tick);
+    rows.push({ i, mag: Math.hypot(g.recoil.yaw, g.recoil.pitch), climb: Math.min(S.climbMax, s.climb * S.climbPerShot) });
+  }
+  const release = rows.findLast((r) => r.i < 190);
+  assert.ok(release.climb > S.climbMax * 0.9, `30발이면 끝까지 ${release.climb}`);
+  const half = rows.find((r) => r.i > release.i && r.mag <= release.mag * 0.5);
+  assert.ok(half, "반동이 반으로 줄어드는 때가 있다");
+  // 반동이 반 남았을 때 총의 들림도 반 근처 (따라가는 시간 상수 climbTicks 만큼 늦을 수 있다)
+  assert.ok(half.climb <= release.climb * 0.62 && half.climb >= release.climb * 0.4, `반동 50% 일 때 들림 ${(half.climb / release.climb).toFixed(2)}`);
+  const zero = rows.find((r) => r.i > release.i && r.mag === 0);
+  const after = rows[zero.i + S.climbTicks * 3];
+  assert.ok(after.climb < 0.1, `반동이 다 돌아오고 ${S.climbTicks * 3}틱 뒤 들림 ${after.climb}`);
+});
