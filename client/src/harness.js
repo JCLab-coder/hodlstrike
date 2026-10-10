@@ -20,7 +20,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -96,6 +96,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
         // 그려진 화면: 세로 시야각(도), 마우스 감도 배율(조준경으로 확대하면 준다),
         // 카메라가 실제로 보는 yaw, pitch(도, 마우스 시점 + 반동). 화면을 그린 뒤(frame) 읽는다.
+        sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
         view: { fov: camera.fov, viewmodelFov: viewCamera.fov, sensitivityScale: input.sensitivityScale, yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x) },
         stats: { ...game.stats },
@@ -299,6 +300,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         }
         if (helmet !== undefined) t.helmet = helmet;
       }
+    },
+
+    // 손과 총의 흔들림을 켜고 끈다 (화면에만 있는 것을 증명하려고 켠 판과 끈 판을 대 본다)
+    setSway(on) {
+      control.swayOff = !on;
     },
 
     // 1인칭 손과 총을 그릴지. 사진 검사에서 손과 총이 화면 어디를 덮는지 재려고 끄고 켠다 (판정과는 상관없다)

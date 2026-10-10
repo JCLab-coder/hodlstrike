@@ -29,6 +29,7 @@ import { createGrenadeViews } from "./view/grenades.js";
 import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
+import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createTargetViews } from "./view/targets.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
@@ -154,6 +155,7 @@ const input = createInput(canvas, player.yaw, (locked) => {
 let effects = null;
 let viewmodels = null;
 const vm = createViewmodelState(); // 1인칭 손 동작을 고르는 데 쓰는 마지막 일들
+const sway = createSway(); // 몸을 따라 움직이는 손과 총의 흔들림 (화면에만)
 let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
@@ -355,6 +357,8 @@ function runTick() {
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
   for (const cue of soundCues(vm, game.weapon, tick, viewmodels.anim.sounds)) sounds[cue]?.();
+  // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
+  stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);
 }
 
@@ -388,7 +392,7 @@ function frame(nowMs) {
 
   updateTargets(tickNow);
   grenadeViews.update(tickNow, game);
-  viewmodels.update(vm, game.weapon, tickNow);
+  viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon);
   updateHud(tickNow);
 
@@ -407,7 +411,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1) }),
       );
     }
   })

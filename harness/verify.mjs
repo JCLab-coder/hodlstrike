@@ -1053,6 +1053,78 @@ async function run(plainPage) {
   });
 }
 
+// 흔들림은 화면에만: 같은 시드로 새 페이지를 둘 열어, 하나는 흔들림을 켜고 하나는 끄고 같은 입력을 준다.
+// 걸으며 시점 돌리기, 쏘기, 점프, 앉아 걷기, 연사. 틈틈이 화면을 그려 흔들림이 실제로 그려지게 한다.
+// 탄이 맞은 자리와 맞은 것, 카메라가 보는 각도, 반동, 플레이어 자리가 소수점까지 같아야 한다.
+async function checkSwayIsVisualOnly(browser) {
+  const r = { name: "흔들림은 화면에만 (켠 판과 끈 판)", checks: [], shots: [], consoleErrors: [], error: null };
+  const play = async (on) => {
+    const p = await browser.newPage({ viewport: VIEWPORT });
+    p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
+    await openHarness(p, server.url);
+    const out = await p.evaluate(async (on) => {
+      const h = window.__harness;
+      h.setShooting(false);
+      h.setSway(on);
+      h.placePlayer({ x: 3, y: 2, yaw: 0, pitch: 0 });
+      // 페이지를 열고 시계를 멈추기까지 흐른 틱은 판마다 다르다. 일의 틱은 이 틱에서부터 센다
+      const t0 = h.state().tick;
+      const swayMax = { pos: 0, rot: 0 };
+      const look = { yaw: 0, pitch: 0 };
+      const frame = async () => {
+        await h.frame();
+        const sw = h.state().viewmodel?.sway ?? { pos: [0, 0, 0], rot: [0, 0, 0] };
+        swayMax.pos = Math.max(swayMax.pos, ...sw.pos.map(Math.abs));
+        swayMax.rot = Math.max(swayMax.rot, ...sw.rot.map(Math.abs));
+      };
+      for (let i = 0; i < 240; i++) {
+        // target_01(마당 (1, 7)) 쪽을 보며 마우스로 좌우 ±4도, 위아래 ±2도씩 흔든다
+        const pl = h.state().player;
+        look.yaw = (Math.atan2(-(1 - pl.x), 7 - pl.y) * 180) / Math.PI + Math.sin(i / 9) * 4;
+        look.pitch = -3 + Math.sin(i / 20) * 2;
+        h.look(look.yaw, look.pitch);
+        const keys = ["forward"];
+        if (i > 140 && i < 190) keys.push("crouch");
+        if (i === 80) keys.push("jump");
+        if (i > 200) keys.push("fire");
+        h.hold(keys, 1);
+        if (i % 12 === 0 && i <= 200) h.shoot();
+        h.step(1);
+        if (i % 4 === 0) await frame();
+      }
+      const s = h.state();
+      const shots = h.events(0).filter((e) => e.type === "shot" || e.type === "hit").map((e) => ({ ...e, tick: e.tick - t0 }));
+      return {
+        swayMax,
+        shots,
+        end: { player: s.player, view: { fov: s.view.fov, yaw: s.view.yaw, pitch: s.view.pitch }, recoil: s.recoil, weapon: { ammo: s.weapon.ammo }, targets: s.targets.map((t) => [t.id, t.hp]) },
+      };
+    }, on);
+    await p.close();
+    return out;
+  };
+  try {
+    const on = await play(true);
+    const off = await play(false);
+    r.checks.push({ label: "켠 판은 흔들렸다", ok: on.swayMax.pos > 0.005 && on.swayMax.rot > 1, got: `옮김 ${on.swayMax.pos.toFixed(4)}m, 회전 ${on.swayMax.rot.toFixed(2)}도` });
+    r.checks.push({ label: "끈 판은 흔들리지 않았다", ok: off.swayMax.pos === 0 && off.swayMax.rot === 0, got: `옮김 ${off.swayMax.pos}, 회전 ${off.swayMax.rot}` });
+    r.checks.push({ label: "쏜 탄이 20발 넘고 과녁에 맞은 것도 있다", ok: on.shots.filter((e) => e.type === "shot").length >= 20 && on.shots.some((e) => e.type === "hit"), got: `${on.shots.filter((e) => e.type === "shot").length}발, 맞힘 ${on.shots.filter((e) => e.type === "hit").length}` });
+    r.checks.push({ label: "탄이 맞은 자리와 맞은 것이 소수점까지 같다", ok: JSON.stringify(on.shots) === JSON.stringify(off.shots), got: JSON.stringify(on.shots) === JSON.stringify(off.shots) ? "같다" : firstDiff(on.shots, off.shots) });
+    r.checks.push({ label: "카메라 각도, 반동, 플레이어 자리, 탄, 과녁 체력이 같다", ok: JSON.stringify(on.end) === JSON.stringify(off.end), got: `카메라 yaw ${on.end.view.yaw.toFixed(4)} / ${off.end.view.yaw.toFixed(4)}` });
+  } catch (e) {
+    r.error = e.message;
+  }
+  r.pass = !r.error && r.checks.every((c) => c.ok) && r.consoleErrors.length === 0;
+  results.push(r);
+}
+
+// 두 일 목록에서 처음 다른 자리 (실패할 때 무엇이 다른지 보인다)
+function firstDiff(a, b) {
+  if (a.length !== b.length) return `다르다: 개수 ${a.length} / ${b.length}`;
+  const k = a.findIndex((e, i) => JSON.stringify(e) !== JSON.stringify(b[i]));
+  return `다르다: ${k}번째 ${JSON.stringify(a[k])} / ${JSON.stringify(b[k])}`;
+}
+
 // 배포 빌드를 임시 폴더에 만들어 하네스 코드가 빠졌는지 본다
 async function checkBuild() {
   const dir = mkdtempSync(join(tmpdir(), "hodlstrike-build-"));
@@ -1126,6 +1198,7 @@ try {
   // 되쏘는 과녁은 그 과녁을 보는 단계에서만 켠다. 다른 단계가 맞아 쓰러지지 않게.
   await page.evaluate(() => window.__harness.setShooting(false));
   await run(plain);
+  await checkSwayIsVisualOnly(browser);
   await browser.close();
   browser = null;
   await checkBuild();

@@ -184,14 +184,30 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
     }
   }
 
+  const pivot = new THREE.Vector3();
+  const euler = new THREE.Euler(0, 0, 0, "YXZ");
+  const deg = THREE.MathUtils.degToRad;
+  function applySway(v, id, sway) {
+    const grip = anim.holdPoints[id]?.[`grip_r_${id}`] ?? [0, 0, 0];
+    pivot.fromArray(grip);
+    const s = sway ?? { pos: [0, 0, 0], rot: [0, 0, 0] };
+    euler.set(deg(s.rot[0]), deg(s.rot[1]), deg(s.rot[2]), "YXZ");
+    v.view.quaternion.setFromEuler(euler);
+    // 손잡이 둘레로 돌린다: 자리 = 옮김 + 손잡이 - 회전(손잡이)
+    v.view.position.copy(pivot).applyQuaternion(v.view.quaternion).negate().add(pivot).add(new THREE.Vector3().fromArray(s.pos));
+    v.sway = s;
+  }
+
   return {
     views,
     anim,
     // 매 화면마다: tick 은 소수점이 있는 게임 시계. 지금 든 무기만 보이고, 조준경으로 확대하면 숨긴다.
-    update(vm, w, tick) {
+    // sway 는 몸을 따라 움직이는 흔들림 { pos(m), rot(도) } (view/sway.js). 손이 쥔 손잡이를 축으로 묶음 전체를 옮기고 돌린다.
+    update(vm, w, tick, sway = null) {
       for (const [id, v] of Object.entries(views)) v.view.visible = id === w.id && !w.scoped;
       const v = views[w.id];
       if (!v) return null;
+      applySway(v, w.id, sway);
       const a = animationAt(vm, w, tick);
       pose(v, a);
       v.shown = a;
@@ -203,6 +219,7 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
       if (!v?.shown) return null;
       const moved = Object.fromEntries(Object.entries(v.parts).map(([k, p]) => [k, +p.node.position.distanceTo(p.rest).toFixed(4)]));
       const turned = Object.fromEntries(Object.entries(v.parts).map(([k, p]) => [k, +THREE.MathUtils.radToDeg(p.node.quaternion.angleTo(p.restQ)).toFixed(1)]));
+      // 손잡이와 총구 자리는 흔들림을 뺀 묶음 좌표로 (손 파일 자리와 대 본다)
       const world = (name) => {
         const o = v.item.getObjectByName(name);
         if (!o) return null;
@@ -212,7 +229,7 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
         return [+q.x.toFixed(4), +q.y.toFixed(4), +q.z.toFixed(4)];
       };
       const points = Object.fromEntries(Object.keys(anim.holdPoints[w.id] ?? {}).map((n) => [n, world(n)]));
-      return { ...v.shown, itemVisible: v.item.visible, moved, turned, points, expected: anim.holdPoints[w.id] ?? {} };
+      return { ...v.shown, visible: v.view.visible, itemVisible: v.item.visible, moved, turned, points, expected: anim.holdPoints[w.id] ?? {}, sway: v.sway };
     },
   };
 }
