@@ -20,7 +20,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel, sway, probeView }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -222,12 +222,25 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       return api.events(from);
     },
 
+    // 그리지 않고 화면 한 장의 자리만 잡아 잰다: 지난 틱과 지금 틱 사이 alpha(0~1)에서 카메라가 보는 각도(도)와
+    // 손과 총이 화면에 놓인 자리 (view/viewmodel.js 의 probeViewmodel). 멈춘 채 한 evaluate 안에서 차례로 부른다.
+    probe(alpha = 1) {
+      const vm = probeView(alpha);
+      const deg = (r) => (r * 180) / Math.PI;
+      return { tick: game.tick - 1 + alpha, view: { yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x), fov: camera.fov }, vm };
+    },
+
     // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
     frame() {
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     },
 
     // ---------------------------------------------------- 4) 장면 준비
+
+    // 지금 든 무기의 탄창에 든 탄 수를 바꾼다 (빈 탄창 장전을 바로 재 보려고)
+    setAmmo(n) {
+      game.weapon.ammo = n;
+    },
 
     // 플레이어를 자리와 방향에 둔다. 속도는 0 이 되고 누르던 것은 모두 뗀다.
     placePlayer({ x, y, z = 0, yaw = 0, pitch = 0 }) {

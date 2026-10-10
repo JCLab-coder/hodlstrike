@@ -371,6 +371,19 @@ function frame(nowMs) {
   } else {
     alpha = advanceClock(clock, nowMs, runTick);
   }
+  placeView(alpha);
+
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.clearDepth();
+  // 쓰러져 있는 동안은 손에 든 무기를 그리지 않는다
+  if (!game.health.dead) renderer.render(viewScene, viewCamera);
+  requestAnimationFrame(frame);
+}
+
+// 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
+// 하네스도 이것을 불러 그리지 않고 화면 한 장마다의 자리를 잰다 (harness/kick.mjs).
+function placeView(alpha) {
   const tickNow = game.tick - 1 + alpha;
 
   // 두 틱 사이를 이어 그려 부드럽게 보이게 한다
@@ -395,13 +408,6 @@ function frame(nowMs) {
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon);
   updateHud(tickNow);
-
-  renderer.clear();
-  renderer.render(scene, camera);
-  renderer.clearDepth();
-  // 쓰러져 있는 동안은 손에 든 무기를 그리지 않는다
-  if (!game.health.dead) renderer.render(viewScene, viewCamera);
-  requestAnimationFrame(frame);
 }
 
 loadAssets()
@@ -411,7 +417,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)) }),
       );
     }
   })

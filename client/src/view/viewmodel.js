@@ -213,6 +213,7 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
       v.shown = a;
       return a;
     },
+    probe: (w, camera) => probeViewmodel(views, anim, w, camera),
     // 하네스가 읽는 지금 모습: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 쉬는 자리에서 옮겨 간 거리 (m)와 돌아간 각도 (도)
     debug(w) {
       const v = views[w.id];
@@ -232,6 +233,36 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
       return { ...v.shown, visible: v.view.visible, itemVisible: v.item.visible, moved, turned, points, expected: anim.holdPoints[w.id] ?? {}, sway: v.sway };
     },
   };
+}
+
+// 하네스가 화면 한 장마다 재는 것: 손과 총이 화면에 그려진 자리. 손잡이, 총구, 왼손 잡는 곳, 노리쇠, 탄창, 두 손목과 손가락 뿌리는
+// 1인칭 카메라 좌표(m)와 화면 자리(가로 세로 -1~1), 총은 1인칭 카메라에서 본 방향(도: 앞 들기, 왼쪽 돌기, 기울기).
+export function probeViewmodel(views, anim, w, camera) {
+  const v = views[w.id];
+  if (!v?.shown) return null;
+  v.view.updateMatrixWorld(true);
+  camera.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(camera.matrixWorld).invert();
+  const at = (o) => {
+    const q = o.getWorldPosition(new THREE.Vector3());
+    const cam = q.clone().applyMatrix4(inv);
+    const ndc = q.clone().project(camera);
+    return { cam: cam.toArray().map((x) => +x.toFixed(5)), ndc: [+ndc.x.toFixed(5), +ndc.y.toFixed(5)] };
+  };
+  const points = {};
+  for (const n of Object.keys(anim.holdPoints[w.id] ?? {})) {
+    const o = v.item.getObjectByName(n);
+    if (o) points[n.replace(`_${w.id}`, "")] = at(o);
+  }
+  for (const [k, part] of Object.entries(v.parts)) if (k === "bolt" || k === "magazine") points[k] = at(part.node);
+  v.hands.traverse((o) => {
+    // 손 파일의 손목 hand.R, hand.L 과 가운뎃손가락 뿌리 palm.02.R, palm.02.L (불러올 때 이름의 점이 빠진다)
+    if (["handR", "handL", "palm02R", "palm02L"].includes(o.name)) points[o.name] = at(o);
+  });
+  const q = v.item.getWorldQuaternion(new THREE.Quaternion()).premultiply(new THREE.Quaternion().setFromRotationMatrix(inv));
+  const e = new THREE.Euler().setFromQuaternion(q, "YXZ");
+  const r = THREE.MathUtils.radToDeg;
+  return { action: v.shown.cur.name, progress: v.shown.cur.progress, weight: v.shown.weight, prev: v.shown.prev?.name ?? null, points, gunRot: [r(e.x), r(e.y), r(e.z)].map((x) => +x.toFixed(4)), visible: v.view.visible && v.item.visible };
 }
 
 function findRig(scene) {

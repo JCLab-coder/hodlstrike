@@ -24,6 +24,9 @@ HOLD = {"pos": (0, 0, 0), "rot": (0, 0, 0), "mag": 0, "bolt": 0, "trigger": 0, "
         "hide": False, "pin_hide": False, "R": "grip", "L": "grip"}
 
 # 쏘기와 빈 탄창 당김 (총마다 튀는 정도만 다르다)
+# 튀는 크기는 harness/kick.mjs 로 화면 한 장 사이 움직임을 재서 정했다 (docs/하네스.md '만들다 생긴 문제').
+# 2026-10-10 처음 값(소총 4도 2.5cm, 권총 9도 2cm 를 진행도 0.25 에, 저격총 7도 4cm 를 0.04 에)은 쏘는 순간
+# 한 장에 총 방향이 1.2~4.1도 바뀌어 '갑자기 너무 튄다' 는 판정을 받았다.
 def fire(kick_back, kick_up_deg, bolt=1.0, peak=0.2):
     return [
         {"t": 0},
@@ -130,7 +133,7 @@ def reload_pistol(empty):
 # 저격총 쏘기: 튀고 나서 오른손이 노리쇠를 들어 당겼다 밀고 내린 뒤 손잡이로 돌아온다 (1.5초 안에)
 SNIPER_FIRE = [
     {"t": 0},
-    {"t": 0.04, "pos": (0, -0.04, 0.015), "rot": (7, 0, 0), "trigger": 1},
+    {"t": 0.06, "pos": (0, -0.025, 0.009), "rot": (3.5, 0, 0), "trigger": 1},
     {"t": 0.16, "pos": (0, 0, 0), "rot": (0, 0, 0), "trigger": 0},
     {"t": 0.26, "R": "bolt"},
     {"t": 0.34, "bolt": 1, "R": "bolt"},
@@ -189,7 +192,7 @@ PISTOL_RELOAD_E, PISTOL_RELOAD_E_SOUNDS = reload_pistol(True)
 ACTIONS = {
     "rifle": {
         "draw": (draw_two_hands(0.28, 35, 25), 13, {}),
-        "fire": (fire(0.025, 4), 7, {}),
+        "fire": (fire(0.012, 1.5), 7, {}),
         "dry": (DRY, 9, {}),
         "reload": (RIFLE_RELOAD, 41, RIFLE_RELOAD_SOUNDS),
         "reloadEmpty": (RIFLE_RELOAD_E, 41, RIFLE_RELOAD_E_SOUNDS),
@@ -203,7 +206,7 @@ ACTIONS = {
     },
     "pistol": {
         "draw": (draw_two_hands(0.22, 40, 15), 11, {}),
-        "fire": (fire(0.02, 9, bolt=1.0, peak=0.25), 9, {}),
+        "fire": (fire(0.012, 3, bolt=1.0, peak=0.33), 10, {}),
         "dry": (DRY, 9, {}),
         "reload": (PISTOL_RELOAD, 33, PISTOL_RELOAD_SOUNDS),
         "reloadEmpty": (PISTOL_RELOAD_E, 33, PISTOL_RELOAD_E_SOUNDS),

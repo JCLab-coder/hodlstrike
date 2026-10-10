@@ -10,7 +10,8 @@
     "art": "node art.mjs",
     "viewmodels": "node viewmodels.mjs",
     "actions": "node actions.mjs",
-    "sway": "node sway.mjs"
+    "sway": "node sway.mjs",
+    "kick": "node kick.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

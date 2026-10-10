@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { HEALTH, MOVE, PLAYER, SHOOTER, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
+import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
 import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5199;
@@ -1125,6 +1126,24 @@ function firstDiff(a, b) {
   return `다르다: ${k}번째 ${JSON.stringify(a[k])} / ${JSON.stringify(b[k])}`;
 }
 
+// 쏠 때 손과 총이 화면 한 장 사이에 움직이는 양이 상한(kicklib.mjs 의 KICK_LIMITS) 안인지: 소총 연사, 권총, 저격총.
+// 2026-10-10 '총을 쏠 때 갑자기 너무 튄다' 를 고친 뒤 다시 생기지 않게 넣었다 (docs/하네스.md '만들다 생긴 문제').
+async function checkKick(browser) {
+  const r = { name: "쏠 때 한 장 사이 움직임", checks: [], shots: [], consoleErrors: [], error: null };
+  const p = await browser.newPage({ viewport: VIEWPORT });
+  p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
+  try {
+    await openHarness(p, server.url);
+    for (const scene of KICK_SCENES) r.checks.push(...judgeKick(scene, (await measureKick(p, scene, true)).s));
+  } catch (e) {
+    r.error = e.message;
+  }
+  await p.close();
+  r.limits = KICK_LIMITS;
+  r.pass = !r.error && r.checks.every((c) => c.ok) && r.consoleErrors.length === 0;
+  results.push(r);
+}
+
 // 배포 빌드를 임시 폴더에 만들어 하네스 코드가 빠졌는지 본다
 async function checkBuild() {
   const dir = mkdtempSync(join(tmpdir(), "hodlstrike-build-"));
@@ -1199,6 +1218,7 @@ try {
   await page.evaluate(() => window.__harness.setShooting(false));
   await run(plain);
   await checkSwayIsVisualOnly(browser);
+  await checkKick(browser);
   await browser.close();
   browser = null;
   await checkBuild();
