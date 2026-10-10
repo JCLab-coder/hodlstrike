@@ -1,0 +1,38 @@
+// 시점 반동을 화면에만 몇 장에 나눠 그리기.
+// sim 의 반동(sim/recoil.js)은 쏜 틱에 그 발의 양만큼 한 번에 더해지고, 조준과 판정은 그 값을 그대로 쓴다.
+// 화면은 원래 두 틱 사이를 이어 그려 그 발의 반동이 한 틱(60Hz 에서 한 장)에 다 들어가 화면 전체가 확 들렸다.
+// 여기서는 그 발의 반동을 VIEW.kickTicks 틱에 걸쳐 처음엔 빠르게, 끝엔 천천히(ease-out) 더해 그린다.
+// 쏘지 않는 틱의 되돌아오기는 이미 틱마다 조금씩이라 그대로 이어 그린다.
+//
+// 조준점은 화면 가운데라, 나눠 그리는 동안(kickTicks 틱 안)만 조준점이 탄이 나갈 방향보다 덜 올라가 있다.
+// kickTicks 는 반동이 있는 무기의 가장 짧은 연사 간격 이하라(client/test/viewkick.test.js), 다음 탄이 나가는 틱에는
+// 늘 다 따라와 있어 쏜 탄은 조준점 그대로 나간다. 어긋남의 크기와 시간은 harness/kick.mjs 가 잰다.
+// 게임 시계로 흐른다: 쏜 틱과 그릴 때의 게임 시계(소수점 있는 틱)로만 계산한다.
+
+import { VIEW } from "../config.js";
+
+const easeOut = (x) => 1 - (1 - x) * (1 - x);
+
+export function createViewKick() {
+  return { kicks: [] }; // { tick, yaw, pitch }: 그 틱에 튄 반동 (라디안)
+}
+
+// 틱마다 sim 을 돌린 뒤: before, after 는 이 틱 전과 뒤의 반동 (sim 의 recoil, 읽기만 한다)
+export function noteViewKick(s, before, after, tick) {
+  if (after.shots > before.shots) s.kicks.push({ tick, yaw: after.yaw - before.yaw, pitch: after.pitch - before.pitch });
+  s.kicks = s.kicks.filter((k) => tick - k.tick <= VIEW.kickTicks);
+}
+
+// 그릴 때: tickNow(소수점 있는 게임 시계)에 두 틱 사이를 이은 반동에 더할 값 (라디안).
+// 틱 T 에 튄 반동은 이은 반동에 (tickNow - T) 만큼(한 틱에 다) 들어가 있다. 그것을 빼고 나눠 그린 만큼을 넣는다.
+export function viewKickOffset(s, tickNow) {
+  let yaw = 0, pitch = 0;
+  for (const k of s.kicks) {
+    const t = tickNow - k.tick;
+    if (t <= 0) continue;
+    const share = easeOut(Math.min(1, t / VIEW.kickTicks)) - Math.min(1, t);
+    yaw += k.yaw * share;
+    pitch += k.pitch * share;
+  }
+  return { yaw, pitch };
+}

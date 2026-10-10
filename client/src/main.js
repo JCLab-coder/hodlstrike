@@ -30,6 +30,7 @@ import { eyeHeight } from "./sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
 import { createSway, stepSway, swayAt } from "./view/sway.js";
+import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
 import { createTargetViews } from "./view/targets.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
@@ -156,6 +157,8 @@ let effects = null;
 let viewmodels = null;
 const vm = createViewmodelState(); // 1인칭 손 동작을 고르는 데 쓰는 마지막 일들
 const sway = createSway(); // 몸을 따라 움직이는 손과 총의 흔들림 (화면에만)
+const viewKick = createViewKick(); // 화면에만 나눠 그리는 시점 반동
+control.viewKick = viewKick; // 하네스가 무기를 되돌릴 때 비운다
 let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
@@ -339,6 +342,7 @@ function runTick() {
   prev.recoilYaw = game.recoil.yaw;
   prev.recoilPitch = game.recoil.pitch;
   const tick = game.tick;
+  const recoilBefore = { ...game.recoil };
   control.beforeTick?.(tick);
   const events = stepGame(game, {
     ...input,
@@ -357,6 +361,8 @@ function runTick() {
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
   for (const cue of soundCues(vm, game.weapon, tick, viewmodels.anim.sounds)) sounds[cue]?.();
+  // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
+  noteViewKick(viewKick, recoilBefore, game.recoil, tick);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
   stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);
@@ -394,8 +400,10 @@ function placeView(alpha) {
   const eye = game.health.dead ? DEAD_EYE_HEIGHT : prev.eye + (eyeHeight(player) - prev.eye) * alpha;
   camera.position.set(x, z + eye, -y);
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
-  const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha;
-  const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha;
+  // 쏜 발의 반동은 화면에만 VIEW.kickTicks 에 나눠 그린다 (view/viewkick.js). 조준과 판정은 sim 의 반동 그대로다.
+  const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow);
+  const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha + kickOff.yaw;
+  const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha + kickOff.pitch;
   camera.rotation.set(Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, input.pitch + rp)), input.yaw + ry, 0);
   updateZoom();
 

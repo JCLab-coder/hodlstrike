@@ -9,7 +9,8 @@ import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { flashWhite, smokeState } from "./sim/grenade.js";
 import { hitDirection, restoreHealth } from "./sim/health.js";
 import { createWeapon } from "./sim/weapon.js";
-import { burst } from "./sim/game.js";
+import { aimAngles, burst } from "./sim/game.js";
+import { viewKickOffset } from "./view/viewkick.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
 const rad = (d) => (d * Math.PI) / 180;
@@ -98,7 +99,8 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         // 카메라가 실제로 보는 yaw, pitch(도, 마우스 시점 + 반동). 화면을 그린 뒤(frame) 읽는다.
         sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
-        view: { fov: camera.fov, viewmodelFov: viewCamera.fov, sensitivityScale: input.sensitivityScale, yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x) },
+        // kick: 시점 반동 가운데 화면에 아직 덜 그린 양(도, 0 이하). 멈춘 채 그린 화면(지금 틱) 기준 (view/viewkick.js)
+        view: { fov: camera.fov, viewmodelFov: viewCamera.fov, sensitivityScale: input.sensitivityScale, yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x), kick: kickNow() },
         stats: { ...game.stats },
         // 반동으로 시점이 어긋난 각도(도, yaw 는 왼쪽이 +)와 이번 연사에서 튄 발 수
         recoil: { yaw: deg(game.recoil.yaw), pitch: deg(game.recoil.pitch), shots: game.recoil.shots },
@@ -222,12 +224,15 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       return api.events(from);
     },
 
-    // 그리지 않고 화면 한 장의 자리만 잡아 잰다: 지난 틱과 지금 틱 사이 alpha(0~1)에서 카메라가 보는 각도(도)와
+    // 그리지 않고 화면 한 장의 자리만 잡아 잰다: 지난 틱과 지금 틱 사이 alpha(0~1)에서 카메라가 보는 각도(도, 조준점이 가리키는 곳),
+    // 지금 쏘면 탄이 나갈 방향(도)과
     // 손과 총이 화면에 놓인 자리 (view/viewmodel.js 의 probeViewmodel). 멈춘 채 한 evaluate 안에서 차례로 부른다.
     probe(alpha = 1) {
       const vm = probeView(alpha);
       const deg = (r) => (r * 180) / Math.PI;
-      return { tick: game.tick - 1 + alpha, view: { yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x), fov: camera.fov }, vm };
+      // aim: 지금 쏘면 탄이 나갈 방향 (sim/game.js 의 aimAngles, 다음 틱에 쏘는 탄이 쓴다)
+      const aim = aimAngles(game);
+      return { tick: game.tick - 1 + alpha, view: { yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x), fov: camera.fov }, aim: { yaw: deg(aim.yaw), pitch: deg(aim.pitch) }, vm };
     },
 
     // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
@@ -236,6 +241,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     },
 
     // ---------------------------------------------------- 4) 장면 준비
+
+    // 시점 반동을 화면에 나눠 그릴지 (view/viewkick.js). 끄면 예전처럼 한 틱 사이에 다 그린다. 견줘 재려고 둔다
+    setViewKick(on) {
+      control.viewKickOff = !on;
+    },
 
     // 지금 든 무기의 탄창에 든 탄 수를 바꾼다 (빈 탄창 장전을 바로 재 보려고)
     setAmmo(n) {
@@ -335,8 +345,15 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       game.smokes.length = 0;
       game.blind = null;
       Object.assign(prev, { recoilYaw: 0, recoilPitch: 0 });
+      if (control.viewKick) control.viewKick.kicks.length = 0; // 화면에 나눠 그리던 반동도
     },
   };
+
+  function kickNow() {
+    if (control.viewKickOff || !control.viewKick) return { yaw: 0, pitch: 0 };
+    const k = viewKickOffset(control.viewKick, game.tick);
+    return { yaw: deg(k.yaw), pitch: deg(k.pitch) };
+  }
 
   window.__harness = api;
   return api;

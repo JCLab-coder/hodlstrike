@@ -6,6 +6,7 @@
 // 240Hz(한 틱에 네 장) 두 가지로 잰다. 240Hz 한 장 움직임이 60Hz 의 1/4 근처면 이어진 움직임이고, 1 에 가까우면
 // 그 사이에서 끊겨 툭 튄 것이다. 화면 밖(가장자리에서 10% 넘게 나간 곳)의 점은 보이지 않으므로 뺀다.
 
+import { VIEW } from "../client/src/config.js";
 import { VIEWPORT } from "./lib.mjs";
 
 // 쏘는 동안 화면 한 장(60Hz) 사이 움직임의 상한 (docs/화풍.md 3.1, docs/하네스.md '만들다 생긴 문제').
@@ -16,6 +17,11 @@ export const KICK_LIMITS = {
   shotDeg: 4, // 한 발에 총 방향이 쉬는 자세에서 가장 멀리 가는 각도 (전: 권총 8.8, 저격총 6.9)
   autoShotDeg: 2, // 연사 무기는 한 발에 (1초에 10번 되풀이된다) (전: 소총 2.9)
   jumpRatio: 0.5, // 240Hz 한 장 ÷ 60Hz 한 장 (8px 넘게 움직인 장만 본다). 넘으면 끊겨 툭 튄 것
+  // 시점(화면 전체). 2026-10-10 '화면 전체가 한 장에 확 들린다' 를 재서 정했다 (view/viewkick.js)
+  camDeg: 1.0, // 시점이 한 장에 움직이는 각도 (전: 저격총 2.87)
+  camShare: 0.5, // 한 발의 반동 가운데 한 장에 들어가는 몫 (전: 세 무기 모두 1)
+  shotOffDeg: 0.001, // 쏜 탄의 방향과 쏘기 직전 장의 조준점 사이 (판정과 조준이 그대로인지)
+  offAimTicks: VIEW.kickTicks, // 조준점이 탄 방향과 어긋난 채 이어지는 틱 (나눠 그리는 동안만)
 };
 
 const W = VIEWPORT.width, H = VIEWPORT.height;
@@ -36,15 +42,16 @@ export const REFERENCE = [
 ];
 
 // 한 장면을 sub 장/틱으로 잰다. sway: 흔들림을 켜는지
-export async function measure(page, scene, sub, sway) {
+export async function measure(page, scene, sub, sway, viewKick = true) {
   return page.evaluate(
-    ({ scene, sub, sway, planSrc }) => {
+    ({ scene, sub, sway, viewKick, planSrc }) => {
       const h = window.__harness;
       const plan = new Function("i", `return (${planSrc})(i)`);
       h.setShooting(false);
       h.resetWeapon();
       h.resetHealth();
       h.setSway(sway);
+      h.setViewKick(viewKick);
       h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 }); // 마당에서 북쪽을 본다
       if (scene.prepare) {
         h.selectSlot(scene.prepare);
@@ -59,18 +66,23 @@ export async function measure(page, scene, sub, sway) {
         h.step(1); // 무기가 바뀐 장은 다른 무기와 견주게 되므로 그다음 장부터 잰다
       }
       const frames = [{ ...h.probe(1), t: 0 }]; // 쏘기 전 (쉬는 자세)
+      const shots = [];
       for (let i = 0; i < scene.ticks; i++) {
         const p = plan(i);
         if (p === "hold") h.hold(["fire"], 1);
         if (p === "click") h.shoot();
         if (p === "reload") h.hold(["reload"], 1);
         if (p === "run") h.hold(["forward"], 1);
+        const before = frames.at(-1); // 이 틱에 쏘는 탄 직전에 보인 화면
+        const from = h.state().tick;
         h.step(1);
+        // 이 틱에 쏜 탄: 탄이 나간 방향과 직전 화면의 조준점(카메라) 사이
+        for (const e of h.events(from).filter((e) => e.type === "shot")) shots.push({ t: i, aim: e.aim, view: before.view });
         for (let k = 1; k <= sub; k++) frames.push({ ...h.probe(k / sub), t: i + k / sub }); // t: 장면 안에서 센 틱
       }
-      return frames;
+      return { frames, shots };
     },
-    { scene: { ...scene, plan: null }, sub, sway, planSrc: scene.plan.toString() },
+    { scene: { ...scene, plan: null }, sub, sway, viewKick, planSrc: scene.plan.toString() },
   );
 }
 
@@ -84,6 +96,7 @@ export async function photo(page, scene, tick, path) {
       h.resetWeapon();
       h.resetHealth();
       h.setSway(true);
+      h.setViewKick(true);
       h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 });
       if (scene.prepare) {
         h.selectSlot(scene.prepare);
@@ -103,13 +116,14 @@ export async function photo(page, scene, tick, path) {
   await page.screenshot({ path });
 }
 
+const wrapDeg = (a) => ((a + 540) % 360) - 180;
 const px = (a, b) => Math.hypot((a[0] - b[0]) * (W / 2), (a[1] - b[1]) * (H / 2));
 const angleDiff = (a, b) => Math.hypot(...a.map((v, i) => ((v - b[i] + 540) % 360) - 180));
 const POINTS = ["grip_r", "muzzle", "grip_l", "handR", "handL", "palm02R", "palm02L"]; // 손과 총 (상한을 건다)
 const PARTS = ["bolt", "magazine"]; // 부품 (총 안에서 움직인다. 따로 적기만 한다)
 
 // 앞 장과 이번 장 사이 움직임, 그리고 쏘기 전(첫 장)에서 벗어난 양
-export function deltas(frames) {
+export function deltas({ frames }) {
   const rest = frames[0];
   return frames.slice(1).map((f, k) => {
     const p = frames[k];
@@ -122,6 +136,12 @@ export function deltas(frames) {
     d.partPx = Math.max(0, ...PARTS.filter((n) => f.vm?.points[n] && p.vm?.points[n]).map((n) => px(f.vm.points[n].ndc, p.vm.points[n].ndc)));
     d.gunDeg = f.vm && p.vm ? angleDiff(f.vm.gunRot, p.vm.gunRot) : 0;
     d.camDeg = Math.hypot(f.view.yaw - p.view.yaw, f.view.pitch - p.view.pitch);
+    // 조준점(화면 가운데 = 카메라)과 지금 쏘면 탄이 나갈 방향의 어긋남 (도)
+    d.offAim = Math.hypot(wrapDeg(f.view.yaw - f.aim.yaw), f.view.pitch - f.aim.pitch);
+    // 탄이 나갈 방향이 이 장 사이에 바뀐 양 (쏜 틱이면 그 발의 반동)
+    d.viewPitch = f.view.pitch;
+    d.aimPitch = f.aim.pitch;
+    d.aimJump = Math.hypot(wrapDeg(f.aim.yaw - p.aim.yaw), f.aim.pitch - p.aim.pitch);
     d.offPx = f.vm?.points.muzzle && rest.vm?.points.muzzle ? px(f.vm.points.muzzle.ndc, rest.vm.points.muzzle.ndc) : 0;
     d.offDeg = f.vm && rest.vm ? angleDiff(f.vm.gunRot, rest.vm.gunRot) : 0;
     d.muzzleY = f.vm?.points.muzzle ? (-f.vm.points.muzzle.ndc[1] * H) / 2 + H / 2 : null;
@@ -130,7 +150,7 @@ export function deltas(frames) {
 }
 
 // 한 장면 결과 요약: 60Hz 한 장 사이 가장 큰 움직임과 그때의 동작, 240Hz 에서 같은 때의 움직임
-export function summarize(d60, d240) {
+export function summarize(d60, d240, shots = []) {
   const top = [...d60].sort((a, b) => b.pxMax - a.pxMax)[0];
   const topDeg = [...d60].sort((a, b) => b.gunDeg - a.gunDeg)[0];
   // 240Hz 에서 같은 틱 구간(top.tick-1 ~ top.tick) 안의 가장 큰 한 장
@@ -142,7 +162,20 @@ export function summarize(d60, d240) {
   const peak = first.reduce((a, b) => (b.offPx > a.offPx ? b : a), first[0]);
   const peakDeg = Math.max(...first.map((d) => d.offDeg));
   const part = Math.max(...d60.map((d) => d.partPx));
-  return { part, top, topDeg, top240, ratio: top.pxMax > 0 ? top240 / top.pxMax : 0, cam, peak: { px: peak.offPx, deg: peakDeg, tick: peak.tick } };
+  // 시점: 한 발 반동(탄이 나갈 방향이 한 장에 바뀐 가장 큰 양) 가운데 한 장에 화면이 따라 움직인 몫
+  const kickMax = Math.max(...d60.map((d) => d.aimJump));
+  const camShare = kickMax > 0 ? cam / kickMax : 0;
+  // 조준점과 탄이 나갈 방향의 어긋남: 240Hz 장마다 가장 큰 것, 0.01도 넘게 어긋난 채 이어진 가장 긴 시간(틱)
+  const offAimMax = Math.max(...d240.map((d) => d.offAim));
+  let run = 0, longest = 0;
+  for (const d of d240) {
+    run = d.offAim > 0.01 ? run + 1 : 0;
+    longest = Math.max(longest, run);
+  }
+  // 쏜 탄마다: 탄이 나간 방향과 쏘기 직전 화면의 조준점 사이
+  const shotOff = Math.max(0, ...shots.map((x) => Math.hypot(wrapDeg(x.view.yaw - x.aim.yaw), x.view.pitch - x.aim.pitch)));
+  const aim = { kickMax, camShare, offAimMax, offAimTicks: longest / 4, shotOff, shots: shots.length };
+  return { part, top, topDeg, top240, ratio: top.pxMax > 0 ? top240 / top.pxMax : 0, cam, aim, peak: { px: peak.offPx, deg: peakDeg, tick: peak.tick } };
 }
 
 export function svgChart(title, d60, d240, scale = null) {
@@ -165,6 +198,26 @@ ${line(d60, (d) => d.pxMax, "#000", 1.5)}
 }
 
 
+// 시점 그림: 쏜 뒤 ticks 틱 동안 화면 카메라 pitch(조준점이 가리키는 곳)와 탄이 나갈 pitch. 240Hz 장마다.
+// 두 판(나눔 끔, 켬)을 같은 눈금에.
+export function svgCamChart(title, runs, ticks = 14) {
+  const w = 900, h = 300, pad = 46;
+  const pick = (d240) => d240.filter((d) => d.tick <= ticks);
+  const all = runs.flatMap((r) => pick(r.d240).flatMap((d) => [d.viewPitch, d.aimPitch]));
+  const lo = Math.min(...all), hi = Math.max(...all) + 0.05;
+  const X = (t) => pad + (t / ticks) * (w - pad * 2);
+  const Y = (v) => h - pad - ((v - lo) / (hi - lo)) * (h - pad * 2);
+  const line = (ds, key, color, wdt, dash = "") => `<polyline fill="none" stroke="${color}" stroke-width="${wdt}" stroke-dasharray="${dash}" points="${ds.map((d) => `${X(d.tick).toFixed(1)},${Y(key(d)).toFixed(1)}`).join(" ")}"/>`;
+  const ticksX = Array.from({ length: ticks + 1 }, (_, i) => `<line x1="${X(i)}" x2="${X(i)}" y1="${pad}" y2="${h - pad}" stroke="#eee"/><text x="${X(i) - 3}" y="${h - pad + 14}">${i}</text>`).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" style="background:#fff;font:12px sans-serif">
+<text x="${pad}" y="18">${title}: 쏜 뒤 시점 pitch (도, 240Hz 장마다). 회색 점선 = 탄이 나갈 곳, 빨강 = 화면(나눔 끔, 고치기 전), 파랑 = 화면(나눔 켬)</text>
+${ticksX}
+${line(pick(runs[0].d240), (d) => d.aimPitch, "#888", 2, "5 3")}
+${runs.map((r, i) => line(pick(r.d240), (d) => d.viewPitch, ["#d33", "#26c"][i], 1.6)).join("")}
+<text x="4" y="${Y(hi) + 4}">${hi.toFixed(2)}</text><text x="4" y="${Y(lo)}">${lo.toFixed(2)}</text><text x="${w / 2}" y="${h - 8}">틱</text>
+</svg>`;
+}
+
 // 쏘는 장면 하나의 상한 검사: [{ label, ok, got }]
 export function judge(scene, s) {
   const t = s.top;
@@ -174,12 +227,17 @@ export function judge(scene, s) {
     { label: `${scene.name}: 총 방향이 한 장에 ${KICK_LIMITS.frameDeg}도 안`, ok: s.topDeg.gunDeg <= KICK_LIMITS.frameDeg, got: `${s.topDeg.gunDeg.toFixed(2)}도 (${s.topDeg.action} ${(s.topDeg.progress * 100).toFixed(0)}%)` },
     { label: `${scene.name}: 한 발에 총 방향 ${shotMax}도 안`, ok: s.peak.deg <= shotMax, got: `${s.peak.deg.toFixed(2)}도, 총구 ${s.peak.px.toFixed(0)}px` },
     { label: `${scene.name}: 끊겨 툭 튀지 않는다 (240Hz 한 장이 60Hz 의 ${KICK_LIMITS.jumpRatio} 배 안)`, ok: t.pxMax <= 8 || s.ratio <= KICK_LIMITS.jumpRatio, got: `${s.ratio.toFixed(2)}배` },
+    { label: `${scene.name}: 시점이 한 장에 ${KICK_LIMITS.camDeg}도 안`, ok: s.cam <= KICK_LIMITS.camDeg, got: `${s.cam.toFixed(2)}도` },
+    { label: `${scene.name}: 한 발의 시점 반동이 한 장에 ${KICK_LIMITS.camShare * 100}% 안`, ok: s.aim.camShare <= KICK_LIMITS.camShare, got: `${(s.aim.camShare * 100).toFixed(0)}% (반동 ${s.aim.kickMax.toFixed(2)}도)` },
+    { label: `${scene.name}: 쏜 탄이 직전 조준점 그대로 나간다 (${KICK_LIMITS.shotOffDeg}도 안)`, ok: s.aim.shots > 0 && s.aim.shotOff <= KICK_LIMITS.shotOffDeg, got: `${s.aim.shotOff.toFixed(5)}도, ${s.aim.shots}발` },
+    { label: `${scene.name}: 조준점이 어긋나는 것은 ${KICK_LIMITS.offAimTicks}틱 안`, ok: s.aim.offAimTicks <= KICK_LIMITS.offAimTicks, got: `${s.aim.offAimTicks.toFixed(2)}틱, 가장 크게 ${s.aim.offAimMax.toFixed(2)}도` },
   ];
 }
 
 // 장면 하나를 60Hz 와 240Hz 로 재서 요약까지
-export async function measureScene(page, scene, sway = true) {
-  const d60 = deltas(await measure(page, scene, 1, sway));
-  const d240 = deltas(await measure(page, scene, 4, sway));
-  return { s: summarize(d60, d240), d60, d240 };
+export async function measureScene(page, scene, sway = true, viewKick = true) {
+  const m60 = await measure(page, scene, 1, sway, viewKick);
+  const d60 = deltas(m60);
+  const d240 = deltas(await measure(page, scene, 4, sway, viewKick));
+  return { s: summarize(d60, d240, m60.shots), d60, d240, shots: m60.shots };
 }

@@ -289,12 +289,14 @@ for (const [key, title] of [["loose", "끌어내리지 않음"], ["pulled", "반
 // 화면의 시점이 실제로 튀었는지: 15발째 카메라 pitch = 마우스 pitch + 반동 pitch
 for (const [key, title] of [["loose", "끌어내리지 않음"], ["pulled", "반동을 끌어내림"]]) {
   const m = result[key].mid;
-  check(`${title}: ${MID}발째 화면 카메라 = 마우스 시점 + 반동`, Math.abs(m.view.pitch - (m.mouse.pitch + m.recoil.pitch)) < 1e-6 && Math.abs(m.view.yaw - (m.mouse.yaw + m.recoil.yaw) + (Math.round((m.view.yaw - m.mouse.yaw - m.recoil.yaw) / 360) * 360)) < 1e-6, `카메라 ${f2(m.view.pitch)}°, 마우스 ${f2(m.mouse.pitch)}° + 반동 ${f2(m.recoil.pitch)}°`);
+  // 방금 쏜 발의 반동은 화면에만 몇 장에 나눠 그리므로(view/viewkick.js) 아직 덜 그린 양(view.kick)을 더한다
+  const ky = m.view.kick.yaw, kp = m.view.kick.pitch;
+  check(`${title}: ${MID}발째 화면 카메라 = 마우스 시점 + 반동 + 아직 덜 그린 반동`, Math.abs(m.view.pitch - (m.mouse.pitch + m.recoil.pitch + kp)) < 1e-6 && Math.abs(m.view.yaw - (m.mouse.yaw + m.recoil.yaw + ky) + (Math.round((m.view.yaw - m.mouse.yaw - m.recoil.yaw - ky) / 360) * 360)) < 1e-6, `카메라 ${f2(m.view.pitch)}°, 마우스 ${f2(m.mouse.pitch)}° + 반동 ${f2(m.recoil.pitch)}° + 덜 그린 ${f2(kp)}°`);
 }
 check(`끌어내리지 않으면 ${MID}발째 화면이 위로 올라가 있다`, result.loose.mid.view.pitch > 5, `${f2(result.loose.mid.view.pitch)}°`);
 // 15발째를 막 쏜 틱이라 그 발의 반동(패턴 15번째 칸)만큼은 아직 끌어내리지 않았다
 const lastUp = deg(RIFLE.recoil.pattern[MID - 1][1]);
-check(`끌어내리면 ${MID}발째에도 화면이 제자리다 (방금 튄 한 칸 ${f2(lastUp)}° 안)`, Math.abs(result.pulled.mid.view.pitch - lastUp) < 1e-6 && result.pulled.mid.mouse.pitch < -5, `카메라 ${f2(result.pulled.mid.view.pitch)}°, 마우스 ${f2(result.pulled.mid.mouse.pitch)}°`);
+check(`끌어내리면 ${MID}발째에도 화면이 제자리다 (방금 튄 한 칸 ${f2(lastUp)}° 안)`, Math.abs(result.pulled.mid.view.pitch - (lastUp + result.pulled.mid.view.kick.pitch)) < 1e-6 && result.pulled.mid.view.pitch <= lastUp + 1e-6 && result.pulled.mid.mouse.pitch < -5, `카메라 ${f2(result.pulled.mid.view.pitch)}°, 마우스 ${f2(result.pulled.mid.mouse.pitch)}°`);
 
 const L = result.loose.stats;
 const P = result.pulled.stats;
