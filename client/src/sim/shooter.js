@@ -81,8 +81,8 @@ export function traceAtPlayer(boxes, playerBoxes, origin, dir) {
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };
   };
-  for (const b of boxes) consider(rayBox(origin, dir, b, SHOOTER.range), { kind: "world" });
-  consider(rayFloor(origin, dir, SHOOTER.range), { kind: "world" });
+  for (const b of boxes) consider(rayBox(origin, dir, b, SHOOTER.range), { kind: "world", material: b.material });
+  consider(rayFloor(origin, dir, SHOOTER.range), { kind: "world", material: boxes.floorMaterial });
   for (const { part, box } of playerBoxes) consider(rayBox(origin, dir, box, SHOOTER.range), { kind: "player", part });
   if (best) best.point = pointAt(origin, dir, best.dist);
   return best;

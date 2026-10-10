@@ -122,6 +122,33 @@ export const sounds = {
       burst({ at: 0.05, type: "bandpass", freq: 3500, q: 0.8, gain: 0.18, attack: 0.3, decay: 2.5 });
     }
   },
+  // 탄이 벽, 바닥, 상자, 문에 맞음: 재질마다 다른 소리 (dist: 귀에서 맞은 곳까지 m, 멀수록 작게).
+  // 돌과 회벽은 마른 '탁'과 부스러지는 소리, 나무는 속이 빈 낮은 '톡', 쇠는 높게 울리는 '깡'.
+  // 하네스가 이름으로 셀 수 있게 재질마다 따로 부른다 (impactStone, impactWood, impactMetal)
+  impact(material = "stone", dist = 5) {
+    const name = { stone: "impactStone", wood: "impactWood", metal: "impactMetal" }[material] ?? "impactStone";
+    sounds[name](dist);
+  },
+  impactStone(dist = 5) {
+    if (!ctx) return;
+    const g = Math.min(0.5, 1.4 / (1 + dist * 0.35));
+    burst({ type: "bandpass", freq: 2600, q: 0.9, gain: g, attack: 0.001, decay: 0.05 });
+    burst({ at: 0.01, type: "highpass", freq: 4000, gain: g * 0.35, attack: 0.004, decay: 0.12 }); // 부스러지는 '사르르'
+    thump({ from: 260, to: 120, gain: g * 0.4, decay: 0.05 });
+  },
+  impactWood(dist = 5) {
+    if (!ctx) return;
+    const g = Math.min(0.5, 1.4 / (1 + dist * 0.35));
+    burst({ type: "bandpass", freq: 900, q: 1.6, gain: g * 0.9, attack: 0.001, decay: 0.07 });
+    thump({ from: 330, to: 170, gain: g * 0.7, decay: 0.09 });
+  },
+  impactMetal(dist = 5) {
+    if (!ctx) return;
+    const g = Math.min(0.5, 1.4 / (1 + dist * 0.35));
+    click(0, 3200, g * 0.8);
+    tone({ at: 0.002, type: "triangle", freq: 2350 * (0.97 + Math.random() * 0.06), gain: g * 0.35, decay: 0.35 });
+    tone({ at: 0.002, type: "sine", freq: 3710, gain: g * 0.18, decay: 0.25 });
+  },
   // 탄피가 바닥이나 벽에 부딪침: 작고 높은 쇳소리 '팅'. 권총이 가장 높고 저격총이 가장 낮다. 세게 부딪칠수록 크게
   shell(kind = "rifle", speed = 1) {
     if (!ctx) return;

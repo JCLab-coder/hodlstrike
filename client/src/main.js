@@ -24,6 +24,9 @@ import muzzle1Url from "../../assets/fx/muzzle_1.png?url";
 import muzzle2Url from "../../assets/fx/muzzle_2.png?url";
 import muzzle3Url from "../../assets/fx/muzzle_3.png?url";
 import smokePuffUrl from "../../assets/fx/smoke_puff.png?url";
+import holeStoneUrl from "../../assets/fx/hole_stone.png?url";
+import holeWoodUrl from "../../assets/fx/hole_wood.png?url";
+import holeMetalUrl from "../../assets/fx/hole_metal.png?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
@@ -40,6 +43,7 @@ import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues }
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
 import { createTargetViews } from "./view/targets.js";
+import { addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
@@ -171,6 +175,8 @@ const viewKick = createViewKick(); // 화면에만 나눠 그리는 시점 반�
 control.viewKick = viewKick; // 하네스가 무기를 되돌릴 때 비운다
 const shotFx = createShotFx(); // 쏘는 순간 꾸밈: 탄피, 총구 연기 (화면에만)
 control.shotFx = shotFx;
+const impacts = createImpacts(); // 맞은 자리: 총알 구멍과 재질마다 튀는 것 (화면에만)
+control.impacts = impacts;
 let grenadeViews = null;
 const updateTargets = createTargetViews(scene, game.targets);
 
@@ -191,7 +197,7 @@ async function loadAssets() {
   };
   const [shellRifle, shellPistol, shellSniper, ...fxTex] = await Promise.all([
     ...[shellRifleUrl, shellPistolUrl, shellSniperUrl].map((u) => loader.loadAsync(u)),
-    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl].map(loadTex),
+    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl].map(loadTex),
   ]);
 
   map.scene.traverse((o) => {
@@ -218,12 +224,20 @@ async function loadAssets() {
   effects = createEffects({
     scene,
     views: viewmodels.views,
-    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4] },
+    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7] } },
     shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper },
     worldCamera: camera,
     viewCamera,
   });
   grenadeViews = createGrenadeViews(scene, thrown);
+}
+
+// 탄이 벽, 바닥, 상자, 문에 맞았다: 구멍과 튀는 것(view/impacts.js), 재질마다 맞은 소리 (멀수록 작게)
+function hitWorld(hit, tick) {
+  if (!hit || hit.kind !== "world") return;
+  const r = addImpact(impacts, hit, tick, game.boxes);
+  const eye = eyePosition(player);
+  sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]));
 }
 
 // sim 이 낸 일을 그림과 소리로 바꾼다
@@ -233,6 +247,7 @@ function handleEvent(ev, tick) {
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       effects.onShot(ev, tick);
       sounds.shot(ev.weapon);
+      hitWorld(ev.hit, tick);
       break;
     case "swing":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
@@ -253,7 +268,7 @@ function handleEvent(ev, tick) {
       sounds.burst(ev.weapon);
       break;
     case "enemyShot":
-      effects.addDecal(ev.hit);
+      hitWorld(ev.hit, tick);
       sounds.enemyShot();
       break;
     case "playerHit":
@@ -403,6 +418,7 @@ function runTick() {
     if (at) puffSmoke(shotFx, at, tick);
   }
   for (const hit of stepShotFx(shotFx, game.boxes, tick)) sounds.shell(hit.kind, hit.speed);
+  stepImpacts(impacts, tick);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
   noteViewKick(viewKick, recoilBefore, game.recoil, tick);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
@@ -457,7 +473,7 @@ function placeView(alpha) {
   updateTargets(tickNow);
   grenadeViews.update(tickNow, game);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
-  effects.update(tickNow, game.weapon, alpha, shotFx);
+  effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);
 }
 

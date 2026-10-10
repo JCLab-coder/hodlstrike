@@ -56,6 +56,23 @@ SURFACES = {
     "pavement": ("concrete_pavement", 1.8),
     "wood": ("wood_planks", 1.5),
 }
+# 쇠: 무기에 쓰는 CC0 쇠 텍스처(ambientCG Metal038, blender/weapons_v1.py 가 줄여 둔 것)를 그대로 쓴다. 칠한 회색 쇠
+METAL = {"diff": "steel_diff_512.jpg", "arm": "steel_arm_256.jpg", "nor": "steel_nor_gl_256.jpg", "tint": (0.62, 0.66, 0.66), "tile": 1.0}
+
+# 평면도의 겉 재질(maps/map_block.json 의 materials)을 그림 재질로. 담과 바닥의 돌은 모래벽과 바닥돌로 칠한다.
+# 같은 평면도를 읽는 충돌 상자(client/src/sim/collision.js)가 맞은 자리의 흔적과 소리에 같은 재질을 쓴다.
+SURFACE_OF = {
+    "wall": {"stone": "sand_wall", "wood": "wood", "metal": "metal"},
+    "floor": {"stone": "pavement", "wood": "wood", "metal": "metal"},
+    "crate": {"stone": "sand_wall", "wood": "wood", "metal": "metal"},
+    "door": {"stone": "sand_wall", "wood": "wood", "metal": "metal"},
+}
+MATERIAL_DEFAULTS = {"wall": "stone", "floor": "stone", "crate": "wood", "door": "metal"}
+
+
+def material_of(plan, kind, item=None):
+    defaults = {**MATERIAL_DEFAULTS, **plan.get("materials", {}).get("default", {})}
+    return (item or {}).get("material", defaults[kind])
 
 
 # ---------------------------------------------------------------- 정리
@@ -122,6 +139,45 @@ def make_surface_material(name, tex_id):
     nmap = nt.nodes.new("ShaderNodeNormalMap")
     nt.links.new(nor.outputs["Color"], nmap.inputs["Color"])
     nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    return mat
+
+
+def make_metal_material():
+    """이미 줄여 둔 쇠 텍스처(assets/textures/steel_*)로 칠한 쇠"""
+    mat = bpy.data.materials.new(PREFIX + "metal")
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.inputs["Metallic"].default_value = 0.6
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+
+    def tex(name, non_color):
+        img = bpy.data.images.load(project_path(TEX_DIR, name))
+        img.name = PREFIX + name
+        if non_color:
+            img.colorspace_settings.name = "Non-Color"
+        node = nt.nodes.new("ShaderNodeTexImage")
+        node.image = img
+        return node
+
+    diff = tex(METAL["diff"], False)
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MULTIPLY"
+    mix.inputs["Factor"].default_value = 1.0
+    mix.inputs["B"].default_value = (*METAL["tint"], 1.0)
+    nt.links.new(diff.outputs["Color"], mix.inputs["A"])
+    nt.links.new(mix.outputs["Result"], bsdf.inputs["Base Color"])
+    arm = tex(METAL["arm"], True)
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(arm.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nor = tex(METAL["nor"], True)
+    nmap = nt.nodes.new("ShaderNodeNormalMap")
+    nt.links.new(nor.outputs["Color"], nmap.inputs["Color"])
+    nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    mat["tile"] = METAL["tile"]
     return mat
 
 
@@ -366,10 +422,14 @@ def build():
         mats[name] = make_surface_material(name, tex_id)
         mats[name]["tile"] = tile
     mats["glass"] = make_glass_material()
+    mats["metal"] = make_metal_material()
 
-    wall_map = {"colormap": mats["sand_wall"], "glass": mats["glass"]}
-    ground_map = {"colormap": mats["pavement"]}
-    door_map = {"colormap": mats["wood"]}
+    def surface(kind, item=None):
+        return mats[SURFACE_OF[kind][material_of(plan, kind, item)]]
+
+    wall_map = {"colormap": surface("wall"), "glass": mats["glass"]}
+    ground_map = {"colormap": surface("floor")}
+    roof_map = {"colormap": mats["pavement"]}
 
     src = {
         "wall": import_piece("wall"),
@@ -398,7 +458,7 @@ def build():
                 walls.add_piece(src["doorway"], m, wall_map)
                 if door["kind"] == "closed":
                     leaf = m @ Matrix.Translation((0.0, DOOR_OPENING_CENTER, 0.0))
-                    door_leaves.add_piece(src["door"], leaf, door_map)
+                    door_leaves.add_piece(src["door"], leaf, {"colormap": surface("door", door)})
             elif row == rows - 1 and (x, y) in windows:
                 used_windows.add((x, y))
                 walls.add_piece(src["window"], m, wall_map)
@@ -421,7 +481,7 @@ def build():
     roofs = MeshBuilder("roofs")
     for building in plan["buildings"]:
         for x, y in cells(building["rect"], step):
-            roofs.add_piece(src["roof"], place(x, y, height), ground_map)
+            roofs.add_piece(src["roof"], place(x, y, height), roof_map)
 
     objects = [walls.finish(root), door_leaves.finish(root), floor.finish(root), roofs.finish(root)]
 
@@ -430,10 +490,11 @@ def build():
         b = MeshBuilder(crate["id"])
         s = crate["size"]
         x, y = crate["at"]
-        b.add_box((s, s, s), place(x, y, crate.get("z", 0.0) + s / 2, math.radians(crate.get("yaw", 0))), mats["wood"])
+        b.add_box((s, s, s), place(x, y, crate.get("z", 0.0) + s / 2, math.radians(crate.get("yaw", 0))), surface("crate", crate))
         obj = b.finish(root)
         obj["kind"] = "crate"
         obj["size"] = s
+        obj["material"] = material_of(plan, "crate", crate)
         objects.append(obj)
 
     markers = [add_marker(root, s, "spawn") for s in plan["spawns"]]

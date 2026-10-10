@@ -7,6 +7,11 @@
   "size": [20, 20],
   "module": 2,
   "wallHeight": 4.8,
+  "materials": {
+    "note": "맞은 자리의 흔적과 소리가 쓰는 겉 재질. 종류마다 기본값(default)을 쓰고, 담, 상자, 문 항목에 material 을 적으면 그것을 쓴다. 충돌 상자(client/src/sim/collision.js)와 맵 그림(blender/build_map_block.py)이 같은 값을 읽는다. 문은 닫힌 문의 문짝만이고 문틀은 그 담의 재질이다.",
+    "kinds": { "stone": "돌과 회벽 (모래벽, 바닥돌)", "wood": "나무", "metal": "쇠" },
+    "default": { "wall": "stone", "floor": "stone", "crate": "wood", "door": "metal" }
+  },
 
   "areas": [
     { "id": "yard", "name": "남서쪽 마당", "rect": [0, 0, 10, 8] },
@@ -62,7 +67,7 @@
 
   "crates": [
     { "id": "crate_01", "at": [3.0, 4.0], "size": 1.2, "yaw": 0 },
-    { "id": "crate_02", "at": [4.2, 4.3], "size": 0.8, "yaw": 10 },
+    { "id": "crate_02", "at": [4.2, 4.3], "size": 0.8, "yaw": 10, "material": "metal" },
     { "id": "crate_03", "at": [8.9, 6.9], "size": 1.2, "yaw": 0 },
     { "id": "crate_04", "at": [8.9, 6.9], "z": 1.2, "size": 0.8, "yaw": 25, "note": "crate_03 위에 쌓은 상자" },
     { "id": "crate_05", "at": [7.0, 12.4], "size": 0.8, "yaw": 0 },
@@ -70,7 +75,7 @@
     { "id": "crate_07", "at": [12.8, 18.2], "size": 0.8, "yaw": 15 },
     { "id": "crate_08", "at": [18.4, 12.2], "size": 1.2, "yaw": 0 }
   ],
-  "crateNote": "size 는 한 변 길이. 0.8m 상자는 점프로 올라설 수 있는 높이, 1.2m 상자는 몸을 숨기는 높이로 쓴다. z 가 없으면 바닥(0)에 놓는다.",
+  "crateNote": "size 는 한 변 길이. 0.8m 상자는 점프로 올라설 수 있는 높이, 1.2m 상자는 몸을 숨기는 높이로 쓴다. z 가 없으면 바닥(0)에 놓는다. material 이 없으면 나무 상자, metal 이면 쇠 상자다.",
 
   "spawns": [
     { "id": "spawn_player", "name": "시작 위치", "at": [2.0, 1.5], "yaw": 0 }

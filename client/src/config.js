@@ -188,3 +188,30 @@ export const SHOTFX = {
     color: 0x8a8a8a, // 그림(흰 회색)에 곱하는 색. 밝은 벽 앞에서도 보이게
   },
 };
+
+// 맞은 자리의 흔적: 총알 구멍과 재질마다 튀는 것 (계산은 client/src/view/impacts.js, 그리기는 view/effects.js).
+// 화면에만 있고 판정과 상관없다. 재질은 맞은 상자의 material (평면도 maps/*.json 의 materials). 시간은 틱.
+export const IMPACT = {
+  holes: {
+    max: 150, // 최근 구멍만 남긴다 (넘으면 가장 오래된 것부터 지운다). 재질이 달라도 합쳐서 센다
+    size: { stone: 0.07, wood: 0.065, metal: 0.05 }, // 한 변 (m)
+    lift: 0.002, // 면에서 이만큼 띄워 붙인다 (깜빡이지 않게. 깊이 정밀도는 20m 앞에서 0.5mm 쯤)
+  },
+  particles: {
+    max: 240, // 동시에 있는 튀는 것의 상한
+    dustMax: 16, // 그중 먼지 덩이의 상한
+    gravity: 12,
+  },
+  // 재질마다 튀는 것. ticks 는 보이는 시간 (모두 18틱 = 0.3초 안), speed 는 m/s, size 는 m
+  stone: {
+    dust: { count: 3, ticks: 18, size: [0.08, 0.3], speed: 0.5, color: 0x7c766c },
+    chips: { count: 6, ticks: 16, size: [0.01, 0.018], speed: [1.5, 3.2], color: [0.2, 0.19, 0.17] }, // 해 아래에서 회색으로 보이는 색 (선형)
+  },
+  wood: {
+    dust: { count: 1, ticks: 14, size: [0.05, 0.18], speed: 0.4, color: 0x5e4026 },
+    chips: { count: 6, ticks: 18, size: [0.007, 0.013], length: 3.5, speed: [1.2, 2.6], color: [0.22, 0.11, 0.04] },
+  },
+  metal: {
+    sparks: { count: 9, ticks: [5, 12], length: 0.04, speed: [3, 6.5], color: [1.0, 0.5, 0.08] }, // 더하기 섞기라 밝은 면 위에서 희게 날아가지 않게 주황 쪽으로
+  },
+};

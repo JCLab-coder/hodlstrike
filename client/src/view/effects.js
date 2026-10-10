@@ -1,39 +1,19 @@
-// 쏠 때의 겉모습 그리기: 총구 불꽃, 탄 자국, 탄피, 총구 연기. 판정에는 관여하지 않는다.
-// 무엇을 언제 어디에 둘지는 view/shotfx.js 가 게임 시계로 계산하고, 여기서는 그것을 three.js 로 그린다.
+// 쏠 때의 겉모습 그리기: 총구 불꽃, 탄피, 총구 연기, 맞은 자리(총알 구멍, 먼지, 부스러기, 불꽃). 판정에는 관여하지 않는다.
+// 무엇을 언제 어디에 둘지는 view/shotfx.js 와 view/impacts.js 가 게임 시계로 계산하고, 여기서는 그것을 three.js 로 그린다.
 // 손과 총의 움직임(꺼내기, 장전, 쏠 때 튐, 휘두르기, 던지기)은 view/viewmodel.js 가 손 파일의 동작으로 한다.
 //
-// 그리는 양이 늘지 않게: 탄 자국은 인스턴스 메시 하나(최대 MAX_DECALS 장), 탄피는 종류마다 인스턴스 메시 하나(최대 SHOTFX.shell.max 개),
-// 연기는 SHOTFX.smoke.max 장의 스프라이트를 미리 만들어 돌려 쓴다. 오래 쏴도 그리는 물체 수가 그대로다.
+// 그리는 양이 늘지 않게: 총알 구멍은 재질마다 인스턴스 메시 하나(합쳐 최대 IMPACT.holes.max 장), 부스러기와 맞은 불꽃은
+// 인스턴스 메시 하나씩, 탄피는 종류마다 인스턴스 메시 하나(최대 SHOTFX.shell.max 개), 연기와 먼지는 정한 수의 스프라이트를
+// 미리 만들어 돌려 쓴다. 오래 쏴도 그리는 물체 수가 그대로다.
 // 좌표: sim 은 평면도(x 동쪽, y 북쪽, z 위), three.js 는 (x, z, -y).
 
 import * as THREE from "three";
 
-import { SHOTFX, VIEW } from "../config.js";
+import { IMPACT, SHOTFX, VIEW } from "../config.js";
 import { flashAt, flashLook, puffAt, shellAt } from "./shotfx.js";
+import { faceAxes, particleAt } from "./impacts.js";
 
-const MAX_DECALS = 120;
 const REST_TURN_TICKS = 4; // 탄피가 멈추면 이만큼 동안 옆으로 누운 자세로 돌아눕는다
-
-// 캔버스에 그려 텍스처를 만든다 (그림 파일을 받지 않는다)
-function canvasTexture(size, draw) {
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  draw(c.getContext("2d"), size);
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-const decalTexture = canvasTexture(64, (g, s) => {
-  const r = s / 2;
-  const grad = g.createRadialGradient(r, r, 0, r, r, r);
-  grad.addColorStop(0, "rgba(10, 8, 6, 1)");
-  grad.addColorStop(0.35, "rgba(25, 20, 15, 0.95)");
-  grad.addColorStop(0.6, "rgba(60, 50, 40, 0.5)");
-  grad.addColorStop(1, "rgba(60, 50, 40, 0)");
-  g.fillStyle = grad;
-  g.fillRect(0, 0, s, s);
-});
 
 // 이름이 prefix 로 시작하는 첫 노드 (총마다 "muzzle", "muzzle_pistol" 처럼 이름 뒤가 다르다)
 function findByPrefix(root, prefix) {
@@ -48,8 +28,11 @@ const toThree = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
 const toPlan = (v) => [v.x, -v.z, v.y];
 
 // scene: 세상 장면, views: viewmodels.views (무기마다 1인칭 묶음 view 와 그 안의 무기 item),
-// fx: { muzzle: [텍스처 4장], smoke: 텍스처 }, shells: { rifle|pistol|sniper: 탄피 glb 장면 }, worldCamera, viewCamera
+// fx: { muzzle: [텍스처 4장], smoke: 텍스처, holes: { stone, wood, metal: 텍스처 } }, shells: { rifle|pistol|sniper: 탄피 glb 장면 }, worldCamera, viewCamera
 export function createEffects({ scene, views, fx, shells, worldCamera, viewCamera }) {
+  const m4 = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
   // ---------------------------------------------------- 총구 불꽃: 1인칭 장면의 총구 노드에 붙인다
   // 무기마다 그림 넷의 재질 (불꽃 하나는 쏠 때마다 넷 가운데 하나로 갈아 끼운다)
   const flashes = {};
@@ -65,30 +48,100 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     flashes[id] = { sprite, mats, ahead, look: null, tick: -Infinity };
   }
 
-  // ---------------------------------------------------- 탄 자국: 인스턴스 메시 하나에 최근 MAX_DECALS 장 (넘으면 가장 오래된 자리에 덮어 쓴다)
-  const decalGeo = new THREE.PlaneGeometry(0.07, 0.07);
-  const decalMat = new THREE.MeshBasicMaterial({ map: decalTexture, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4 });
-  const decalMesh = new THREE.InstancedMesh(decalGeo, decalMat, MAX_DECALS);
-  decalMesh.count = 0;
-  decalMesh.frustumCulled = false;
-  decalMesh.name = "decals";
-  scene.add(decalMesh);
-  let decalNext = 0;
-  const dummy = new THREE.Object3D();
+  // ---------------------------------------------------- 총알 구멍: 재질마다 인스턴스 메시 하나
+  // 면에서 IMPACT.holes.lift 만큼 띄우고, 깊이를 쓰지 않으며 다각형 깊이 밀기로 면 앞에 그려 깜빡이지 않게 한다
+  const holeGeo = new THREE.PlaneGeometry(1, 1);
+  const holeMeshes = {};
+  for (const [material, map] of Object.entries(fx.holes)) {
+    const mat = new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, roughness: 0.9, metalness: 0 });
+    const mesh = new THREE.InstancedMesh(holeGeo, mat, IMPACT.holes.max);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.name = `holes_${material}`;
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+    holeMeshes[material] = mesh;
+  }
+  let holeVersion = -1;
+  const holeBasis = new THREE.Matrix4();
+  function drawHoles(st) {
+    if (st.version === holeVersion) return;
+    holeVersion = st.version;
+    const counts = Object.fromEntries(Object.keys(holeMeshes).map((k) => [k, 0]));
+    for (const h of st.holes) {
+      const mesh = holeMeshes[h.material];
+      if (!mesh) continue;
+      // 면 위 두 방향과 면 방향으로 놓고(평면 그림의 +z 가 면 바깥), 면 둘레로 정해 둔 만큼 돌린다
+      const [u, v] = faceAxes(h.normal).map(toThree);
+      const n = toThree(h.normal);
+      holeBasis.makeBasis(u, v, n);
+      q.setFromRotationMatrix(holeBasis).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), h.rot));
+      m4.compose(toThree(h.pos), q, new THREE.Vector3(h.size, h.size, 1));
+      mesh.setMatrixAt(counts[h.material]++, m4);
+    }
+    for (const [k, mesh] of Object.entries(holeMeshes)) {
+      mesh.count = counts[k];
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
 
-  // 벽이나 바닥에 맞은 탄 자국 (되쏘는 과녁의 탄도 쓴다). hit 의 point, normal 은 평면도 좌표.
-  function addDecal(hit) {
-    if (!hit || hit.kind !== "world") return;
-    const [px, py, pz] = hit.point;
-    const [nx, ny, nz] = hit.normal;
-    dummy.position.set(px + nx * 0.002, pz + nz * 0.002, -(py + ny * 0.002));
-    dummy.lookAt(dummy.position.x + nx, dummy.position.y + nz, dummy.position.z - ny);
-    dummy.rotateZ(Math.random() * Math.PI * 2);
-    dummy.updateMatrix();
-    decalMesh.setMatrixAt(decalNext, dummy.matrix);
-    decalMesh.instanceMatrix.needsUpdate = true;
-    decalNext = (decalNext + 1) % MAX_DECALS;
-    decalMesh.count = Math.min(MAX_DECALS, decalMesh.count + 1);
+  // ---------------------------------------------------- 맞은 자리에서 튀는 것
+  // 돌 부스러기와 나무 조각: 작은 상자 (인스턴스마다 색). 쇠의 불꽃: 날아가는 방향으로 늘인 밝은 막대 (더하기 섞기)
+  const chipMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshLambertMaterial(), IMPACT.particles.max);
+  chipMesh.count = 0;
+  chipMesh.frustumCulled = false;
+  chipMesh.name = "impact_chips";
+  chipMesh.setColorAt(0, new THREE.Color(1, 1, 1));
+  scene.add(chipMesh);
+  const sparkMesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(...IMPACT.metal.sparks.color), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false }), IMPACT.particles.max);
+  sparkMesh.count = 0;
+  sparkMesh.frustumCulled = false;
+  sparkMesh.name = "impact_sparks";
+  scene.add(sparkMesh);
+  const dustSprites = Array.from({ length: IMPACT.particles.dustMax }, () => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.smoke, transparent: true, depthWrite: false, opacity: 0 }));
+    sp.visible = false;
+    scene.add(sp);
+    return sp;
+  });
+  const chipColor = new THREE.Color();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  const velDir = new THREE.Vector3();
+  function drawParticles(st, alpha, tickNow) {
+    let chips = 0, sparks = 0, dust = 0;
+    for (const p of st.particles) {
+      const a = particleAt(p, alpha, tickNow);
+      if (!a) continue;
+      const pos = toThree(a.pos);
+      if (p.type === "chip") {
+        q.setFromAxisAngle(up, p.rot + p.spin * (tickNow - p.born) * (1 / 60));
+        m4.compose(pos, q, new THREE.Vector3(a.size, a.size, a.size * p.length));
+        chipMesh.setMatrixAt(chips, m4);
+        const c = IMPACT[p.material].chips.color;
+        chipMesh.setColorAt(chips++, chipColor.setRGB(c[0], c[1], c[2]));
+      } else if (p.type === "spark") {
+        velDir.copy(toThree(a.vel)).normalize();
+        q.setFromUnitVectors(zAxis, velDir);
+        const fade = 1 - a.age;
+        m4.compose(pos, q, new THREE.Vector3(0.006 * fade + 0.0015, 0.006 * fade + 0.0015, p.length * fade));
+        sparkMesh.setMatrixAt(sparks++, m4);
+      } else if (dust < dustSprites.length) {
+        const sp = dustSprites[dust++];
+        sp.visible = true;
+        sp.position.copy(pos);
+        sp.scale.setScalar(a.size);
+        sp.material.color.setHex(IMPACT[p.material].dust.color);
+        sp.material.opacity = 0.85 * (1 - a.age) * Math.min(1, a.age * 8);
+        sp.material.rotation = p.rot;
+      }
+    }
+    chipMesh.count = chips;
+    chipMesh.instanceMatrix.needsUpdate = true;
+    if (chipMesh.instanceColor) chipMesh.instanceColor.needsUpdate = true;
+    sparkMesh.count = sparks;
+    sparkMesh.instanceMatrix.needsUpdate = true;
+    for (let i = dust; i < dustSprites.length; i++) dustSprites[i].visible = false;
+    return { chips, sparks, dust };
   }
 
   // ---------------------------------------------------- 탄피: 종류마다 인스턴스 메시 하나
@@ -161,31 +214,30 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     return toPlan(viewPointToWorld(f.sprite.parent.getWorldPosition(new THREE.Vector3())));
   }
 
-  const m4 = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
+  let lastParticles = { chips: 0, sparks: 0, dust: 0 };
   const qFly = new THREE.Quaternion();
   const qRest = new THREE.Quaternion();
   const shellScale = new THREE.Vector3().setScalar(SHOTFX.shell.scale);
-  const up = new THREE.Vector3(0, 1, 0);
   const tmpAxis = new THREE.Vector3();
 
   return {
-    // sim 이 낸 'shot' 일. 불꽃의 모양은 쏜 틱으로 정한다.
+    // sim 이 낸 'shot' 일. 불꽃의 모양은 쏜 틱으로 정한다. (맞은 자리는 impacts 상태를 update 에서 그린다)
     onShot(ev, tick) {
       const f = flashes[ev.weapon];
       if (f) {
         f.tick = tick;
         f.look = flashLook(tick);
       }
-      addDecal(ev.hit);
     },
 
-    addDecal,
     ejectFrom,
     muzzleWorld,
 
-    // 매 화면마다. tickNow 는 소수점이 있는 게임 시계, alpha 는 두 틱 사이, weapon 은 sim 의 지금 무기, st 는 shotfx 상태.
-    update(tickNow, weapon, alpha, st) {
+    // 매 화면마다. tickNow 는 소수점이 있는 게임 시계, alpha 는 두 틱 사이, weapon 은 sim 의 지금 무기,
+    // st 는 shotfx 상태, hits 는 impacts 상태.
+    update(tickNow, weapon, alpha, st, hits) {
+      drawHoles(hits);
+      lastParticles = drawParticles(hits, alpha, tickNow);
       for (const [id, f] of Object.entries(flashes)) {
         const a = id === weapon.id && f.look ? flashAt(tickNow - f.tick) : null;
         f.sprite.visible = !!a;
@@ -240,7 +292,9 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
         flash: f?.sprite.visible ? { variant: f.look.variant, rotation: +f.look.rotation.toFixed(4), scale: +f.sprite.scale.x.toFixed(4), opacity: +f.sprite.material.opacity.toFixed(3) } : null,
         shells: Object.fromEntries(Object.entries(shellMeshes).map(([k, m]) => [k, m.count])),
         puffs: puffSprites.filter((s) => s.visible).length,
-        objects: { decals: decalMesh.count, shellMeshes: Object.keys(shellMeshes).length, puffSprites: puffSprites.length },
+        holes: Object.fromEntries(Object.entries(holeMeshes).map(([k, m]) => [k, m.count])),
+        particles: lastParticles,
+        objects: { holeMeshes: Object.keys(holeMeshes).length, shellMeshes: Object.keys(shellMeshes).length, puffSprites: puffSprites.length, dustSprites: dustSprites.length },
       };
     },
   };

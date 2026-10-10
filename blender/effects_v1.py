@@ -17,7 +17,9 @@
 그림 (RGBA PNG, 시드를 정해 늘 같은 그림):
   assets/fx/muzzle_0.png ~ muzzle_3.png (128x128): 총구 불꽃을 정면에서 본 모양. 갈래 수(4~6)와 길이, 굵기가 다르다.
     게임은 더하기 섞기로 그려 검은 곳은 보이지 않는다.
-  assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명.
+  assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
+  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (64x64): 재질마다 총알 구멍. 돌은 검은 구멍 둘레에 깨진 회색 테,
+    나무는 결 방향으로 갈라진 갈색 조각, 쇠는 작은 구멍 둘레에 밝게 눌린 테와 그을음.
 결과를 눈으로 보려고 harness-output/effects_v1/ 에 탄피 셋을 그린 사진과 그림 다섯 장을 늘어놓은 사진을 남긴다.
 
 지키는 것:
@@ -180,6 +182,53 @@ def smoke_pixels(seed, size=64):
     return out
 
 
+def hole_pixels(kind, seed, size=64):
+    """총알 구멍. 가운데 검은 구멍, 둘레는 재질마다 다른 테. 바깥은 투명"""
+    rnd = random.Random(seed)
+    jag = [rnd.uniform(0.85, 1.15) for _ in range(16)]  # 테 가장자리를 들쭉날쭉하게
+    cracks = [(rnd.random() * 2 * math.pi, rnd.uniform(0.55, 0.95)) for _ in range(5)]
+    out = []
+    c = (size - 1) / 2
+    for y in range(size):
+        for x in range(size):
+            dx, dy = (x - c) / c, (y - c) / c
+            r = math.hypot(dx, dy)
+            a = math.atan2(dy, dx)
+            j = jag[int((a + math.pi) / (2 * math.pi) * 16) % 16]
+            rr = r / j
+            col, al = (0, 0, 0), 0.0
+            if kind == "stone":
+                if rr < 0.2:
+                    col, al = (0.05, 0.05, 0.05), 1.0
+                elif rr < 0.5:
+                    t = (rr - 0.2) / 0.3
+                    col, al = (0.25 + 0.2 * t, 0.24 + 0.2 * t, 0.22 + 0.19 * t), 0.95 * (1 - t) ** 0.6
+                for ca, cl in cracks:
+                    d = abs(math.atan2(math.sin(a - ca), math.cos(a - ca)))
+                    if 0.2 < r < cl and d * r < 0.025:
+                        col, al = (0.18, 0.17, 0.16), max(al, 0.8 * (1 - r / cl))
+            elif kind == "wood":
+                # 결(가로)을 따라 길게 갈라진다
+                ex = math.hypot(dx * 0.55, dy * 1.2) / j
+                if ex < 0.24:
+                    col, al = (0.05, 0.03, 0.01), 1.0
+                elif ex < 0.5:
+                    t = (ex - 0.24) / 0.26
+                    col, al = (0.16 + 0.2 * t, 0.09 + 0.12 * t, 0.04 + 0.06 * t), 0.95 * (1 - t) ** 0.5
+                if abs(dy) < 0.05 and abs(dx) < 0.85 and r > 0.15:
+                    col, al = (0.22, 0.13, 0.06), max(al, 0.85 * (1 - abs(dx) / 0.85))
+            else:  # metal
+                if r < 0.22:
+                    col, al = (0.02, 0.02, 0.02), 1.0
+                elif r < 0.3:
+                    col, al = (0.6, 0.6, 0.58), 1.0
+                elif rr < 0.6:
+                    t = (rr - 0.3) / 0.3
+                    col, al = (0.06, 0.055, 0.05), 0.85 * (1 - t) ** 0.7
+            out.extend([col[0], col[1], col[2], al])
+    return out
+
+
 def build_images():
     os.makedirs(project_path("assets", "fx"), exist_ok=True)
     report = {}
@@ -189,6 +238,9 @@ def build_images():
         report[f"muzzle_{i}"] = {"prongs": n, "bytes": os.path.getsize(path)}
     path = save_png("smoke_puff", 64, smoke_pixels(77), ("assets", "fx"))
     report["smoke_puff"] = {"bytes": os.path.getsize(path)}
+    for i, kind in enumerate(["stone", "wood", "metal"]):
+        path = save_png(f"hole_{kind}", 64, hole_pixels(kind, 300 + i), ("assets", "fx"))
+        report[f"hole_{kind}"] = {"bytes": os.path.getsize(path)}
     return report
 
 
@@ -224,11 +276,12 @@ def render_check(mat):
         bpy.ops.render.render(write_still=True, scene=scene.name)
 
     # 그림 다섯 장: 검은 바탕에 더하기로 보이는 모습 그대로 (알파를 곱한 색)
+    names = ["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff", "hole_stone", "hole_wood", "hole_metal"]
     size, gap = 128, 8
-    w = 5 * size + 6 * gap
+    w = len(names) * size + (len(names) + 1) * gap
     h = size + 2 * gap
     sheet = [0.0] * (w * h * 4)
-    for i, name in enumerate(["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff"]):
+    for i, name in enumerate(names):
         img = bpy.data.images[f"fx1_{name}"]
         n = img.size[0]
         px = list(img.pixels)
@@ -240,6 +293,9 @@ def render_check(mat):
                 r, g, b, a = px[j:j + 4]
                 if name == "smoke_puff":
                     r, g, b = r * a, g * a, b * a
+                if name.startswith("hole_"):
+                    # 구멍은 회색 벽 위에 얹은 모습으로
+                    r, g, b = [v * a + 0.62 * (1 - a) for v in (r, g, b)]
                 k = ((gap + y) * w + gap + i * (size + gap) + x) * 4
                 sheet[k:k + 4] = [r, g, b, 1.0]
     img = bpy.data.images.new("fx1_sheet", w, h, alpha=True)

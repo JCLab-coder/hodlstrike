@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { HEALTH, MOVE, PLAYER, SHOOTER, SHOTFX, TARGET, VIEW } from "../client/src/config.js";
+import { HEALTH, IMPACT, MOVE, PLAYER, SHOOTER, SHOTFX, TARGET, VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
@@ -1291,6 +1291,153 @@ async function checkShotFx(browser) {
   results.push(r);
 }
 
+// 맞은 자리 (view/impacts.js, view/effects.js): 재질마다 구멍과 튀는 것과 소리, 가장자리, 깜빡임, 상한과 그리는 양.
+async function checkImpacts(browser) {
+  const r = { name: "맞은 자리", checks: [], shots: [], consoleErrors: [], error: null };
+  const add = (label, ok, got) => r.checks.push({ label, ok: !!ok, got: String(got) });
+  const p = await browser.newPage({ viewport: VIEWPORT });
+  p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
+  try {
+    await openHarness(p, server.url);
+    await p.evaluate(() => window.__harness.setShooting(false));
+    // 1) 재질마다 한 발: 맞은 재질, 구멍(재질, 면 방향, 면에서 lift), 튀는 것의 종류와 사라지는 때, 소리
+    const scenes = [
+      { name: "담 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { x: 5, y: 2, yaw: 180 }, aim: [5, 0.05, 1.5] },
+      { name: "바닥 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { x: 5, y: 3, yaw: 0 }, aim: [5, 4.2, 0] },
+      { name: "나무 상자", material: "wood", types: "chip,dust", sound: "impactWood", place: { x: 3, y: 2.6, yaw: 0 }, aim: [3, 3.4, 0.6] },
+      { name: "쇠 상자", material: "metal", types: "spark", sound: "impactMetal", place: { x: 4.4, y: 3.0, yaw: 0 }, aim: [4.25, 3.9, 0.45] },
+      { name: "쇠 문", material: "metal", types: "spark", sound: "impactMetal", place: { x: 7.5, y: 13, yaw: 90 }, aim: [6.1, 13, 1.1] },
+    ];
+    for (const sc of scenes) {
+      const o = await p.evaluate((sc) => {
+        const h = window.__harness;
+        h.resetWeapon();
+        h.clearImpacts();
+        h.selectSlot(2);
+        h.step(1);
+        h.placePlayer({ ...sc.place, pitch: 0 });
+        h.step(40);
+        h.aimAt(sc.aim);
+        const t0 = h.state().tick;
+        h.shoot();
+        const ev = h.step(1).find((e) => e.type === "shot");
+        const s1 = h.state().impacts;
+        let goneAt = null;
+        for (let i = 1; i <= 30 && goneAt === null; i++) {
+          h.step(1);
+          if (h.state().impacts.particles.length === 0) goneAt = i;
+        }
+        return { hit: ev?.hit, hole: s1.holes[0] ?? null, types: [...new Set(s1.particles.map((x) => x.type))].sort().join(","), goneAt, sounds: h.sounds(t0).map((x) => x.name) };
+      }, sc);
+      const n = o.hit?.normal ?? [0, 0, 0];
+      const lift = o.hole ? o.hole.pos.reduce((a, v, i) => a + (v - o.hit.point[i]) * n[i], 0) : NaN;
+      add(`${sc.name}: 맞은 재질 ${sc.material}, 그 재질의 구멍이 면 방향으로 면에서 ${IMPACT.holes.lift * 1000}mm 띄워 붙었다`, o.hit?.material === sc.material && o.hole?.material === sc.material && JSON.stringify(o.hole.normal) === JSON.stringify(n) && Math.abs(lift - IMPACT.holes.lift) < 2e-4, `${o.hit?.material}, 구멍 ${o.hole?.material}, 면 [${n}], 띄움 ${(lift * 1000).toFixed(2)}mm`);
+      add(`${sc.name}: 튀는 것 ${sc.types}, 0.3초(18틱) 안에 사라진다`, o.types === sc.types && o.goneAt !== null && o.goneAt <= 18, `${o.types}, ${o.goneAt}틱`);
+      add(`${sc.name}: 맞은 소리 ${sc.sound}`, o.sounds.includes(sc.sound) && !o.sounds.some((x) => x.startsWith("impact") && x !== "impact" && x !== sc.sound), o.sounds.filter((x) => x.startsWith("impact")).join(","));
+    }
+
+    // 2) 상자 모서리에 맞으면 구멍 없이 튀는 것만 (허공에 뜬 구멍이 없게)
+    const edge = await p.evaluate(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.clearImpacts();
+      h.selectSlot(2);
+      h.step(1);
+      h.placePlayer({ x: 3.59, y: 2.6, yaw: 0, pitch: 0 });
+      h.step(40);
+      h.aimAt([3.595, 3.4, 0.6]);
+      h.shoot();
+      const ev = h.step(1).find((e) => e.type === "shot");
+      const s = h.state().impacts;
+      return { hit: ev?.hit, holes: s.holes.length, parts: s.particles.length };
+    });
+    add("나무 상자 모서리: 구멍 없이 튀는 것만", edge.hit?.material === "wood" && edge.holes === 0 && edge.parts > 0, `맞음 ${edge.hit?.material} x=${edge.hit?.point?.[0]?.toFixed(3)}, 구멍 ${edge.holes}, 튀는 것 ${edge.parts}`);
+
+    // 3) 깜빡이지 않는다: 담의 구멍 하나를 1m, 3m, 6m 정면과 비스듬히(약 65도) 본다. 눈 자리를 조금씩 옮기며 여섯 장씩 그려
+    //    구멍 가운데가 늘 둘레 벽보다 어둡고, 장마다 가운데 밝기가 거의 같다. 조준점 그림, 손과 총은 숨긴다.
+    //    (처음에는 시점을 흔들어 3m 밖에서 4px 남짓인 구멍이 재는 픽셀에서 벗어났다. 눈 자리를 옮기고 구멍을 가운데에 둔다)
+    const hole = await p.evaluate(() => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.clearImpacts();
+      h.selectSlot(2);
+      h.step(1);
+      h.placePlayer({ x: 5, y: 2, yaw: 180, pitch: 0 });
+      h.step(40);
+      h.aimAt([5, 0.05, 1.5]);
+      h.shoot();
+      h.step(30);
+      h.showViewmodel(false);
+      document.querySelector("#crosshair").style.visibility = "hidden";
+      return h.state().impacts.holes[0];
+    });
+    const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    const views = [
+      { name: "정면 1m", at: [hole.pos[0], 1.05] },
+      { name: "정면 3m", at: [hole.pos[0], 3.05] },
+      { name: "정면 6m", at: [hole.pos[0], 6.05] },
+      { name: "비스듬히 2.5m", at: [hole.pos[0] - 2.3, 1.05] },
+    ];
+    for (const v of views) {
+      const rows = [];
+      for (let k = 0; k < 6; k++) {
+        await p.evaluate(async ({ v, hole, k }) => {
+          const h = window.__harness;
+          // 눈 자리를 몇 mm 씩 옮기고 구멍을 늘 화면 가운데에 둔다 (깊이 값은 장마다 바뀌고 재는 자리는 그대로)
+          h.placePlayer({ x: v.at[0] + k * 0.0031, y: v.at[1] + (k % 3) * 0.0023, yaw: 180, pitch: 0 });
+          h.step(1);
+          h.aimAt(hole.pos);
+          await h.frame();
+        }, { v, hole, k });
+        const png = await p.screenshot();
+        const [c, ring] = await averageColors(png, [{ x: VIEWPORT.width / 2, y: VIEWPORT.height / 2, size: 1 }, { x: VIEWPORT.width / 2 + 40, y: VIEWPORT.height / 2, size: 9 }]);
+        rows.push({ c: lum(c), wall: lum(ring) });
+      }
+      const darker = Math.min(...rows.map((x) => x.wall - x.c));
+      const spread = Math.max(...rows.map((x) => x.c)) - Math.min(...rows.map((x) => x.c));
+      add(`깜빡이지 않는다 (${v.name}): 구멍 가운데가 여섯 장 모두 벽보다 어둡고(밝기 차 40 넘게), 장마다 밝기 차 25 안`, darker > 40 && spread < 25, `가장 작은 차 ${darker.toFixed(0)}, 장마다 ${spread.toFixed(0)}`);
+    }
+    await p.evaluate(() => {
+      window.__harness.showViewmodel(true);
+      document.querySelector("#crosshair").style.visibility = "";
+    });
+
+    // 4) 벽 하나에 계속 쏘기: 300발 넘게 쏴도 구멍은 상한 안, 그리기 호출과 올린 모양, 텍스처 수가 늘지 않는다
+    const long = await p.evaluate(async (max) => {
+      const h = window.__harness;
+      h.resetWeapon();
+      h.clearImpacts();
+      h.placePlayer({ x: 5, y: 3, yaw: 180, pitch: 0 });
+      h.step(30);
+      const marks = [];
+      let maxParts = 0;
+      for (let k = 0; k < 330; k++) {
+        h.setAmmo(30);
+        h.aimAt([3 + (k % 22) * 0.18, 0.05, 0.6 + Math.floor(k / 22) * 0.22]);
+        h.shoot();
+        h.step(7);
+        maxParts = Math.max(maxParts, h.state().impacts.particles.length);
+        if (k === 60 || k === 200 || k === 329) {
+          h.aimAt([4, 0.05, 1.5]);
+          h.step(20);
+          await h.frame();
+          marks.push({ holes: h.state().impacts.holes.length, ...h.state().render });
+        }
+      }
+      return { marks, maxParts, shots: h.state().stats.shots };
+    }, IMPACT.holes.max);
+    const calls = long.marks.map((m) => m.calls);
+    add(`벽 하나에 ${long.shots}발: 구멍은 최근 ${IMPACT.holes.max}개만 남는다`, long.marks.at(-1).holes === IMPACT.holes.max && long.marks.every((m) => m.holes <= IMPACT.holes.max), long.marks.map((m) => m.holes).join(", "));
+    add(`벽 하나에 계속 쏘기: 튀는 것은 상한 ${IMPACT.particles.max} 안`, long.maxParts <= IMPACT.particles.max, `가장 많을 때 ${long.maxParts}`);
+    add("벽 하나에 계속 쏘기: 그리기 호출, 올린 모양과 텍스처 수가 늘지 않는다", calls.every((c) => c === calls[0]) && long.marks.every((m) => m.geometries === long.marks[0].geometries && m.textures === long.marks[0].textures), `호출 ${calls.join(", ")}, 모양 ${long.marks.map((m) => m.geometries).join(",")}, 텍스처 ${long.marks.map((m) => m.textures).join(",")}`);
+  } catch (e) {
+    r.error = e.message;
+  }
+  await p.close();
+  r.pass = !r.error && r.checks.every((c) => c.ok) && r.consoleErrors.length === 0;
+  results.push(r);
+}
+
 // 배포 빌드를 임시 폴더에 만들어 하네스 코드가 빠졌는지 본다
 async function checkBuild() {
   const dir = mkdtempSync(join(tmpdir(), "hodlstrike-build-"));
@@ -1363,14 +1510,18 @@ try {
   await openHarness(page, server.url);
   // 되쏘는 과녁은 그 과녁을 보는 단계에서만 켠다. 다른 단계가 맞아 쓰러지지 않게.
   await page.evaluate(() => window.__harness.setShooting(false));
-  await run(plain);
-  await checkSwayIsVisualOnly(browser);
-  await checkKick(browser);
-  await checkShotFx(browser);
+  // VERIFY_ONLY=impacts,shotfx 처럼 주면 그 뒤쪽 단계만 돈다 (고치는 동안 빨리 보려고. 커밋 전 검사는 늘 전부 돈다)
+  const only = process.env.VERIFY_ONLY?.split(",") ?? null;
+  const want = (k) => !only || only.includes(k);
+  if (want("main")) await run(plain);
+  if (want("sway")) await checkSwayIsVisualOnly(browser);
+  if (want("kick")) await checkKick(browser);
+  if (want("shotfx")) await checkShotFx(browser);
+  if (want("impacts")) await checkImpacts(browser);
   await browser.close();
   browser = null;
-  await checkBuild();
-  pass = report();
+  if (want("build")) await checkBuild();
+  pass = report() && !only;
 } catch (e) {
   console.error("검증을 끝까지 돌리지 못했다:", e.message);
   if (consoleErrors.length) console.error("콘솔 오류:", consoleErrors);

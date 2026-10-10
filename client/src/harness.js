@@ -100,6 +100,8 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         // 쏘는 순간 꾸밈: 보이는 불꽃(그림, 돌림, 크기), 종류마다 탄피 수, 연기 수, 꾸밈 물체 수 (그린 뒤 읽는다),
         // 그리고 계산 쪽 탄피(자리, 멈췄는지)와 연사 (view/shotfx.js, view/effects.js)
         shotfx: { ...shotfx(), live: control.shotFx.shells.map((x) => ({ kind: x.kind, at: [x.x, x.y, x.z].map((v) => +v.toFixed(4)), resting: x.resting, bounces: x.bounces })), burst: { ...control.shotFx.burst } },
+        // 맞은 자리: 재질마다 구멍 수와 그 자리(평면도, 면 방향), 지금 튀는 것 (view/impacts.js)
+        impacts: { holes: control.impacts.holes.map((h) => ({ material: h.material, pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), particles: control.impacts.particles.map((q) => ({ type: q.type, material: q.material, born: q.born, ticks: q.ticks })) },
         render: renderInfo(), // 지난 화면 한 장을 그린 양 (그리기 호출, 삼각형, 올린 모양과 텍스처 수)
         sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
@@ -251,6 +253,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       control.viewKickOff = !on;
     },
 
+    // 총알 구멍과 튀는 것을 모두 지운다
+    clearImpacts() {
+      Object.assign(control.impacts, { holes: [], particles: [], version: control.impacts.version + 1 });
+    },
+
     // 지금 든 무기의 탄창에 든 탄 수를 바꾼다 (빈 탄창 장전을 바로 재 보려고)
     setAmmo(n) {
       game.weapon.ammo = n;
@@ -373,14 +380,14 @@ function compact(ev, tick) {
     out.dir = ev.dir; // 퍼짐까지 들어간 실제 탄 방향 (평면도 좌표 단위 벡터)
     out.posture = ev.posture;
     out.spread = ev.spread;
-    out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist, point: ev.hit.point } : null;
+    out.hit = ev.hit ? { kind: ev.hit.kind, targetId: ev.hit.targetId, part: ev.hit.part, dist: ev.hit.dist, point: ev.hit.point, normal: ev.hit.normal, material: ev.hit.material } : null;
   }
   if (ev.type === "draw") out.weapon = ev.weapon;
   if (["throw", "bounce", "burst"].includes(ev.type)) Object.assign(out, { weapon: ev.weapon, grenadeId: ev.grenadeId, at: ev.at });
   if (ev.type === "bounce") Object.assign(out, { speed: ev.speed, floor: ev.floor });
   if (ev.type === "flash") Object.assign(out, { grenadeId: ev.grenadeId, strength: ev.strength });
   if (ev.type === "smoke" || ev.type === "smokeEnd") out.smokeId = ev.smokeId;
-  if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part } : null });
+  if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part, material: ev.hit.material } : null });
   if (ev.type === "playerHit") Object.assign(out, { part: ev.part, raw: ev.raw, damage: ev.damage, absorbed: ev.absorbed, armor: ev.armor, hp: ev.hp, from: ev.from, killed: ev.killed, dist: ev.dist });
   if (ev.type === "footstep") out.at = ev.at;
   if (ev.type === "scope") out.scoped = ev.scoped;

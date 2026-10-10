@@ -257,8 +257,8 @@ export function traceShot(g, origin, dir) {
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };
   };
-  for (const box of g.boxes) consider(rayBox(origin, dir, box, range), { kind: "world" });
-  consider(rayFloor(origin, dir, range), { kind: "world" });
+  for (const box of g.boxes) consider(rayBox(origin, dir, box, range), { kind: "world", material: box.material });
+  consider(rayFloor(origin, dir, range), { kind: "world", material: g.boxes.floorMaterial });
   for (const t of g.targets) {
     for (const { part, box } of targetHitboxes(t)) {
       consider(rayBox(origin, dir, box, range), { kind: "target", targetId: t.id, part });
