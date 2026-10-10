@@ -10,6 +10,7 @@ export function createTargets(plan) {
     helmet: t.helmet === true, // 헬멧을 썼는지
     armor: t.vest === true ? TARGET.armor.vestDurability : 0, // 방탄복 내구도
     id: t.id,
+    team: t.team ?? "tiger", // 겉모습의 팀 (wolf 청랑, tiger 적호). 판정에는 상관없다
     x: t.at[0],
     y: t.at[1],
     yaw: ((t.yaw ?? 0) * Math.PI) / 180,

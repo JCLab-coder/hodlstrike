@@ -16,6 +16,8 @@ import fragUrl from "../../assets/frag_v1.glb?url";
 import flashUrl from "../../assets/flash_v1.glb?url";
 import smokeUrl from "../../assets/smoke_v1.glb?url";
 import armsUrl from "../../assets/arms_v1.glb?url";
+import soldierWolfUrl from "../../assets/soldier_wolf.glb?url";
+import soldierTigerUrl from "../../assets/soldier_tiger.glb?url";
 import shellRifleUrl from "../../assets/shell_rifle.glb?url";
 import shellPistolUrl from "../../assets/shell_pistol.glb?url";
 import shellSniperUrl from "../../assets/shell_sniper.glb?url";
@@ -178,7 +180,7 @@ control.shotFx = shotFx;
 const impacts = createImpacts(); // 맞은 자리: 총알 구멍과 재질마다 튀는 것 (화면에만)
 control.impacts = impacts;
 let grenadeViews = null;
-const updateTargets = createTargetViews(scene, game.targets);
+let updateTargets = () => {}; // 군인 파일을 불러온 뒤 과녁 그림으로 바꾼다
 
 // ------------------------------------------------------------ 재료 불러오기
 
@@ -195,6 +197,9 @@ async function loadAssets() {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
+  // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다
+  const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
+  updateTargets = createTargetViews(scene, game.targets, { wolf: soldierWolf.scene, tiger: soldierTiger.scene });
   const [shellRifle, shellPistol, shellSniper, ...fxTex] = await Promise.all([
     ...[shellRifleUrl, shellPistolUrl, shellSniperUrl].map((u) => loader.loadAsync(u)),
     ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl].map(loadTex),
