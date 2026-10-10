@@ -98,9 +98,38 @@ export const TARGET = {
     arms: { width: 0.18, depth: 0.18, z: [0.78, 1.47], side: 0.29 },
     head: { width: 0.22, depth: 0.24, z: [1.5, 1.78] },
   },
+  // 자세마다 다른 판정 상자 (규칙 데이터). 여기 적은 부위만 parts 대신 쓴다. 과녁은 되쏘는 과녁이면 aim, 아니면 ready
+  // (sim/targets.js 의 targetPosture). 플레이어의 몸은 parts 그대로다.
+  // 팔은 군인이 팀 소총을 두 손으로 든 자세의 팔 마디(어깨, 팔꿈치, 손목, 손끝)를 따라 놓은 상자 셋씩: 위팔, 아래팔 앞쪽 반,
+  // 아래팔 뒤쪽 반과 손. x 오른쪽, y 앞(과녁이 보는 쪽), 상자 가운데 기준 m. turn 은 상자를 위에서 보아 왼쪽으로 돌린 각도
+  // (라디안, 상자의 depth 쪽이 팔 방향). 마디 자리는 2026-10-10 군인 동작에서 숨 쉬는 동안의 평균을 재서(harness/soldierlib.mjs)
+  // 위팔 반지름 7cm, 아래팔 6cm, 손 5.5cm 로 감쌌다. 쉬는 자세(parts.arms)로 두면 겨눈 팔이 상자 밖으로 나가 보이는 팔을 쏴도
+  // 맞지 않았다 (겨눈 자세에서 팔 꼭짓점이 상자 안에 든 몫 0.08, 0.15).
+  postures: {
+    ready: {
+      arms: [
+        { side: -1, x: -0.16, y: 0.05, turn: -0.69, width: 0.14, depth: 0.25, z: [1.15, 1.47] },
+        { side: -1, x: -0.08, y: 0.15, turn: -0.71, width: 0.12, depth: 0.16, z: [1.08, 1.28] },
+        { side: -1, x: -0.02, y: 0.3, turn: -0.21, width: 0.11, depth: 0.3, z: [0.96, 1.2] },
+        { side: 1, x: 0.21, y: -0.12, turn: -1.02, width: 0.14, depth: 0.16, z: [1.1, 1.47] },
+        { side: 1, x: 0.22, y: -0.04, turn: 0.41, width: 0.12, depth: 0.19, z: [1.09, 1.23] },
+        { side: 1, x: 0.13, y: 0.09, turn: 0.72, width: 0.11, depth: 0.29, z: [1.06, 1.2] },
+      ],
+    },
+    aim: {
+      arms: [
+        { side: -1, x: -0.13, y: 0.08, turn: -0.44, width: 0.14, depth: 0.33, z: [1.36, 1.5] },
+        { side: -1, x: -0.05, y: 0.24, turn: -0.47, width: 0.12, depth: 0.19, z: [1.37, 1.49] },
+        { side: -1, x: 0.04, y: 0.42, turn: -0.45, width: 0.11, depth: 0.34, z: [1.38, 1.55] },
+        { side: 1, x: 0.24, y: -0.04, turn: -0.26, width: 0.14, depth: 0.32, z: [1.26, 1.47] },
+        { side: 1, x: 0.22, y: 0.1, turn: 1.05, width: 0.12, depth: 0.18, z: [1.27, 1.43] },
+        { side: 1, x: 0.1, y: 0.2, turn: 0.83, width: 0.11, depth: 0.28, z: [1.32, 1.52] },
+      ],
+    },
+  },
 };
 
-// 군인 과녁의 동작 (그림에만 쓴다. 판정 상자는 동작과 상관없이 TARGET.parts 그대로). 동작은 군인 파일
+// 군인 과녁의 동작 (그림에만 쓴다. 판정 상자는 동작과 상관없이 자세마다 정한 것 그대로, TARGET.postures). 동작은 군인 파일
 // (assets/soldier_*.glb, 동작은 Quaternius Universal Animation Library 를 blender/soldier_v1.py 가 옮긴 것)에 들어 있고,
 // 어느 동작을 몇 초째로 얼마나 섞을지는 view/soldierpose.js 가 게임 시계(틱)로 정한다. 숫자는 모두 틱.
 export const SOLDIER = {

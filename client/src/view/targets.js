@@ -5,7 +5,7 @@
 // 하네스가 잰다 (harness/verify.mjs 의 '군인 동작' 단계).
 // 방탄복과 헬멧은 군인 파일 안의 따로 켜고 끄는 메시(노드 extras 의 hodl_gear: vest, helmet)다. 판정 상자를 키우지 않고
 // 과녁의 방어구(평면도 targets 의 vest, helmet)를 입었을 때만 보인다. 헬멧을 벗으면 팀의 모자(cap: 청랑 털모자, 적호 챙
-// 넓은 천 모자)를 쓴다. 배낭(pack), 장비 묶음(kit: 군화, 무릎 보호대, 걷은 소매 단, 주머니), 오른손의 권총(pistol)은 늘 보인다.
+// 넓은 천 모자)를 쓴다. 배낭(pack), 장비 묶음(kit: 군화, 무릎 보호대, 걷은 소매 단, 주머니), 두 손의 팀 소총(rifle)은 늘 보인다.
 //
 // 동작: 군인 파일 안의 동작(idle, aim, shoot, hit_head, hit_chest, death)을 view/soldierpose.js 가 게임 시계로 고른 시각과
 // 무게로 섞는다. 믹서의 시계는 쓰지 않고 그림마다 동작의 시각을 직접 넣는다 (화면 빠르기와 상관없이 같은 틱이면 같은 자세).
@@ -15,9 +15,8 @@ import * as THREE from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 
 import { SOLDIER, TARGET } from "../config.js";
+import { localHitboxes, targetPosture } from "../sim/targets.js";
 import { soldierPose } from "./soldierpose.js";
-
-const HIT_FLASH_TICKS = 6;
 
 // 몸 꼭짓점을 가장 무거운 뼈로 부위에 나눈다 (단위 시험의 partOf 와 같다). z 는 평면도 높이
 export function partOfBone(bone, z) {
@@ -45,8 +44,7 @@ export function createTargetViews(scene, targets, models, fx = {}) {
     const body = cloneSkinned(src);
     turn.add(body);
 
-    // 맞으면 붉게 번쩍인다: 복제한 군인은 재질을 함께 쓰므로 과녁마다 재질을 따로 둔다
-    const mats = [];
+    // 맞은 표시는 피가 맡는다 (2026-10-10 까지는 몸 전체가 붉게 번쩍였다. 피가 튀게 되어 뺐다)
     const gear = { vest: [], helmet: [], cap: [] };
     let skinned = null;
     let fall = [0, -1];
@@ -61,12 +59,6 @@ export function createTargetViews(scene, targets, models, fx = {}) {
       o.castShadow = true;
       o.receiveShadow = true;
       o.frustumCulled = false; // 동작으로 몸이 처음 자리 밖으로 나가도 그린다
-      o.material = [o.material].flat().map((m) => {
-        const c = m.clone();
-        mats.push(c);
-        return c;
-      });
-      if (o.material.length === 1) o.material = o.material[0];
     });
 
     // 동작: 이름마다 하나씩 틀어 두고, 그림마다 시각과 무게만 바꾼다
@@ -88,7 +80,7 @@ export function createTargetViews(scene, targets, models, fx = {}) {
       if (o.isBone && /^(thigh|calf)_[lr]$|^muzzle$|^Head$/.test(o.name)) bones[o.name] = o;
     });
 
-    // 총구 불꽃: 총구 뼈(권총 끝)에 붙인다. 되쏘는 군인이 쏠 때만 보인다
+    // 총구 불꽃: 총구 뼈(소총 끝)에 붙인다. 되쏘는 군인이 쏠 때만 보인다
     let flash = null;
     if (t.shoots) {
       if (fx.muzzle && bones.muzzle) {
@@ -108,7 +100,7 @@ export function createTargetViews(scene, targets, models, fx = {}) {
     }
 
     scene.add(root);
-    return { root, turn, body, gear, flash, mats, mixer, actions, len, fall, bones, skinned, pose: null };
+    return { root, turn, body, gear, flash, mixer, actions, len, fall, bones, skinned, pose: null };
   });
 
   const q = new THREE.Quaternion();
@@ -169,9 +161,6 @@ export function createTargetViews(scene, targets, models, fx = {}) {
         }
       }
 
-      const flash = t.lastHitTick !== null && tick - t.lastHitTick < HIT_FLASH_TICKS ? 1 - (tick - t.lastHitTick) / HIT_FLASH_TICKS : 0;
-      // 맞은 표시는 피가 맡고, 몸은 아주 조금만 붉어진다 (처음 값 1.0 은 온몸이 분홍으로 번쩍여 피를 가렸다)
-      for (const m of v.mats) m.emissive?.setRGB(flash * 0.18, flash * 0.03, flash * 0.02);
     });
   }
 
@@ -187,33 +176,45 @@ export function createTargetViews(scene, targets, models, fx = {}) {
     if (!partCache.has(m.geometry)) {
       const js = m.geometry.attributes.skinIndex, ws = m.geometry.attributes.skinWeight;
       const parts = [];
+      const segs = [];
       for (let k = 0; k < pos.count; k++) {
         let best = 0;
         for (let c = 1; c < 4; c++) if (ws.getComponent(k, c) > ws.getComponent(k, best)) best = c;
         const bone = m.skeleton.bones[js.getComponent(k, best)].name;
         parts.push(partOfBone(bone, pos.getY(k)));
+        // 팔은 위팔과 아래팔(손 포함)로 나눠서도 범위를 잰다 (자세마다 팔 판정 상자를 정할 때)
+        segs.push(/^upperarm/.test(bone) ? `upper_${bone.slice(-1)}` : /^(lowerarm|hand|index|middle|pinky|ring|thumb)/.test(bone) ? `fore_${bone.slice(-1)}` : null);
       }
-      partCache.set(m.geometry, parts);
+      partCache.set(m.geometry, { parts, segs });
     }
-    const parts = partCache.get(m.geometry);
+    const { parts, segs } = partCache.get(m.geometry);
     const toRoot = new THREE.Matrix4().copy(v.root.matrixWorld).invert().multiply(m.matrixWorld);
     const p = new THREE.Vector3();
-    const P = TARGET.parts;
+    // 이 과녁의 지금 자세의 판정 상자 (sim 과 같은 것). 팔은 그쪽 팔 상자들 가운데 하나에라도 들면 안
+    const boxes = localHitboxes(targetPosture(targets[i]));
     const boxOf = { head: ["head", 0], body: ["body", 0], legs: ["legs", 0], arm_l: ["arms", -1], arm_r: ["arms", 1] };
+    const inAny = (part, side, x, y, z) =>
+      boxes.some((b) => {
+        if (b.part !== part || b.side !== side) return false;
+        const dx = x - b.x, dy = y - b.y, c = Math.cos(b.turn), s = Math.sin(b.turn);
+        const lx = c * dx + s * dy, ly = -s * dx + c * dy;
+        return Math.abs(lx) <= b.width / 2 + tol && Math.abs(ly) <= b.depth / 2 + tol && z >= b.z[0] - tol && z <= b.z[1] + tol;
+      });
     const count = {}, inside = {};
     for (let k = 0; k < pos.count; k++) {
       m.getVertexPosition(k, p).applyMatrix4(toRoot);
       const [x, y, z] = [p.x, -p.z, p.y];
       const key = parts[k];
       const [part, side] = boxOf[key];
-      const b = P[part];
-      const cx = side * (b.side ?? 0);
       count[key] = (count[key] ?? 0) + 1;
       if (extent) {
-        const e = (extent[key] ??= [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
-        [x, y, z].forEach((c, a) => ((e[0][a] = Math.min(e[0][a], c)), (e[1][a] = Math.max(e[1][a], c))));
+        for (const name of [key, segs[k]]) {
+          if (!name) continue;
+          const e = (extent[name] ??= [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
+          [x, y, z].forEach((c, a) => ((e[0][a] = Math.min(e[0][a], c)), (e[1][a] = Math.max(e[1][a], c))));
+        }
       }
-      if (Math.abs(x - cx) <= b.width / 2 + tol && Math.abs(y) <= b.depth / 2 + tol && z >= b.z[0] - tol && z <= b.z[1] + tol) inside[key] = (inside[key] ?? 0) + 1;
+      if (inAny(part, side, x, y, z)) inside[key] = (inside[key] ?? 0) + 1;
     }
     return Object.fromEntries(Object.keys(count).map((k) => [k, (inside[k] ?? 0) / count[k]]));
   }

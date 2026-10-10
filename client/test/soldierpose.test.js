@@ -26,7 +26,14 @@ test("서 있으면 idle, 되쏘는 군인은 aim 을 되풀이하고, 숨 쉬�
   assert.notEqual(idlePhase("target_01"), idlePhase("target_02"));
 });
 
-test("맞은 부위마다 움찔: 머리 hit_head, 몸통과 팔 hit_chest (섞는 몫 flinchWeight), 다리는 맞은 쪽으로 휘청, 끝나면 idle", () => {
+test("맞은 부위마다 움찔: 머리 hit_head, 몸통과 팔 hit_chest (섞는 몫 flinchWeight), 겨눈 군인은 겨눈 채로(_aim), 다리는 맞은 쪽으로 휘청, 끝나면 idle", () => {
+  const aimLen = { ...LEN, hit_head_aim: 0.433, hit_chest_aim: 0.333 };
+  const sh = target({ shoots: true, lastHit: { tick: 200, part: "body", dir: [0, 1, 0], point: null } });
+  const has = (p, c) => p.layers.some((l) => l.clip === c && l.weight > 0.4);
+  const ps = soldierPose(sh, 203, aimLen, FALL);
+  assert.ok(has(ps, "hit_chest_aim") && has(ps, "aim") && !has(ps, "hit_chest"), JSON.stringify(ps.layers));
+  const pn = soldierPose({ ...sh, shoots: false }, 203, aimLen, FALL);
+  assert.ok(has(pn, "hit_chest") && has(pn, "idle"), JSON.stringify(pn.layers));
   for (const [part, want] of [["head", "hit_head"], ["body", "hit_chest"], ["arms", "hit_chest"]]) {
     const t = target({ lastHit: { tick: 200, part, dir: [0, 1, 0], point: null } });
     const p = soldierPose(t, 203, LEN, FALL);
@@ -102,17 +109,19 @@ const gltf = (team) => {
   return JSON.parse(b.toString("utf8", 20, 20 + b.readUInt32LE(12)));
 };
 
-test("군인 파일에 동작 여섯, 쓰러지는 쪽(death_fall, 뒤로), 오른손의 권총과 그 끝의 총구 뼈가 있다 (두 팀)", () => {
+test("군인 파일에 동작 여덟, 쓰러지는 쪽(death_fall, 뒤로), 두 손의 팀 소총과 그 끝의 총구 뼈가 있다 (두 팀)", () => {
   for (const team of ["wolf", "tiger"]) {
     const j = gltf(team);
     const names = j.animations.map((a) => a.name).sort();
-    assert.deepEqual(names, ["aim", "death", "hit_chest", "hit_head", "idle", "shoot"]);
+    assert.deepEqual(names, ["aim", "death", "hit_chest", "hit_chest_aim", "hit_head", "hit_head_aim", "idle", "shoot"]);
     const rig = j.nodes.find((n) => n.extras?.hodl_kind === "soldier");
     const fall = JSON.parse(rig.extras.death_fall);
     assert.ok(fall[1] < -0.8 && Math.abs(fall[0]) < 0.2, `뒤로 눕는다 ${fall}`);
-    assert.ok(j.nodes.some((n) => n.extras?.hodl_gear === "pistol"), "권총");
+    assert.ok(j.nodes.some((n) => n.extras?.hodl_gear === "rifle"), "소총");
+    assert.ok(!j.nodes.some((n) => n.extras?.hodl_gear === "pistol"), "권총은 없다");
     const muzzle = j.nodes.findIndex((n) => n.name === "muzzle");
-    const hand = j.nodes.findIndex((n) => n.name === "hand_r");
-    assert.ok(muzzle >= 0 && j.nodes[hand].children.includes(muzzle), "총구 뼈는 오른손 뼈의 자식");
+    const gun = j.nodes.findIndex((n) => n.name === "gun");
+    const spine = j.nodes.findIndex((n) => n.name === "spine_03");
+    assert.ok(muzzle >= 0 && j.nodes[gun].children.includes(muzzle) && j.nodes[spine].children.includes(gun), "총구 뼈는 소총 뼈의 자식, 소총 뼈는 몸통 뼈의 자식");
   }
 });

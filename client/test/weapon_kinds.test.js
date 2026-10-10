@@ -7,11 +7,14 @@ import { TARGET } from "../src/config.js";
 import { WEAPONS, WEAPON_ORDER } from "../src/weapons.js";
 import { expectedRaw } from "./oracle.js";
 import { createGame, stepGame, eyePosition, aimDirection } from "../src/sim/game.js";
+import { aimPoint, localHitboxes } from "../src/sim/targets.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const { rifle: RIFLE, sniper: SNIPER, pistol: PISTOL, knife: KNIFE } = WEAPONS;
 const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
 const T03 = [17.5, 9.0]; // 샛골목 문 너머 과녁, 서쪽을 본다. 방어구 없음.
+// target_03 의 그 부위 가운데 지금 자리에서 보이는 점 (소총을 낮춰 든 손이 배 앞에 있어 몸통은 그 위 가슴)
+const see = (g, part) => aimPoint(g.targets.find((t) => t.id === "target_03"), part, 0, eyePosition(g.player));
 
 function setup(x = 15.5, y = 9.0, seed = 1) {
   const g = createGame(plan, seed);
@@ -149,7 +152,7 @@ test("권총으로 과녁 부위마다 쏘면 그 부위에 권총 피해가 들
   for (const part of ["head", "body", "legs"]) {
     const g = setup();
     equip(g, { slot: 2 });
-    const hit = of(once(g, { ...aimAt(g, [...T03, PART_Z[part]]), fire: true }), "hit")[0];
+    const hit = of(once(g, { ...aimAt(g, see(g, part)), fire: true }), "hit")[0];
     assert.equal(hit?.part, part);
     assert.equal(hit.damage, expectedRaw(PISTOL, part, hit.dist));
   }
@@ -206,7 +209,7 @@ function sniperAngles(scoped, n = 20) {
     once(g, { slot: 1 });
     hold(g, SNIPER.drawTicks);
     if (scoped) once(g, { aim: true });
-    const aim = aimAt(g, [...T03, PART_Z.head]);
+    const aim = aimAt(g, see(g, "head"));
     const shot = of(once(g, { ...aim, fire: true }), "shot")[0];
     const want = aimDirection(aim.yaw, aim.pitch);
     out.push({ angle: Math.acos(Math.min(1, shot.dir.reduce((s, v, i) => s + v * want[i], 0))), shot });
@@ -231,7 +234,7 @@ test("저격총은 확대하고 몸통 한 발이면 쓰러지고, 연사가 느
   once(g, { slot: 1 });
   hold(g, SNIPER.drawTicks);
   once(g, { aim: true });
-  const aim = aimAt(g, [...T03, PART_Z.body]);
+  const aim = aimAt(g, see(g, "body"));
   const hit = of(once(g, { ...aim, fire: true }), "hit")[0];
   assert.equal(hit.part, "body");
   assert.equal(hit.damage, expectedRaw(SNIPER, "body", hit.dist));
@@ -250,7 +253,7 @@ test("저격총은 확대하고 몸통 한 발이면 쓰러지고, 연사가 느
 test("칼은 range 안의 과녁을 휘둘러 맞히고 칼 피해를 준다. 탄은 쓰지 않는다", () => {
   const g = setup(T03[0] - 1.2, T03[1]);
   equip(g, { slot: 3 });
-  const ev = once(g, { ...aimAt(g, [...T03, PART_Z.body]), fire: true });
+  const ev = once(g, { ...aimAt(g, see(g, "body")), fire: true });
   assert.equal(of(ev, "shot").length, 0);
   const swing = of(ev, "swing")[0];
   assert.equal(swing.hit.kind, "target");
@@ -264,7 +267,7 @@ test("칼은 range 안의 과녁을 휘둘러 맞히고 칼 피해를 준다. �
 test("칼은 range 보다 먼 과녁은 맞지 않는다", () => {
   const g = setup(T03[0] - 2.2, T03[1]);
   equip(g, { slot: 3 });
-  const ev = once(g, { ...aimAt(g, [...T03, PART_Z.body]), fire: true });
+  const ev = once(g, { ...aimAt(g, see(g, "body")), fire: true });
   assert.equal(of(ev, "swing")[0].hit, null);
   assert.deepEqual(of(ev, "hit"), []);
 });
@@ -273,14 +276,26 @@ test("칼은 가운데에서 조금 빗나가도(cone 안) 맞고, 그보다 크
   const swingAt = (offYaw) => {
     const g = setup(T03[0] - 1.0, T03[1]);
     equip(g, { slot: 3 });
-    const aim = aimAt(g, [...T03, PART_Z.body]);
+    const aim = aimAt(g, [...T03, PART_Z.body]); // 어느 부위든 닿는지만 본다 (몸통 가운데 높이에서 몸 폭이 가장 넓다)
     return of(once(g, { yaw: aim.yaw + offYaw, pitch: aim.pitch, fire: true }), "hit")[0];
   };
-  // 1m 앞에서 몸통과 팔을 합친 반폭 0.35m 는 0.34 rad 쯤. 가운데 줄만이면 0.4 rad 는 빗나가지만,
-  // cone(0.12) 만큼 안쪽으로 벌린 줄이 과녁에 닿는다. 0.7 rad 는 벌린 줄로도 닿지 않는다.
-  assert.ok(Math.atan(0.35 / 1.0) < 0.4 && Math.atan(0.35 / 1.0) > 0.4 - KNIFE.cone);
-  assert.ok(swingAt(0.4), "cone 으로 벌린 줄이 닿는다");
-  assert.ok(swingAt(-0.4), "반대쪽도");
+  // 몸통 가운데 높이에서 과녁(소총을 낮춰 든 자세, ready)의 반폭: 그 높이를 지나는 판정 상자 모서리 가운데 가장 바깥 (좁은 쪽)
+  const z = PART_Z.body;
+  const half = Math.min(
+    ...[-1, 1].map((side) =>
+      Math.max(
+        ...localHitboxes("ready")
+          .filter((b) => b.z[0] <= z && b.z[1] >= z && (b.part !== "arms" || b.side === side))
+          .flatMap((b) => [-1, 1].flatMap((u) => [-1, 1].map((v) => side * (b.x + Math.cos(b.turn) * u * (b.width / 2) - Math.sin(b.turn) * v * (b.depth / 2))))),
+      ),
+    ),
+  );
+  // 1m 앞에서 반폭 half 는 atan(half) rad. 가운데 줄만이면 그보다 cone 의 절반 더 벌린 줄은 빗나가지만, cone 만큼 안쪽으로
+  // 벌린 줄이 과녁에 닿는다. 0.7 rad 는 벌린 줄로도 닿지 않는다.
+  const off = Math.atan(half / 1.0) + KNIFE.cone / 2;
+  assert.ok(half > 0.25 && half < 0.4, `반폭 ${half}`);
+  assert.ok(swingAt(off), `cone 으로 벌린 줄이 닿는다 (${off.toFixed(3)} rad)`);
+  assert.ok(swingAt(-off), "반대쪽도");
   assert.equal(swingAt(0.7), undefined);
 });
 

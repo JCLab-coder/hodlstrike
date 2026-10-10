@@ -90,23 +90,14 @@ async function readHud() {
   }));
 }
 
-// 과녁 부위 가운데의 평면도 좌표. side 는 팔처럼 좌우 둘인 부위에서 -1 왼쪽, 1 오른쪽 (과녁이 보는 쪽 기준).
-// 과녁 좌우 축은 yaw 를 돌린 x 축이다 (sim/targets.js 와 같다).
-function partPoint(t, part, side = 0) {
-  const off = side * (TARGET.parts[part].side ?? 0);
-  const yaw = (t.yaw * Math.PI) / 180;
-  return [t.x + off * Math.cos(yaw), t.y + off * Math.sin(yaw), PART_Z[part]];
-}
-
 // 과녁 하나를 한 발씩 쏴서 쓰러질 때까지 몇 발이 들었는지 센다. 발마다 퍼짐이 가라앉도록 쉰다.
 // 맞은 일과 그동안 낸 소리 이름도 돌려준다.
 async function shootUntilDown(targetId, part, side = 0, maxShots = 10) {
-  const t = (await state()).targets.find((t) => t.id === targetId);
   return H(
-    ({ targetId, point, maxShots }) => {
+    ({ targetId, part, side, maxShots }) => {
       const h = window.__harness;
       const from = h.state().tick;
-      h.aimAt(point);
+      h.aimPart(targetId, part, side);
       const hits = [];
       let shots = 0;
       while (shots < maxShots && !h.state().targets.find((t) => t.id === targetId).down) {
@@ -118,7 +109,7 @@ async function shootUntilDown(targetId, part, side = 0, maxShots = 10) {
       const sounds = h.sounds(from).map((e) => e.name);
       return { shots, hits, sounds, down: h.state().targets.find((t) => t.id === targetId).down };
     },
-    { targetId, point: partPoint(t, part, side), maxShots },
+    { targetId, part, side, maxShots },
   );
 }
 
@@ -306,8 +297,7 @@ async function run(plainPage) {
         h.placePlayer(f);
         h.step(60); // 앞 단계의 헤드샷 표시가 사라지도록
       }, front);
-      const t = (await state()).targets.find((t) => t.id === target.id);
-      await H((p) => window.__harness.aimAt(p), partPoint(t, "arms", side));
+      await H(({ id, side }) => window.__harness.aimPart(id, "arms", side), { id: target.id, side });
       await snap("조준");
       const r = await shootUntilDown(target.id, "arms", side);
       const dmg = tableDamage(r.hits[0]);
@@ -326,7 +316,7 @@ async function run(plainPage) {
   await stage(`방탄복과 헬멧 (${target.id})`, async (check, snap) => {
     const pen = RIFLE.armorPenetration;
     const r = await H(
-      ({ f, id, z }) => {
+      ({ f, id }) => {
         const h = window.__harness;
         h.reviveTargets();
         h.resetWeapon();
@@ -334,18 +324,17 @@ async function run(plainPage) {
         h.placePlayer(f);
         h.step(60);
         const before = h.state().targets.find((t) => t.id === id);
-        const t = before;
-        const shoot = (zz) => {
-          h.aimAt([t.x, t.y, zz]);
+        const shoot = (part) => {
+          h.aimPart(id, part);
           h.shoot();
           return h.step(30).find((e) => e.type === "hit");
         };
-        const body = shoot(z.body);
+        const body = shoot("body");
         const afterBody = h.state().targets.find((t) => t.id === id);
-        const head = shoot(z.head);
+        const head = shoot("head");
         return { before, body, afterBody, head, after: h.state().targets.find((t) => t.id === id) };
       },
-      { f: front, id: target.id, z: PART_Z },
+      { f: front, id: target.id },
     );
     check("방탄복과 헬멧을 입었고 내구도가 가득이다", r.before.vest && r.before.helmet && r.before.armor === TARGET.armor.vestDurability, `내구도 ${r.before.armor}`);
     check("몸통에 맞았다", r.body?.part === "body", r.body?.part);
@@ -497,13 +486,13 @@ async function run(plainPage) {
           h.selectSlot(3);
           h.step(1);
           h.step(h.state().weapon.drawEndTick - h.state().tick);
-          h.aimAt(p);
+          h.aimPart(p, "body");
           const from = h.state().tick;
           h.shoot();
           const evs = h.step(1);
           return { swing: evs.find((e) => e.type === "swing"), hit: evs.find((e) => e.type === "hit"), sounds: h.sounds(from).map((e) => e.name) };
         },
-        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: [target.at[0], target.at[1], PART_Z.body] },
+        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: target.id },
       );
     const close = await swingFrom(1.2);
     await H(() => window.__harness.step(3)); // 휘두르는 동작 가운데쯤을 찍는다
@@ -787,7 +776,7 @@ async function run(plainPage) {
   // target_03 앞 distance m 에서 무기를 꺼내 (저격총은 확대하고) 부위 가운데를 한 번 쏘거나 휘두른다
   const sceneShot = (weaponId, part, gear, distance) =>
     H(
-      ({ weaponId, slot, scope, part, z, gear, distance, at }) => {
+      ({ weaponId, slot, scope, part, gear, distance, at }) => {
         const h = window.__harness;
         h.resetTargets();
         h.resetWeapon();
@@ -803,12 +792,12 @@ async function run(plainPage) {
           h.aim();
           h.step(1);
         }
-        h.aimAt([at[0], at[1], z]);
+        h.aimPart("target_03", part, part === "arms" ? 1 : 0);
         h.shoot();
         const hit = h.step(1).find((e) => e.type === "hit");
         return { hit, weapon: h.state().weapon.id, t: h.state().targets.find((t) => t.id === "target_03") };
       },
-      { weaponId, slot: WEAPONS[weaponId].slot, scope: !!WEAPONS[weaponId].scope, part, z: PART_Z[part], gear, distance, at: target.at },
+      { weaponId, slot: WEAPONS[weaponId].slot, scope: !!WEAPONS[weaponId].scope, part, gear, distance, at: target.at },
     );
   const SCENE_WEAPONS = ["rifle", "pistol", "sniper", "knife"];
   const sceneDistance = (id) => (WEAPONS[id].kind === "melee" ? 1.2 : 2.5);
@@ -1488,7 +1477,9 @@ async function checkSoldiers(browser) {
         if (o.hp) h.setTargetHp(o.id, o.hp);
         h.placePlayer(o.player);
         h.step(30);
-        h.aimAt(o.aim);
+        // aim 이 부위 이름이면 그 부위 가운데 보이는 점 (소총을 든 손이 배 앞에 있다)
+        if (typeof o.aim === "string") h.aimPart(o.id, o.aim);
+        else h.aimAt(o.aim);
       }, o);
     const fire = (wait) =>
       E((wait) => {
@@ -1503,7 +1494,7 @@ async function checkSoldiers(browser) {
         return { evs, poses, st: h.state() };
       }, wait);
     const front = { id: "target_02", place: { x: 5, y: 5.2, yaw: 180 }, player: { x: 5, y: 2.2, yaw: 0, pitch: 0 }, hp: 100000 };
-    for (const [part, aim, want] of [["head", [5, 5.2, 1.64], "hit_head"], ["body", [5, 5.2, 1.2], "hit_chest"], ["legs", [4.9, 5.2, 0.45], "stagger"]]) {
+    for (const [part, aim, want] of [["head", "head", "hit_head"], ["body", "body", "hit_chest"], ["legs", [4.9, 5.2, 0.45], "stagger"]]) {
       await setup({ ...front, aim });
       const o = await fire(12);
       const hit = o.evs.find((e) => e.type === "hit");
@@ -1556,23 +1547,24 @@ async function checkSoldiers(browser) {
     });
     const fa = sh?.a.flashAt;
     const reach = fa && Math.hypot(fa[0] - 5, fa[1] - 5.2);
-    add("되쏘는 군인: 겨눈 채 쏘는 틱에 쏘는 동작과 총구 불꽃, 불꽃은 몸 앞 0.3~0.9m, 높이 1.1~1.7m", sh && sh.a.flashVisible && sh.a.layers.some((l) => l.clip === "shoot") && reach > 0.3 && reach < 0.9 && fa[2] > 1.1 && fa[2] < 1.7 && !sh.b.flashVisible && sh.b.layers.some((l) => l.clip === "shoot" || l.clip === "aim"), sh ? `불꽃 ${fa?.join(", ")} (몸에서 ${reach?.toFixed(2)}m), 10틱 뒤 불꽃 ${sh.b.flashVisible}` : "쏘지 않았다");
+    add("되쏘는 군인: 겨눈 채 쏘는 틱에 쏘는 동작과 총구 불꽃, 불꽃은 소총 끝(몸 앞 0.6~1.2m, 높이 1.1~1.7m)", sh && sh.a.flashVisible && sh.a.layers.some((l) => l.clip === "shoot") && reach > 0.6 && reach < 1.2 && fa[2] > 1.1 && fa[2] < 1.7 && !sh.b.flashVisible && sh.b.layers.some((l) => l.clip === "shoot" || l.clip === "aim"), sh ? `불꽃 ${fa?.join(", ")} (몸에서 ${reach?.toFixed(2)}m), 10틱 뒤 불꽃 ${sh.b.flashVisible}` : "쏘지 않았다");
     // 6) 피: 담 앞(담은 0.6m 뒤)의 군인을 남쪽으로 쏜다. 튀는 것은 남쪽으로, 핏자국은 담에. 머리는 더 크게. 상한
-    const blood = async (x, z) => {
-      await setup({ id: "target_02", place: { x, y: 0.65, yaw: 0 }, player: { x, y: 3.6, yaw: 180, pitch: 0 }, hp: 100000, aim: [x, 0.65, z] });
+    const blood = async (x, part) => {
+      await setup({ id: "target_02", place: { x, y: 0.65, yaw: 0 }, player: { x, y: 3.6, yaw: 180, pitch: 0 }, hp: 100000, aim: part });
       return E(() => {
         const h = window.__harness;
         h.shoot();
-        h.step(1);
+        const hit = h.step(1).find((e) => e.type === "hit");
         const parts = h.state().impacts.particles.filter((q) => q.material === "blood");
         const st = h.state().impacts.stains;
-        return { parts: parts.length, stain: st.at(-1) ?? null, dirs: window.__harness.state().impacts.particles.length };
+        const shot = h.events(h.state().tick - 1).find((e) => e.type === "shot");
+        return { part: hit?.part, hitZ: shot?.hit?.point?.[2], parts: parts.length, stain: st.at(-1) ?? null };
       });
     };
-    const b1 = await blood(5, 1.2);
-    const b2 = await blood(3, 1.64);
+    const b1 = await blood(5, "body");
+    const b2 = await blood(3, "head");
     add("몸을 맞히면 핏방울과 붉은 안개가 튄다", b1.parts >= IMPACT.blood.chips.count, `${b1.parts}개`);
-    add(`핏자국이 뒤쪽 담(북쪽을 보는 면)에, 맞은 자리에서 ${IMPACT.blood.stains.reach}m 안, 맞은 높이보다 아래`, b1.stain && b1.stain.normal[1] === 1 && b1.stain.dist < IMPACT.blood.stains.reach && b1.stain.pos[2] < 1.2 && b1.stain.pos[1] < 0.2, b1.stain ? `자리 ${b1.stain.pos.join(", ")}, 거리 ${b1.stain.dist}` : "없음");
+    add(`핏자국이 뒤쪽 담(북쪽을 보는 면)에, 맞은 자리에서 ${IMPACT.blood.stains.reach}m 안, 맞은 높이보다 아래`, b1.stain && b1.stain.normal[1] === 1 && b1.stain.dist < IMPACT.blood.stains.reach && b1.part === "body" && b1.stain.pos[2] < b1.hitZ && b1.stain.pos[1] < 0.2, b1.stain ? `몸통 맞은 높이 ${b1.hitZ?.toFixed(2)}, 핏자국 ${b1.stain.pos.join(", ")}, 거리 ${b1.stain.dist}` : "없음");
     add("머리를 맞히면 핏자국과 튀는 것이 더 크고 많다", b2.stain && b1.stain && b2.stain.size > b1.stain.size * 1.3 && b2.parts > b1.parts, `핏자국 ${b1.stain?.size} → ${b2.stain?.size}, 튀는 것 ${b1.parts} → ${b2.parts}`);
     // 피가 쏜 반대쪽(탄이 날아간 남쪽, -y)으로 튄다: 6틱 뒤 핏방울 자리의 평균이 맞은 자리보다 남쪽
     const spray = await E(() => {

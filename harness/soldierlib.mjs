@@ -19,22 +19,27 @@ export const SCENARIOS = [
   { key: "hit_head", name: "머리 맞음", state: (T) => ({ shoots: false, lastShotTick: null, lastHit: { tick: T, part: "head", dir: [0, -1, 0], point: null } }), ticks: (T) => range(T, T + 26, 1) },
   { key: "hit_body", name: "몸통 맞음", state: (T) => ({ shoots: false, lastShotTick: null, lastHit: { tick: T, part: "body", dir: [0, -1, 0], point: null } }), ticks: (T) => range(T, T + 20, 1) },
   { key: "hit_arms", name: "팔 맞음", state: (T) => ({ shoots: false, lastShotTick: null, lastHit: { tick: T, part: "arms", dir: [0, -1, 0], point: null } }), ticks: (T) => range(T, T + 20, 1) },
+  { key: "hit_head_aim", name: "겨눈 채 머리 맞음", state: (T) => ({ shoots: true, lastShotTick: null, lastHit: { tick: T, part: "head", dir: [0, -1, 0], point: null } }), ticks: (T) => range(T, T + 26, 1) },
+  { key: "hit_body_aim", name: "겨눈 채 몸통 맞음", state: (T) => ({ shoots: true, lastShotTick: null, lastHit: { tick: T, part: "body", dir: [0, -1, 0], point: null } }), ticks: (T) => range(T, T + 20, 1) },
   { key: "legs", name: "다리 맞음 (휘청)", state: (T, t) => ({ shoots: false, lastShotTick: null, lastHit: { tick: T, part: "legs", dir: [0, -1, 0], point: [t.x + 0.1 * Math.cos((t.yaw * Math.PI) / 180), t.y + 0.1 * Math.sin((t.yaw * Math.PI) / 180), 0.5] } }), ticks: (T) => range(T, T + SOLDIER.stagger.ticks, 1) },
 ];
 
-// 하한: 부위별 상자 안 몫의 가장 낮은 값이 이보다 커야 한다. 2026-10-10 잰 값에서 0.04~0.06 낮춰 정했다 (docs/하네스.md 16).
-// 판정 상자는 몸 옆에 내린 팔, 모은 발로 서 있는 자세에 맞춘 것이라
-// - 겨누고 쏘는 동안은 두 손을 앞으로 뻗어 팔이 상자를 거의 벗어난다 (팔 0.08~0.17). 대신 머리, 몸통, 다리는 그대로다.
-// - 맞아 움찔하는 0.3초 남짓은 상체가 젖혀지고 팔이 흔들려, 몸통을 맞으면 머리가 상자 밖으로 반쯤 나간다 (머리 0.55).
-// - 서 있을 때 팔은 숨 쉬며 손이 앞뒤로 흔들려 0.8 남짓이다.
+// 하한: 부위별 상자 안 몫의 가장 낮은 값이 이보다 커야 한다. 잰 값에서 0.04~0.06 낮춰 정했다 (docs/하네스.md 16).
+// 판정 상자는 자세마다 다르다 (config.js 의 TARGET.postures, sim/targets.js 의 localHitboxes): 서 있는 군인은 소총을 낮춰 든
+// 팔(ready), 되쏘는 군인은 겨눈 팔(aim). 2026-10-10 두 번째 판(소총, 자세별 상자)에서 잰 값:
+// - 팔은 어느 동작에서나 0.81~1.00 (첫 판은 쉬는 자세 상자 하나라 겨눌 때 0.08, 0.15).
+// - 몸통을 맞아 움찔하는 0.3초 남짓은 상체가 젖혀져 머리가 상자 밖으로 반쯤 나간다 (서 있을 때 0.62, 겨눈 채 0.52).
+// - 다리를 맞아 휘청일 때 다리 0.80 (무릎을 꺾는다).
 export const FIT_LIMITS = {
-  idle: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.75, arm_r: 0.75 },
-  aim: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.05, arm_r: 0.1 },
-  shoot: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.05, arm_r: 0.1 },
-  hit_head: { head: 0.95, body: 0.92, legs: 0.87, arm_l: 0.49, arm_r: 0.67 },
-  hit_body: { head: 0.5, body: 0.92, legs: 0.87, arm_l: 0.42, arm_r: 0.73 },
-  hit_arms: { head: 0.5, body: 0.92, legs: 0.87, arm_l: 0.42, arm_r: 0.73 },
-  legs: { head: 0.92, body: 0.9, legs: 0.75, arm_l: 0.71, arm_r: 0.74 },
+  idle: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  aim: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  shoot: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.88, arm_r: 0.9 },
+  hit_head: { head: 0.95, body: 0.92, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  hit_body: { head: 0.57, body: 0.92, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  hit_arms: { head: 0.57, body: 0.92, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  hit_head_aim: { head: 0.95, body: 0.9, legs: 0.87, arm_l: 0.9, arm_r: 0.9 },
+  hit_body_aim: { head: 0.47, body: 0.9, legs: 0.87, arm_l: 0.76, arm_r: 0.9 },
+  legs: { head: 0.92, body: 0.9, legs: 0.75, arm_l: 0.8, arm_r: 0.9 },
 };
 
 // page: 하네스를 연 페이지, id: 잴 과녁. 돌려주는 것: { 동작 key: { min: {부위: 몫}, worst: {부위: 틱}, poses: [...] } }

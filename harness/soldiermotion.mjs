@@ -3,8 +3,9 @@
 // 피(맞은 쪽에서 쏜 반대쪽으로 튀기, 뒤쪽 벽과 바닥의 핏자국, 머리는 더 크게). 모두 실제로 쏴서 찍는다.
 // 맞춤: harness/soldierlib.mjs (상한 검사는 verify.mjs 의 '군인 동작' 단계).
 //   cd harness && npm run motion          # harness-output/motion-<시각>/
+//   cd harness && npm run motion -- --before ../harness-output/motion-<앞 판>   # 같은 장면을 앞 판과 위아래로 (비교.png)
 
-import { writeFileSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, writeFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { FIT_LIMITS, PARTS, PART_NAMES, SCENARIOS, judgeFits, measureFits } from "./soldierlib.mjs";
@@ -44,7 +45,9 @@ async function setup(id, place, opts = {}) {
       if (opts.hp) h.setTargetHp(id, opts.hp);
       h.placePlayer(opts.player);
       h.step(30);
-      if (opts.aim) h.aimAt(opts.aim);
+      // aim 이 부위 이름이면 그 부위 가운데 보이는 점 (소총을 든 손이 배 앞에 있다)
+      if (typeof opts.aim === "string") h.aimPart(id, opts.aim);
+      else if (opts.aim) h.aimAt(opts.aim);
     },
     { id, place, opts },
   );
@@ -81,14 +84,14 @@ try {
   await hud(true);
   const P = { x: 5, y: 2.2, yaw: 0, pitch: -6 };
 
-  // 1) 서 있기: 오른쪽 옆에서 (오른손의 권총), 숨 쉬는 동안
+  // 1) 서 있기: 오른쪽 옆에서 (두 손의 소총), 숨 쉬는 동안
   await setup("target_02", { x: 5, y: 5.2, yaw: 270 }, { player: P });
   await sequence("서 있기 옆", [0, 30, 60, 90, 120], { shoot: false });
   await setup("target_02", { x: 5, y: 5.2, yaw: 180 }, { player: P });
   await sequence("서 있기 앞", [0, 60], { shoot: false });
 
   // 2) 맞아 움찔하기 (체력을 크게 둬 쓰러지지 않게). 앞에서 쏜다
-  for (const [title, aim] of [["머리 맞음", [5, 5.2, 1.64]], ["몸통 맞음", [5, 5.2, 1.2]], ["다리 맞음", [4.9, 5.2, 0.45]]]) {
+  for (const [title, aim] of [["머리 맞음", "head"], ["몸통 맞음", "body"], ["다리 맞음", [4.9, 5.2, 0.45]]]) {
     await setup("target_02", { x: 5, y: 5.2, yaw: 180 }, { player: P, hp: 100000, aim });
     await sequence(title, [0, 3, 6, 10, 16, 24]);
   }
@@ -127,7 +130,7 @@ try {
 
   // 5) 피: 담 앞의 군인을 쏜다 (탄은 남쪽으로, 담은 0.6m 뒤). 몸통 한 발, 머리 한 발 (자리를 옮겨). 바닥: 가까이서 다리를 내려 쏜다
   const wall = { x: 5, y: 0.65, yaw: 0 };
-  await setup("target_02", wall, { player: { x: 5, y: 3.6, yaw: 180, pitch: -8 }, hp: 100000, aim: [5, 0.65, 1.2] });
+  await setup("target_02", wall, { player: { x: 5, y: 3.6, yaw: 180, pitch: -8 }, hp: 100000, aim: "body" });
   // 마지막 장은 비스듬히 옮겨 군인 뒤의 핏자국을 본다
   const lookStain = (x) => async (d) => d === 60 && H(async (x) => {
     const h = window.__harness;
@@ -161,6 +164,22 @@ try {
   await page.setViewportSize({ width: 1700, height: 1000 });
   await page.setContent(`<body style="margin:6px;background:#222">${html}</body>`);
   await page.screenshot({ path: join(out, "동작 모음.png"), fullPage: true });
+
+  // 앞 판과 견줌: 장면마다 대표 장 (같은 이름의 사진). 위가 앞 판, 아래가 이번 판
+  const at = process.argv.indexOf("--before");
+  if (at > 0) {
+    const before = process.argv[at + 1];
+    const pick = [["서있기옆", 0, "서 있기 (옆)"], ["서있기앞", 0, "서 있기 (앞)"], ["되쏘기", 0, "쏘는 틱 (총구 불꽃)"], ["되쏘기", 10, "쏜 뒤 (겨눔)"], ["몸통맞음", 0, "몸통 맞은 틱"], ["몸통맞음", 6, "몸통 맞음 0.1초"], ["피몸통", 1, "피 (몸통)"], ["앞에서쏨쓰러짐", 30, "쓰러짐 0.5초"]];
+    const find = (dir, key, d) => readdirSync(dir).find((f) => f.endsWith(`-${key}-${d}.png`));
+    const cell = (dir, key, d) => {
+      const f = find(dir, key, d);
+      return f && existsSync(join(dir, f)) ? `<img src="data:image/png;base64,${readFileSync(join(dir, f)).toString("base64")}" height="240">` : `<div style="height:240px;width:170px;color:#888">없음</div>`;
+    };
+    const row = (dir, label) => `<tr><td style="color:#eee;font:15px sans-serif;padding:4px">${label}</td>${pick.map(([k, d]) => `<td>${cell(dir, k, d)}</td>`).join("")}</tr>`;
+    await page.setViewportSize({ width: 2400, height: 700 });
+    await page.setContent(`<body style="margin:6px;background:#222"><table><tr><td></td>${pick.map(([, , t]) => `<td style="color:#ccc;font:13px sans-serif">${t}</td>`).join("")}</tr>${row(before, "고치기 전")}${row(out, "고친 뒤")}</table></body>`);
+    await page.screenshot({ path: join(out, "비교.png"), fullPage: true });
+  }
 } finally {
   await browser.close();
   server.stop();

@@ -13,7 +13,7 @@ import { WEAPONS } from "../src/weapons.js";
 import { armorBlock, falloffMultiplier, rawDamage } from "../src/sim/damage.js";
 import { blastDamage } from "../src/sim/grenade.js";
 import { expectedBlast, expectedHit, expectedRaw, expectedThroughArmor, same } from "./oracle.js";
-import { createTargets, damageTarget, stepTargets } from "../src/sim/targets.js";
+import { aimPoint, createTargets, damageTarget, stepTargets } from "../src/sim/targets.js";
 import { createGame, stepGame, eyePosition } from "../src/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
@@ -127,20 +127,23 @@ test("평면도의 vest, helmet 대로 과녁이 방어구를 입는다", () => 
 
 const RIFLE = WEAPONS.rifle;
 
-// (x, y) 에 서서 target_03(서쪽을 봄)의 한 부위를 한 발 쏜다
-function shootT03(x, z, gear, seed = 1) {
+// (x, y) 에 서서 target_03(서쪽을 봄)의 한 부위를 한 발 쏜다. 겨누는 점은 그 자리에서 보이는 그 부위 (sim/targets.js 의 aimPoint:
+// 소총을 낮춰 든 군인은 손과 아래팔이 배 앞에 있다)
+function shootT03(x, part, gear, seed = 1) {
   const g = createGame(plan, seed);
   Object.assign(g.player, { x, y: 9.0 });
-  Object.assign(g.targets.find((t) => t.id === "target_03"), gear);
+  const t = g.targets.find((t) => t.id === "target_03");
+  Object.assign(t, gear);
   const [ex, ey, ez] = eyePosition(g.player);
-  const aim = { yaw: Math.atan2(-(17.5 - ex), 9.0 - ey), pitch: Math.atan2(z - ez, Math.hypot(17.5 - ex, 9.0 - ey)) };
+  const [px, py, z] = aimPoint(t, part, 0, [ex, ey, ez]);
+  const aim = { yaw: Math.atan2(-(px - ex), py - ey), pitch: Math.atan2(z - ez, Math.hypot(px - ex, py - ey)) };
   for (const e of stepGame(g, { ...aim, fire: true })) if (e.type === "hit") return e;
   return null;
 }
 
 test("게임에서도 방탄복 몸통 피해 = 소총 피해 × 관통력, 내구도는 막은 만큼 준다", () => {
-  const bare = shootT03(15.5, 1.2, { vest: false, armor: 0 });
-  const vest = shootT03(15.5, 1.2, { vest: true, armor: 100 });
+  const bare = shootT03(15.5, "body", { vest: false, armor: 0 });
+  const vest = shootT03(15.5, "body", { vest: true, armor: 100 });
   assert.equal(bare.part, "body");
   assert.equal(vest.part, "body");
   near(bare.damage, rawDamage(RIFLE, "body", bare.dist));
@@ -151,9 +154,8 @@ test("게임에서도 방탄복 몸통 피해 = 소총 피해 × 관통력, 내�
 });
 
 test("게임에서도 헬멧 머리 피해 = 소총 피해 × 관통력", () => {
-  const z = 1.64;
-  const bare = shootT03(15.5, z, { helmet: false });
-  const helm = shootT03(15.5, z, { helmet: true });
+  const bare = shootT03(15.5, "head", { helmet: false });
+  const helm = shootT03(15.5, "head", { helmet: true });
   assert.equal(helm.part, "head");
   near(helm.damage, rawDamage(RIFLE, "head", helm.dist) * RIFLE.armorPenetration);
   assert.ok(helm.damage < bare.damage);
@@ -161,8 +163,8 @@ test("게임에서도 헬멧 머리 피해 = 소총 피해 × 관통력", () => 
 });
 
 test("멀리서 쏘면 거리 감소율대로 덜 아프다", () => {
-  const close = shootT03(15.5, 1.2, {});
-  const far = shootT03(11.0, 1.2, {}); // 샛골목 문 밖에서
+  const close = shootT03(15.5, "body", {});
+  const far = shootT03(11.0, "body", {}); // 샛골목 문 밖에서
   assert.equal(far.part, "body");
   assert.ok(far.dist > close.dist + 4, `${close.dist} → ${far.dist}`);
   near(far.damage / close.damage, RIFLE.falloff ** ((far.dist - close.dist) / 10));
@@ -223,10 +225,8 @@ function fireAt(weaponId, part, gear, distance) {
   Object.assign(g.player, { x: 17.5 - distance, y: 9.0 });
   const t = g.targets.find((x) => x.id === "target_03");
   Object.assign(t, gear);
-  const z = (TARGET.parts[part].z[0] + TARGET.parts[part].z[1]) / 2;
-  const side = TARGET.parts[part].side ?? 0;
-  const aimAt = [17.5, 9.0 + side, z];
   const [ex, ey, ez] = eyePosition(g.player);
+  const aimAt = aimPoint(t, part, part === "arms" ? 1 : 0, [ex, ey, ez]);
   const look = { yaw: Math.atan2(-(aimAt[0] - ex), aimAt[1] - ey), pitch: Math.atan2(aimAt[2] - ez, Math.hypot(aimAt[0] - ex, aimAt[1] - ey)) };
   const slot = WEAPONS[weaponId].slot;
   stepGame(g, { ...look, slot });

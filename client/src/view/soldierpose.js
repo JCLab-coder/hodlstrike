@@ -2,10 +2,11 @@
 // 모든 시간은 게임 시계(틱, 소수점은 두 틱 사이를 이어 그릴 때)로 잰다. 동작의 '몇 초째' 는 틱을 초로 바꾼 값이다.
 //
 // 동작 (군인 파일 안의 이름, blender/soldier_v1.py):
-//   idle     팔을 내리고 오른손에 권총을 든 채 숨 쉬듯 조금 움직인다 (되풀이). 과녁마다 시작을 어긋나게 해 함께 숨 쉬지 않는다
-//   aim      권총을 두 손으로 겨누고 숨 쉰다 (되쏘는 군인, 되풀이)
-//   shoot    쏜다 (되쏘는 군인이 쏜 틱부터 한 번)
-//   hit_head 머리를 맞아 고개가 젖혀진다, hit_chest 몸통이나 팔을 맞아 움찔한다
+//   idle     팀 소총을 두 손으로 몸 앞에 낮춰 든 채 숨 쉬듯 조금 움직인다 (되풀이). 과녁마다 시작을 어긋나게 해 함께 숨 쉬지 않는다
+//   aim      소총을 어깨에 대고 겨눈 채 숨 쉰다 (되쏘는 군인, 되풀이)
+//   shoot    쏜다 (되쏘는 군인이 쏜 틱부터 한 번, 소총이 뒤로 튄다)
+//   hit_head 머리를 맞아 고개가 젖혀진다, hit_chest 몸통이나 팔을 맞아 움찔한다. 겨눈 군인은 hit_head_aim, hit_chest_aim
+//            (겨눈 채로 움찔해 두 손이 소총에 남는다)
 //   death    뒤로 쓰러진다. 맞은 쪽 반대로 눕도록 몸 전체를 돌리고(turn), 일어날 때는 이것을 거꾸로 튼다
 // 다리를 맞으면 동작 대신 휘청인다 (stagger: 0~1 세기와 맞은 다리 쪽).
 
@@ -82,7 +83,8 @@ export function soldierPose(t, tick, len, fall = [0, -1]) {
   let over = null;
   if (t.lastHit && tick >= t.lastHit.tick) {
     const d = tick - t.lastHit.tick;
-    const kind = SOLDIER.flinch[t.lastHit.part] ?? "hit_chest";
+    let kind = SOLDIER.flinch[t.lastHit.part] ?? "hit_chest";
+    const aimed = kind !== "stagger" && t.shoots && len[`${kind}_aim`] !== undefined; // 겨눈 군인은 겨눈 채로 움찔 (두 손이 소총에)
     if (kind === "stagger") {
       if (d < SOLDIER.stagger.ticks) {
         const u = d / SOLDIER.stagger.ticks;
@@ -90,7 +92,9 @@ export function soldierPose(t, tick, len, fall = [0, -1]) {
         out.stagger = { amount: u < 0.2 ? smooth(u / 0.2) : smooth(1 - (u - 0.2) / 0.8), side: hitSide(t, t.lastHit.point) };
       }
     } else if (sec(d) < len[kind]) {
-      over = { clip: kind, d, length: len[kind], fadeIn: SOLDIER.hitFadeInTicks, weight: SOLDIER.flinchWeight[kind] ?? 1 };
+      const w = SOLDIER.flinchWeight[kind] ?? 1;
+      if (aimed) kind = `${kind}_aim`;
+      over = { clip: kind, d, length: len[kind], fadeIn: SOLDIER.hitFadeInTicks, weight: w };
     }
   }
   if (!over && t.shoots && t.lastShotTick !== null && tick >= t.lastShotTick && sec(tick - t.lastShotTick) < len.shoot) {

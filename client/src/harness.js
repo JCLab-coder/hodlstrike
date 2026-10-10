@@ -11,7 +11,8 @@ import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { flashWhite, smokeState } from "./sim/grenade.js";
 import { hitDirection, restoreHealth } from "./sim/health.js";
 import { createWeapon } from "./sim/weapon.js";
-import { aimAngles, burst } from "./sim/game.js";
+import { aimAngles, burst, eyePosition } from "./sim/game.js";
+import { aimPoint } from "./sim/targets.js";
 import { viewKickOffset } from "./view/viewkick.js";
 
 const deg = (rad) => (rad * 180) / Math.PI;
@@ -170,6 +171,15 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       return api.look(deg(Math.atan2(-dx, dy)), deg(Math.atan2(dz, Math.hypot(dx, dy))));
     },
 
+    // 과녁의 그 부위 가운데 지금 자리에서 보이는 점을 조준한다 (sim/targets.js 의 aimPoint. 자세마다 팔이 몸 앞에 와
+    // 상자 가운데가 가려질 수 있다). 겨눈 점(평면도)을 돌려준다. 보이는 점이 없으면 null 이고 조준을 바꾸지 않는다.
+    aimPart(id, part, side = 0) {
+      const t = game.targets.find((t) => t.id === id);
+      const p = aimPoint(t, part, side, eyePosition(game.player));
+      if (p) api.aimAt(p);
+      return p;
+    },
+
     // 이름들을 지금부터 ticks 틱 동안 누르고 있는다. ticks 가 0 이면 바로 뗀다.
     hold(names, ticks) {
       for (const name of [names].flat()) {
@@ -294,7 +304,15 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         update(tick);
         const v = update.views[i];
         const extent = {};
-        return { tick, fit: update.measureFit(i, tol, extent), extent, pose: { layers: v.pose.layers.map((l) => ({ ...l })), stagger: v.pose.stagger, turn: v.pose.turn, flash: v.pose.flash } };
+        // 팔 마디 자리 (과녁 기준 평면도 좌표: 오른쪽 +x, 앞 +y, 위 +z). 자세마다 팔 판정 상자를 정할 때 쓴다
+        const joints = {};
+        for (const n of ["upperarm_l", "lowerarm_l", "hand_l", "middle_03_l", "upperarm_r", "lowerarm_r", "hand_r", "middle_03_r"]) {
+          const b = v.body.getObjectByName(n);
+          if (!b) continue;
+          const p = v.root.worldToLocal(b.getWorldPosition(new b.position.constructor()));
+          joints[n] = [p.x, -p.z, p.y].map((c) => +c.toFixed(3));
+        }
+        return { tick, fit: update.measureFit(i, tol, extent), extent, joints, pose: { layers: v.pose.layers.map((l) => ({ ...l })), stagger: v.pose.stagger, turn: v.pose.turn, flash: v.pose.flash } };
       });
       Object.assign(t, saved);
       update(game.tick);
