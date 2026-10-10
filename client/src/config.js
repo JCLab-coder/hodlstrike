@@ -100,6 +100,26 @@ export const TARGET = {
   },
 };
 
+// 군인 과녁의 동작 (그림에만 쓴다. 판정 상자는 동작과 상관없이 TARGET.parts 그대로). 동작은 군인 파일
+// (assets/soldier_*.glb, 동작은 Quaternius Universal Animation Library 를 blender/soldier_v1.py 가 옮긴 것)에 들어 있고,
+// 어느 동작을 몇 초째로 얼마나 섞을지는 view/soldierpose.js 가 게임 시계(틱)로 정한다. 숫자는 모두 틱.
+export const SOLDIER = {
+  fadeTicks: 4, // 동작을 바꿀 때 섞어 넘어가는 시간
+  hitFadeInTicks: 1, // 맞은 동작은 거의 바로 (맞은 순간 움찔)
+  // 맞은 동작은 이만큼만 섞는다 (나머지는 서 있던 동작). 동작 팩의 맞는 동작은 상체를 크게 젖혀 머리가 30cm 뒤로 가서
+  // 판정 상자와 너무 벌어진다 (harness/soldierlib.mjs 로 잰다). 몸통 맞음을 0.7 로 섞으면 머리 상자 안 36%
+  flinchWeight: { hit_head: 0.7, hit_chest: 0.45 },
+  // 맞은 부위마다 움찔하는 동작. legs 는 동작 팩에 없어 무릎을 꺾고 골반을 기울여 휘청이게 만든다 (stagger)
+  flinch: { head: "hit_head", body: "hit_chest", arms: "hit_chest", legs: "stagger" },
+  // 각도는 라디안, drop 은 m. 처음 값(기울기 0.14, 허벅지 0.35, 정강이 0.75)은 머리가 옆으로 22cm 나가 머리 상자 안 0%
+  stagger: { ticks: ticks(0.45), thigh: 0.22, calf: 0.5, roll: 0.045, drop: 0.03 },
+  deathSpeed: 1.25, // 쓰러지는 동작(2.4초)을 이만큼 빠르게 (1.92초에 눕는다)
+  turnTicks: ticks(0.2), // 쓰러지기 시작할 때 맞은 쪽 반대로 눕도록 몸을 돌리는 시간
+  riseTicks: ticks(0.7), // 다시 일어나는 시간: 쓰러지는 동작을 거꾸로 튼다. 다시 서는 틱(respawnTicks)에 끝난다
+  shootFadeTicks: 2,
+  flashTicks: 3, // 되쏘는 군인의 총구 불꽃이 보이는 시간
+};
+
 export const VIEW = {
   fov: 75, // 세상을 보는 세로 시야각 (도). 조준과 판정은 이 카메라로 한다
   viewmodelFov: 40, // 1인칭 손과 총만 그리는 카메라의 세로 시야각 (도). 그 시절 게임처럼 좁게 해 총을 눈에서 떨어뜨려도 크고 덜 일그러진다. blender/arms_v1.py, harness/fit_view.py 와 같은 값
@@ -219,5 +239,21 @@ export const IMPACT = {
   },
   metal: {
     sparks: { count: 9, ticks: [5, 12], length: 0.04, speed: [3, 6.5], color: [1.0, 0.5, 0.08] }, // 더하기 섞기라 밝은 면 위에서 희게 날아가지 않게 주황 쪽으로
+  },
+  // 사람(군인 과녁)을 맞혔을 때의 피. 핏방울과 붉은 안개는 맞은 자리에서 탄이 날아간 쪽(쏜 반대쪽)으로 튄다.
+  // 핏자국은 맞은 자리에서 탄이 날아간 쪽으로 조금 아래로 reach 안의 벽이나 바닥에 남는다. 머리는 더 크고 많다.
+  blood: {
+    // 처음 값(안개 2덩이 0.1~0.32m 0x6a0c0a, 방울 10개 0.8~1.6cm)은 3m 에서 몸 위의 어두운 점 몇 개로만 보였다
+    dust: { count: 3, ticks: 18, size: [0.16, 0.5], speed: 1.0, color: 0x9a1812 },
+    chips: { count: 16, ticks: 24, size: [0.012, 0.024], speed: [1.8, 4.2], color: [0.32, 0.015, 0.01] },
+    spread: 0.45, // 튀는 방향이 탄 방향에서 퍼지는 정도 (1 이면 45도 남짓)
+    head: 1.6, // 머리를 맞히면 튀는 것의 수와 핏자국 크기를 이만큼
+    stains: {
+      max: 40, // 최근 핏자국만 남긴다 (총알 구멍과 따로 센다)
+      reach: 2.5, // 맞은 자리에서 이만큼 안의 벽이나 바닥에만 (m)
+      drop: 0.35, // 탄 방향에 아래로 이만큼 더해 (피는 떨어지며 묻는다)
+      size: 0.34, // 한 변 (m). 머리는 head 배
+      lift: 0.003,
+    },
   },
 };

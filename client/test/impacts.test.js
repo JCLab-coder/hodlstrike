@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { IMPACT } from "../src/config.js";
 import { buildColliders, materialDefaults } from "../src/sim/collision.js";
 import { createGame, traceShot } from "../src/sim/game.js";
-import { addImpact, createImpacts, holeFits, stepImpacts } from "../src/view/impacts.js";
+import { addBlood, addImpact, createImpacts, holeFits, stepImpacts } from "../src/view/impacts.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const glb = readFileSync(new URL("../../assets/map_block.glb", import.meta.url));
@@ -140,4 +140,32 @@ test("같은 맞음이면 같은 구멍과 튀는 것(게임 시계, 맞은 틱�
   for (let t = 8; t < 30; t++) stepImpacts(c, t);
   assert.deepEqual({ hit, boxes }, before);
   assert.notDeepEqual(a.particles.map((p) => p.vx), c.particles.map((p) => p.vx), "다른 틱이면 다르게 흩어진다");
+});
+
+test("사람을 맞히면 피: 핏방울과 붉은 안개가 탄이 날아간 쪽으로 튀고, 뒤쪽 담이나 바닥에 핏자국이 남는다. 머리는 더 크고 많고, 핏자국은 상한", () => {
+  // 담(남쪽, 북쪽을 보는 면은 y 0.05 쯤) 앞 0.6m 에 선 사람의 가슴을 북쪽에서 남쪽으로 쏜다
+  const hit = { kind: "target", part: "body", point: [5, 0.75, 1.2] };
+  const st = createImpacts();
+  const r = addBlood(st, hit, [0, -1, 0], 10, boxes);
+  assert.ok(r.stain, "핏자국");
+  assert.deepEqual(r.stain.normal, [0, 1, 0]);
+  assert.ok(r.stain.pos[2] < 1.2 && r.stain.dist <= IMPACT.blood.stains.reach, JSON.stringify(r.stain));
+  const drops = st.particles.filter((q) => q.material === "blood");
+  assert.equal(drops.length, IMPACT.blood.chips.count + IMPACT.blood.dust.count);
+  // 날아가는 쪽: 핏방울 속도의 평균이 탄 방향(-y)
+  const vy = drops.filter((q) => q.type === "chip").reduce((a, q) => a + q.vy, 0);
+  assert.ok(vy < 0, `vy ${vy}`);
+  // 머리
+  const st2 = createImpacts();
+  const r2 = addBlood(st2, { ...hit, part: "head", point: [5, 0.75, 1.65] }, [0, -1, 0], 10, boxes);
+  assert.ok(r2.stain.size > r.stain.size * 1.3 && st2.particles.length > st.particles.length);
+  // 아래로 쏘면 바닥, 멀리 아무것도 없으면 핏자국 없음
+  const floor = addBlood(createImpacts(), { ...hit, point: [5, 5, 0.4] }, [0, 0.6, -0.8], 10, boxes);
+  assert.deepEqual(floor.stain.normal, [0, 0, 1]);
+  assert.equal(addBlood(createImpacts(), { ...hit, point: [5, 5, 1.2] }, [0, 0, 1], 10, boxes).stain, null);
+  // 상한
+  for (let k = 0; k < IMPACT.blood.stains.max + 15; k++) addBlood(st, { ...hit, point: [4 + (k % 10) * 0.2, 0.75, 1.2] }, [0, -1, 0], 20 + k, boxes);
+  assert.equal(st.stains.length, IMPACT.blood.stains.max);
+  // 세상에 맞은 일은 피가 아니다
+  assert.equal(addBlood(createImpacts(), { kind: "world", point: [5, 0.05, 1] }, [0, -1, 0], 1, boxes), null);
 });

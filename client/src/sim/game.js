@@ -108,7 +108,7 @@ export function stepGame(g, input) {
     if (hit && hit.kind === "target") {
       const target = g.targets.find((t) => t.id === hit.targetId);
       const raw = rawDamage(def, hit.part, hit.dist);
-      const { damage, absorbed, armor, killed } = damageTarget(target, hit.part, raw, def.armorPenetration, tick);
+      const { damage, absorbed, armor, killed } = damageTarget(target, hit.part, raw, def.armorPenetration, tick, { dir, point: hit.point });
       g.stats.hits += 1;
       if (killed) g.stats.kills += 1;
       events.push({ type: "hit", targetId: target.id, part: hit.part, dist: hit.dist, raw, damage, absorbed, armor, killed, hp: target.hp });
@@ -187,7 +187,11 @@ export function burst(g, gr, tick, events) {
   if (def.blast) {
     for (const { target, dist, raw } of blastHits(g.boxes, g.targets, at, def.blast)) {
       // 방탄복은 폭발을 몸통 피해로 막는다
-      const { damage, absorbed, armor, killed } = damageTarget(target, "body", raw, def.armorPenetration, tick);
+      // 폭발이 민 방향: 터진 자리에서 과녁 쪽 (수평)
+      const away = [target.x - at[0], target.y - at[1]];
+      const len = Math.hypot(away[0], away[1]) || 1;
+      const from = { dir: [away[0] / len, away[1] / len, 0], point: [target.x, target.y, TARGET.parts.body.z[0]] };
+      const { damage, absorbed, armor, killed } = damageTarget(target, "body", raw, def.armorPenetration, tick, from);
       g.stats.hits += 1;
       if (killed) g.stats.kills += 1;
       events.push({ type: "hit", weapon: gr.type, targetId: target.id, part: "blast", dist, raw, damage, absorbed, armor, killed, hp: target.hp });

@@ -20,6 +20,8 @@
   assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
   assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (128x128): 재질마다 총알 구멍. 가운데는 작게 어둡고, 돌은 들쭉날쭉
     깨진 회색 테와 금에 옅은 가루 테, 나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 뻗은 긁힘에 그을음.
+  assets/fx/blood_splat.png (128x128): 핏자국. 짙은 붉은 덩어리에 들쭉날쭉한 가장자리, 한쪽으로 튄 방울과 줄기.
+    게임은 사람을 맞힌 뒤쪽 벽이나 바닥에 돌려 붙인다.
 결과를 눈으로 보려고 harness-output/effects_v1/ 에 탄피 셋을 그린 사진과 그림 다섯 장을 늘어놓은 사진을 남긴다.
 
 지키는 것:
@@ -250,6 +252,40 @@ def hole_pixels(kind, seed, size=128):
     return out
 
 
+def blood_pixels(seed, size=128):
+    """핏자국: 가운데 짙은 붉은 덩어리(들쭉날쭉), 한쪽(+x)으로 튀어 나간 줄기와 방울, 가장자리는 조금 밝고 옅게"""
+    rnd = random.Random(seed)
+    jag = [rnd.uniform(0.75, 1.2) for _ in range(20)]
+    streaks = [(rnd.uniform(-0.7, 0.7), rnd.uniform(0.55, 0.95), rnd.uniform(0.025, 0.05)) for _ in range(7)]
+    drops = [(rnd.uniform(-0.3, 0.95), rnd.uniform(-0.75, 0.75), rnd.uniform(0.025, 0.07)) for _ in range(16)]
+    out = []
+    c = (size - 1) / 2
+    for y in range(size):
+        for x in range(size):
+            dx, dy = (x - c) / c, (y - c) / c
+            r = math.hypot(dx + 0.15, dy)
+            a = math.atan2(dy, dx + 0.15)
+            j = jag[int((a + math.pi) / (2 * math.pi) * 20) % 20]
+            rr = r / (0.42 * j)
+            al = 0.0
+            if rr < 1:
+                al = 0.95 if rr < 0.8 else 0.95 * (1 - (rr - 0.8) / 0.2)
+            for ang, ln, w in streaks:  # 탄 방향(+x 쪽)으로 뻗은 줄기, 끝으로 갈수록 가늘다
+                ux, uy = math.cos(ang), math.sin(ang)
+                along = (dx + 0.15) * ux + dy * uy
+                across = abs(-(dx + 0.15) * uy + dy * ux)
+                if 0 < along < ln and across < w * (1 - along / ln) + 0.01:
+                    al = max(al, 0.9 * (1 - along / ln) ** 0.3)
+            for px, py, pr in drops:  # 둘레의 방울
+                if math.hypot(dx - px, dy - py) < pr:
+                    al = max(al, 0.9)
+            # 가운데는 짙고, 엷게 묻은 가장자리는 조금 밝은 붉은색
+            t = min(1.0, r / 0.6)
+            col = (0.24 + 0.14 * t, 0.015 + 0.02 * t, 0.012 + 0.015 * t)
+            out.extend([*col, al])
+    return out
+
+
 def build_images():
     os.makedirs(project_path("assets", "fx"), exist_ok=True)
     report = {}
@@ -262,6 +298,8 @@ def build_images():
     for i, kind in enumerate(["stone", "wood", "metal"]):
         path = save_png(f"hole_{kind}", 128, hole_pixels(kind, 300 + i), ("assets", "fx"))
         report[f"hole_{kind}"] = {"bytes": os.path.getsize(path)}
+    path = save_png("blood_splat", 128, blood_pixels(555), ("assets", "fx"))
+    report["blood_splat"] = {"bytes": os.path.getsize(path)}
     return report
 
 
@@ -297,7 +335,7 @@ def render_check(mat):
         bpy.ops.render.render(write_still=True, scene=scene.name)
 
     # 그림 다섯 장: 검은 바탕에 더하기로 보이는 모습 그대로 (알파를 곱한 색)
-    names = ["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff", "hole_stone", "hole_wood", "hole_metal"]
+    names = ["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff", "hole_stone", "hole_wood", "hole_metal", "blood_splat"]
     size, gap = 128, 8
     w = len(names) * size + (len(names) + 1) * gap
     h = size + 2 * gap
@@ -314,7 +352,7 @@ def render_check(mat):
                 r, g, b, a = px[j:j + 4]
                 if name == "smoke_puff":
                     r, g, b = r * a, g * a, b * a
-                if name.startswith("hole_"):
+                if name.startswith("hole_") or name == "blood_splat":
                     # 구멍은 회색 벽 위에 얹은 모습으로
                     r, g, b = [v * a + 0.62 * (1 - a) for v in (r, g, b)]
                 k = ((gap + y) * w + gap + i * (size + gap) + x) * 4

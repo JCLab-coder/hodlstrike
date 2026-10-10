@@ -23,7 +23,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, renderInfo }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, targetViews, renderInfo }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -103,7 +103,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         // 그리고 계산 쪽 탄피(자리, 멈췄는지)와 연사 (view/shotfx.js, view/effects.js)
         shotfx: { ...shotfx(), live: control.shotFx.shells.map((x) => ({ kind: x.kind, at: [x.x, x.y, x.z].map((v) => +v.toFixed(4)), resting: x.resting, bounces: x.bounces })), burst: { ...control.shotFx.burst } },
         // 맞은 자리: 재질마다 구멍 수와 그 자리(평면도, 면 방향), 지금 튀는 것 (view/impacts.js)
-        impacts: { holes: control.impacts.holes.map((h) => ({ material: h.material, pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), particles: control.impacts.particles.map((q) => ({ type: q.type, material: q.material, born: q.born, ticks: q.ticks })) },
+        impacts: { holes: control.impacts.holes.map((h) => ({ material: h.material, pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), stains: control.impacts.stains.map((h) => ({ pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick, dist: +h.dist.toFixed(3), head: h.head })), particles: control.impacts.particles.map((q) => ({ type: q.type, material: q.material, born: q.born, ticks: q.ticks, at: [q.x, q.y, q.z].map((v) => +v.toFixed(3)) })) },
         render: renderInfo(), // 지난 화면 한 장을 그린 양 (그리기 호출, 삼각형, 올린 모양과 텍스처 수)
         sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
@@ -135,6 +135,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           vest: t.vest,
           helmet: t.helmet,
           armor: t.armor,
+          lastHit: t.lastHit, // 마지막으로 맞은 일 { tick, part, dir, point } (그림의 움찔, 넘어지는 쪽)
         })),
       };
     },
@@ -279,9 +280,52 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       return { found: !!mat };
     },
 
-    // 총알 구멍과 튀는 것을 모두 지운다
+    // 군인 과녁 하나를 정한 상태(state: lastHit, lastShotTick, shoots, up, downTick, upTick 가운데 준 것)로 두고 ticks 의
+    // 틱마다 그려, 몸 꼭짓점이 부위별 판정 상자 안(tol 넉넉히)에 드는 몫과 그린 동작을 잰다 (view/targets.js 의 measureFit).
+    // 그림만 바꾼다: sim 의 과녁 상태는 끝나면 되돌리고, 지금 틱의 모습으로 다시 그린다.
+    soldierFit(id, state, ticks, tol = 0.05) {
+      const update = targetViews();
+      const i = game.targets.findIndex((t) => t.id === id);
+      const t = game.targets[i];
+      const keys = ["lastHit", "lastShotTick", "shoots", "up", "downTick", "upTick", "lastHitTick"];
+      const saved = Object.fromEntries(keys.map((k) => [k, t[k]]));
+      Object.assign(t, state);
+      const out = ticks.map((tick) => {
+        update(tick);
+        const v = update.views[i];
+        const extent = {};
+        return { tick, fit: update.measureFit(i, tol, extent), extent, pose: { layers: v.pose.layers.map((l) => ({ ...l })), stagger: v.pose.stagger, turn: v.pose.turn, flash: v.pose.flash } };
+      });
+      Object.assign(t, saved);
+      update(game.tick);
+      return out;
+    },
+
+    // 과녁의 체력을 정한다 (움찔하는 모습을 쓰러지지 않고 보려고 크게 둔다). 다시 일어나면 TARGET.hp 로 찬다
+    setTargetHp(id, hp) {
+      game.targets.find((t) => t.id === id).hp = hp;
+    },
+
+    // 군인 과녁들의 지금 틱 동작 (view/soldierpose.js 가 고른 것). 틱만 넘기고 그리지 않았어도 지금 틱으로 그려 읽는다
+    soldierPoses() {
+      targetViews()(game.tick);
+      return Object.fromEntries(
+        targetViews().views.map((v, i) => {
+          const f = v.flash;
+          const plan = (o) => {
+            if (!o) return null;
+            const p = o.getWorldPosition(new o.position.constructor());
+            return [p.x, -p.z, p.y].map((c) => +c.toFixed(3));
+          };
+          // flashAt: 총구 불꽃 자리, headAt: 머리 뼈 자리 (평면도 좌표)
+          return [game.targets[i].id, { ...v.pose, flashVisible: !!f?.visible, flashAt: plan(f), headAt: plan(v.bones.Head), lastShotTick: game.targets[i].lastShotTick }];
+        }),
+      );
+    },
+
+    // 총알 구멍, 핏자국, 튀는 것을 모두 지운다
     clearImpacts() {
-      Object.assign(control.impacts, { holes: [], particles: [], version: control.impacts.version + 1 });
+      Object.assign(control.impacts, { holes: [], stains: [], particles: [], version: control.impacts.version + 1 });
     },
 
     // 지금 든 무기의 탄창에 든 탄 수를 바꾼다 (빈 탄창 장전을 바로 재 보려고)
@@ -305,7 +349,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         if (ids && !ids.includes(t.id)) continue;
         // 그림은 upTick 부터 fallTicks 동안 일어나는 동작을 그린다. 쓰러졌던 과녁은 그 동작이 이미 끝난 것으로 둔다.
         if (!t.up) t.upTick = game.tick - TARGET.fallTicks;
-        Object.assign(t, { up: true, hp: TARGET.hp, downTick: null, lastHitTick: null });
+        Object.assign(t, { up: true, hp: TARGET.hp, downTick: null, lastHitTick: null, lastHit: null, lastShotTick: null });
         if (t.vest) t.armor = TARGET.armor.vestDurability;
       }
     },

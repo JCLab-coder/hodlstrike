@@ -15,7 +15,8 @@
     "shotfx": "node shotfx.mjs",
     "impacts": "node impacts.mjs",
     "holes": "node holes.mjs",
-    "soldiers": "node soldiers.mjs"
+    "soldiers": "node soldiers.mjs",
+    "motion": "node soldiermotion.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -28,7 +28,7 @@ const toThree = (p) => new THREE.Vector3(p[0], p[2], -p[1]);
 const toPlan = (v) => [v.x, -v.z, v.y];
 
 // scene: 세상 장면, views: viewmodels.views (무기마다 1인칭 묶음 view 와 그 안의 무기 item),
-// fx: { muzzle: [텍스처 4장], smoke: 텍스처, holes: { stone, wood, metal: 텍스처 } }, shells: { rifle|pistol|sniper: 탄피 glb 장면 }, worldCamera, viewCamera
+// fx: { muzzle: [텍스처 4장], smoke: 텍스처, holes: { stone, wood, metal: 텍스처 }, blood: 핏자국 텍스처 }, shells: { rifle|pistol|sniper: 탄피 glb 장면 }, worldCamera, viewCamera
 export function createEffects({ scene, views, fx, shells, worldCamera, viewCamera }) {
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
@@ -67,6 +67,17 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     scene.add(mesh);
     holeMeshes[material] = mesh;
   }
+  // 핏자국: 인스턴스 메시 하나 (최대 IMPACT.blood.stains.max 장). 구멍과 같이 면에 붙인다
+  let stainMesh = null;
+  if (fx.blood) {
+    const mat = new THREE.MeshStandardMaterial({ map: fx.blood, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, roughness: 0.6, metalness: 0 });
+    stainMesh = new THREE.InstancedMesh(holeGeo, mat, IMPACT.blood.stains.max);
+    stainMesh.count = 0;
+    stainMesh.frustumCulled = false;
+    stainMesh.name = "blood_stains";
+    stainMesh.receiveShadow = true;
+    scene.add(stainMesh);
+  }
   let holeVersion = -1;
   const holeBasis = new THREE.Matrix4();
   function drawHoles(st) {
@@ -87,6 +98,17 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     for (const [k, mesh] of Object.entries(holeMeshes)) {
       mesh.count = counts[k];
       mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (stainMesh) {
+      let n = 0;
+      for (const h of st.stains ?? []) {
+        holeBasis.makeBasis(...faceAxes(h.normal).map(toThree), toThree(h.normal));
+        q.setFromRotationMatrix(holeBasis).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), h.rot));
+        m4.compose(toThree(h.pos), q, new THREE.Vector3(h.size, h.size, 1));
+        stainMesh.setMatrixAt(n++, m4);
+      }
+      stainMesh.count = n;
+      stainMesh.instanceMatrix.needsUpdate = true;
     }
   }
 
@@ -298,6 +320,7 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
         shells: Object.fromEntries(Object.entries(shellMeshes).map(([k, m]) => [k, m.count])),
         puffs: puffSprites.filter((s) => s.visible).length,
         holes: Object.fromEntries(Object.entries(holeMeshes).map(([k, m]) => [k, m.count])),
+        stains: stainMesh?.count ?? 0,
         particles: lastParticles,
         objects: { holeMeshes: Object.keys(holeMeshes).length, shellMeshes: Object.keys(shellMeshes).length, puffSprites: puffSprites.length, dustSprites: dustSprites.length },
       };

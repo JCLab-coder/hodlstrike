@@ -23,6 +23,7 @@ export function createTargets(plan) {
     downTick: null, // 쓰러진 틱
     upTick: 0, // 마지막으로 일어난 틱
     lastHitTick: null,
+    lastHit: null, // 마지막으로 맞은 일 { tick, part, dir: 탄이 날아간 방향 [x, y, z], point: 맞은 자리 } (그림에만 쓴다: 움찔, 넘어지는 쪽)
   }));
 }
 
@@ -67,11 +68,13 @@ export function targetColliders(targets) {
 
 // 한 발을 맞힌다. raw 는 방어구 전 피해(거리 감소와 부위 배율을 곱한 것), penetration 은 무기의 관통력.
 // 방어구가 막고 남은 만큼 체력이 준다. 준 피해, 막은 피해, 남은 내구도, 쓰러졌는지를 돌려준다.
-export function damageTarget(target, part, raw, penetration, tick) {
+// from: { dir, point } 탄(이나 폭발)이 날아간 방향과 맞은 자리. 그림이 움찔하는 부위와 넘어지는 쪽을 정하는 데만 쓴다.
+export function damageTarget(target, part, raw, penetration, tick, from = null) {
   const { health: damage, absorbed, armorCost } = armorBlock(raw, part, target, penetration);
   target.armor -= armorCost;
   target.hp = Math.max(0, target.hp - damage);
   target.lastHitTick = tick;
+  target.lastHit = { tick, part, dir: from?.dir ?? null, point: from?.point ?? null };
   const killed = target.hp === 0;
   if (killed) {
     target.up = false;

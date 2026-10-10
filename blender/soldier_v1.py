@@ -9,7 +9,7 @@
 
 하는 일:
   1. 받은 몸에서 눈썹과 보조 구를 빼고, 팔을 내린 서 있는 자세로 바꿔 그 자세를 쉬는 자세로 굳힌다
-     (뼈대는 그대로라 다음 수업에서 같은 제작자의 Universal Animation Library 동작을 붙인다).
+     (뼈대는 그대로다. 동작은 8 에서 붙인다).
   2. 앞이 게임의 앞(three.js -z, Blender +y)을 보게 돌리고, 판정 상자(client/src/config.js 의 TARGET.parts)에 맞게 줄인다.
   3. 삼각형을 줄인다 (몸과 눈 BODY_TRIS 안, 장비까지 docs/화풍.md 의 군인 3,000 안).
   4. 512px 텍스처 한 장에 부위별로 칠한다 (뼈 무게로 부위를 가린다): 군복 윗옷과 바지(천 무늬를 실제 크기로 입힌다),
@@ -20,6 +20,10 @@
   6. 판정 상자와 겉모습이 맞는지 잰다 (부위마다 꼭짓점이 상자 안에 드는 몫과 상자를 덮는 몫).
   7. assets/soldier_wolf.glb, assets/soldier_tiger.glb, assets/soldier_v1.blend 로 내보내고, 팀마다 앞, 옆, 뒤와 장비를 벗은
      모습, 판정 상자를 겹친 모습을 harness-output/soldier_v1/ 에 그린다.
+  8. 동작: 같은 제작자의 Universal Animation Library(CC0, assets/imported/quaternius_ual/)에서 여섯 동작(CLIPS)을 군인
+     뼈대로 옮겨 30fps 로 굽고(retarget), 판정 상자에 맞게 서 있는 동작의 팔다리를 바로잡는다(LIMB_FIX). 오른손에 권총과
+     총구 뼈(muzzle)를 달고, 쓰러지는 동작이 머리를 눕히는 쪽(death_fall)을 재서 파일에 적는다. 동작마다 처음, 가운데, 끝
+     장(동작-*)과 오른손 가까이(손-*)를 harness-output/soldier_v1/ 에 그린다.
 
 실행 (어느 쪽이든 같은 결과가 나온다):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/soldier_v1.py
@@ -454,6 +458,7 @@ def paint_texture(body, parts, team_id, skin, fabric):
     settings = bpy.context.scene.render.image_settings
     settings.file_format, settings.quality = "JPEG", 90
     img.save_render(path, scene=bpy.context.scene)
+    settings.file_format = "PNG"  # 확인 그림은 PNG 로 (처음에 되돌리지 않아 그 뒤 렌더가 모두 JPEG 로 나갔다)
     img.filepath_raw = path
     img.file_format = "JPEG"
     return img
@@ -737,6 +742,323 @@ def build_pack(team_id, body, parts, arm):
     return mesh_object(f"{team_id}_pack", bm, [flat_material(f"{team_id}_pack", t["pack"], 0.9)], arm, "spine_03", "pack")
 
 
+def build_pistol(arm, clips):
+    """군인이 오른손에 쥔 권총 (상자 셋: 총몸, 손잡이, 방아쇠울). 겨눈 자세(aim 첫 장)에서 총구가 몸 앞(+y)을 보고
+    손바닥에 손잡이가 오게 놓은 뒤, 그 손뼈 기준 자리를 쉬는 자세로 옮겨 손뼈(hand_r)에 붙인다. 총구 끝에는 총구 뼈
+    (muzzle, hand_r 의 자식, 변형하지 않는 뼈)를 둔다. 게임은 그 뼈에 총구 불꽃을 붙인다"""
+    scene = bpy.context.scene
+    arm.animation_data.action = clips["aim"]
+    scene.frame_set(0)
+    bpy.context.view_layer.update()
+    hand = arm.matrix_world @ arm.pose.bones["hand_r"].matrix
+    finger = arm.matrix_world @ arm.pose.bones["middle_01_r"].matrix
+    # 손잡이 가운데: 손목과 가운뎃손가락 뿌리 사이, 손바닥 쪽으로 조금
+    grip_c = hand.translation.lerp(finger.translation, PISTOL["grip_at"]) + Vector(PISTOL["grip_shift"])
+    gun_world = Matrix.Translation(grip_c)  # 총의 앞은 +y, 위는 +z (몸이 보는 쪽)
+    local = hand.inverted() @ gun_world
+    arm.animation_data.action = None
+    reset_pose(arm)
+    rest = arm.matrix_world @ arm.data.bones["hand_r"].matrix_local @ local
+    bm = bmesh.new()
+    for c, sz, tilt in PISTOL["boxes"]:
+        vs = add_box(bm, (0, 0, 0), sz)
+        bmesh.ops.rotate(bm, verts=vs, cent=Vector((0, 0, 0)), matrix=Matrix.Rotation(math.radians(tilt), 3, "X"))
+        bmesh.ops.translate(bm, vec=Vector(c), verts=vs)
+    bmesh.ops.transform(bm, matrix=rest, verts=bm.verts)
+    ob = mesh_object("pistol", bm, [flat_material("pistol", PISTOL["color"], 0.45)], arm, "hand_r", "pistol")
+    # 총구 뼈
+    select_only([arm])
+    bpy.ops.object.mode_set(mode="EDIT")
+    eb = arm.data.edit_bones.new("muzzle")
+    inv = arm.matrix_world.inverted()
+    eb.head = inv @ (rest @ Vector(PISTOL["muzzle"]))
+    eb.tail = inv @ (rest @ (Vector(PISTOL["muzzle"]) + Vector((0, 0.04, 0))))
+    eb.parent = arm.data.edit_bones["hand_r"]
+    eb.use_deform = False
+    bpy.ops.object.mode_set(mode="OBJECT")
+    return ob
+
+
+# 권총 치수 (m, 총 좌표: 손잡이 가운데가 원점, 앞 +y, 위 +z). 상자: (가운데, 크기, 앞뒤로 기울인 각도)
+PISTOL = {
+    "grip_at": 0.55,
+    "grip_shift": (0.0, 0.0, 0.0),
+    "boxes": [
+        ((0, 0.045, 0.058), (0.028, 0.185, 0.034), 0),  # 총몸 (슬라이드)
+        ((0, -0.008, 0.0), (0.026, 0.042, 0.092), -14),  # 손잡이 (뒤로 기울었다)
+        ((0, 0.026, 0.024), (0.008, 0.036, 0.008), 0),  # 방아쇠울
+    ],
+    "muzzle": (0, 0.1375, 0.06),
+    "color": (0.07, 0.07, 0.075),
+}
+
+
+# ---------------------------------------------------------------- 동작 옮기기 (Universal Animation Library)
+
+UAL = project_path("assets", "imported", "quaternius_ual", "AnimationLibrary_Godot_Standard.glb")
+ANIM_FPS = 30
+# 게임에서 쓰는 이름: 동작 팩의 동작 이름. 무료 판에는 소총 동작이 없어 군인은 권총을 든다.
+# 서 있는 군인은 팔을 내리고 오른손에 권총을 든 채 숨 쉬듯 조금 움직인다 (Idle_Loop). 권총 대기 동작(Pistol_Idle_Loop)은
+# 두 손을 가슴 앞으로 뻗은 겨눈 자세라 몸 옆에 내린 팔 판정 상자와 크게 벌어져, 되쏘는 군인만 쓴다.
+CLIPS = {
+    "idle": "Idle_Loop",  # 팔을 내리고 서서 숨 쉬듯 조금 움직인다 (되풀이)
+    "aim": "Pistol_Idle_Loop",  # 권총을 두 손으로 겨누고 숨 쉰다 (되쏘는 군인, 되풀이)
+    "shoot": "Pistol_Shoot",  # 쏜다
+    "hit_head": "Hit_Head",  # 머리를 맞아 고개가 젖혀진다
+    "hit_chest": "Hit_Chest",  # 몸통이나 팔을 맞아 움찔한다
+    "death": "Death01",  # 쓰러진다 (게임이 맞은 쪽 반대로 돌려 눕힌다. 일어나기는 이것을 거꾸로 튼다)
+}
+REF_CLIP = "A_TPose"
+# 팔다리 맞추기: 동작 팩의 대기 자세는 발을 넓게 벌리고 한 발을 뒤로 뺀 자세라(발이 옆으로 0.30, 뒤로 0.39m) 다리 판정 상자
+# (폭 0.4, 두께 0.26)를 크게 벗어난다. 그래서 동작마다 팔다리를 뿌리(엉덩이, 어깨) 둘레로 통째로 돌려 끝(발목, 손목)의 방향을
+# 쉬는 자세(판정 상자에 맞춘 자세)와 같게 한다. 무릎과 팔꿈치의 굽힘은 동작 그대로 남는다. 쓰러지기는 맞추지 않는다.
+# 팔은 서 있을 때만 (맞는 동작의 팔 휘두름과 겨눈 팔은 그대로 둔다). 상체와 팔은 첫 장에서 잰 고정 회전 하나로 돌려
+# 숨 쉬는 움직임과 팔 흔들림은 남기고, 다리는 장마다 맞춰 발이 땅에서 미끄러지지 않게 한다.
+# 이 동작들은 골반도 쉬는 자세의 수평 자리에 두고, 낮은 쪽 발목이 쉬는 자세 높이에 오게 골반 높이를 맞춘다 (두 뼈대의 다리
+# 비율이 달라 그대로 옮기면 몸이 5cm 뒤로, 발이 바닥 밑으로 7cm 들어갔다).
+LIMB_FIX = {"idle": ("legs", "arms"), "aim": ("legs",), "shoot": ("legs",), "hit_head": ("legs",), "hit_chest": ("legs",)}
+SPINE = ("spine_01", "Head")  # 상체의 숙임: 허리에서 머리로 가는 방향을 쉬는 자세와 같게 (첫 장 기준 고정 회전)
+LIMBS = {
+    "legs": [("thigh_l", "foot_l"), ("thigh_r", "foot_r")],
+    "arms": [("upperarm_l", "hand_l"), ("upperarm_r", "hand_r")],
+}
+
+
+def bone_map():
+    """동작 팩 뼈 이름 -> 군인 뼈 이름"""
+    m = {"root": "root", "DEF-hips": "pelvis", "DEF-spine.001": "spine_01", "DEF-spine.002": "spine_02", "DEF-spine.003": "spine_03", "DEF-neck": "neck_01", "DEF-head": "Head"}
+    for S, s in (("L", "l"), ("R", "r")):
+        m.update({f"DEF-shoulder.{S}": f"clavicle_{s}", f"DEF-upper_arm.{S}": f"upperarm_{s}", f"DEF-forearm.{S}": f"lowerarm_{s}", f"DEF-hand.{S}": f"hand_{s}", f"DEF-thigh.{S}": f"thigh_{s}", f"DEF-shin.{S}": f"calf_{s}", f"DEF-foot.{S}": f"foot_{s}", f"DEF-toe.{S}": f"ball_{s}"})
+        for f in ("index", "middle", "pinky", "ring"):
+            for k in (1, 2, 3):
+                m[f"DEF-f_{f}.0{k}.{S}"] = f"{f}_0{k}_{s}"
+        for k in (1, 2, 3):
+            m[f"DEF-thumb.0{k}.{S}"] = f"thumb_0{k}_{s}"
+    return m
+
+
+def import_ual():
+    bpy.context.scene.render.fps = ANIM_FPS
+    before, acts_before = set(bpy.data.objects), set(bpy.data.actions)
+    bpy.ops.import_scene.gltf(filepath=UAL)
+    new = [o for o in bpy.data.objects if o not in before]
+    src = next(o for o in new if o.type == "ARMATURE")
+    for o in new:
+        if o is not src:
+            bpy.data.objects.remove(o)
+    actions = {}
+    for a in bpy.data.actions:
+        if a in acts_before:
+            continue
+        for name in list(CLIPS.values()) + [REF_CLIP]:
+            if a.name == name or a.name.startswith(name + "_") or a.name.startswith(name + "."):
+                actions.setdefault(name, a)
+    missing = [n for n in list(CLIPS.values()) + [REF_CLIP] if n not in actions]
+    if missing:
+        raise RuntimeError(f"동작 팩에 없는 동작: {missing} (있는 것: {[a.name for a in bpy.data.actions if a not in acts_before][:60]})")
+    return src, actions
+
+
+def world_m(obj, pb):
+    return obj.matrix_world @ pb.matrix
+
+
+def reset_pose(arm):
+    for pb in arm.pose.bones:
+        pb.rotation_mode = "QUATERNION"
+        pb.matrix_basis = Matrix.Identity(4)
+    bpy.context.view_layer.update()
+
+
+def retarget(src, actions, tgt):
+    """동작을 군인 뼈대로 옮겨 굽는다. 두 뼈대를 같은 T 자세에 두고 뼈마다 세상 방향의 차이(off)를 잰 뒤, 장마다
+    원본 뼈의 세상 방향에 그 차이를 곱해 군인 뼈에 넣는다. 골반의 움직임은 키 비율만큼 줄이고 몸이 보는 쪽에 맞춰 돌린다.
+    돌려주는 것: {게임 이름: 군인 동작}"""
+    m = {s: t for s, t in bone_map().items() if s in src.pose.bones and t in tgt.pose.bones}
+    scene = bpy.context.scene
+    src.animation_data_create()
+    tgt.animation_data_create()
+    # 기준 자세: 동작 팩은 A_TPose, 군인은 내렸던 팔을 다시 올린 T 자세 (pose_and_fit 의 회전을 거꾸로, 아래팔 먼저)
+    src.animation_data.action = actions[REF_CLIP]
+    scene.frame_set(int(actions[REF_CLIP].frame_range[0]))
+    reset_pose(tgt)
+    select_only([tgt])
+    bpy.ops.object.mode_set(mode="POSE")
+    for side in ("l", "r"):
+        rotate_bone(tgt, f"lowerarm_{side}", Vector((1, 0, 0)), -18)
+    rotate_bone(tgt, "upperarm_l", Vector((0, 1, 0)), 72)
+    rotate_bone(tgt, "upperarm_r", Vector((0, 1, 0)), -72)
+    bpy.ops.object.mode_set(mode="OBJECT")
+    bpy.context.view_layer.update()
+    # 기준 자세에서 두 뼈대의 뼈 방향을 잰다 (팔은 같은 T 자세여야 한다. 보는 쪽이 반대라 좌우 부호만 바뀐다)
+    for s_, t_ in m.items():
+        if t_ in ("upperarm_l", "upperarm_r", "lowerarm_l", "thigh_l", "spine_02", "Head", "clavicle_l"):
+            ds = world_m(src, src.pose.bones[s_]).to_3x3() @ Vector((0, 1, 0))
+            dt = world_m(tgt, tgt.pose.bones[t_]).to_3x3() @ Vector((0, 1, 0))
+            print(f"기준 자세 {t_}: 동작 팩 {tuple(round(v, 2) for v in ds)} 군인 {tuple(round(v, 2) for v in dt)} 사이 {math.degrees(ds.angle(dt)):.0f}도")
+    sh = world_m(src, src.pose.bones["DEF-hips"]).translation.copy()
+    th = world_m(tgt, tgt.pose.bones["pelvis"]).translation.copy()
+    k = th.z / sh.z
+    left_s = world_m(src, src.pose.bones["DEF-thigh.L"]).translation - world_m(src, src.pose.bones["DEF-thigh.R"]).translation
+    left_t = world_m(tgt, tgt.pose.bones["thigh_l"]).translation - world_m(tgt, tgt.pose.bones["thigh_r"]).translation
+    yaw = math.atan2(left_t.y, left_t.x) - math.atan2(left_s.y, left_s.x)
+    face = Matrix.Rotation(yaw, 3, "Z")
+    # 원본 뼈의 세상 방향을 군인이 보는 쪽으로 돌려서 쓴다. 동작 팩은 -y, 군인은 +y 를 본다. 돌리지 않고 차이(off)만 곱하면
+    # 원본에서 왼팔을 내리는 회전이 반대쪽을 보는 군인에게는 팔을 드는 회전이 된다 (처음에 그래서 맞는 동작에서 팔이 들렸다)
+    fq = face.to_quaternion()
+    src_rot = lambda s: fq @ world_m(src, src.pose.bones[s]).to_quaternion()
+    off = {t: src_rot(s).inverted() @ world_m(tgt, tgt.pose.bones[t]).to_quaternion() for s, t in m.items()}
+    # 뼈를 깊이 차례로 (부모가 먼저 놓여야 자식의 자리를 안다)
+    depth = lambda b: 0 if b.parent is None else 1 + depth(b.parent)
+    levels = {}
+    for s, t in m.items():
+        levels.setdefault(depth(tgt.pose.bones[t]), []).append((s, t))
+    # 쉬는 자세의 팔다리 방향 (뿌리에서 끝으로)
+    reset_pose(tgt)
+    rest_head = world_m(tgt, tgt.pose.bones["Head"]).to_quaternion()
+    rest_foot = min(world_m(tgt, tgt.pose.bones[f]).translation.z for f in ("foot_l", "foot_r"))
+    rest_dir = {root: world_m(tgt, tgt.pose.bones[end]).translation - world_m(tgt, tgt.pose.bones[root]).translation for root, end in [c for chains in LIMBS.values() for c in chains] + [SPINE]}
+    out = {}
+    for game_name, src_name in CLIPS.items():
+        act = actions[src_name]
+        src.animation_data.action = act
+        new = bpy.data.actions.new(f"{game_name}")
+        tgt.animation_data.action = new
+        f0, f1 = int(round(act.frame_range[0])), int(round(act.frame_range[1]))
+        fixes = LIMB_FIX.get(game_name, ())
+
+        def pose_at(f):
+            scene.frame_set(f)
+            reset_pose(tgt)
+            for lv in sorted(levels):
+                for s, t in levels[lv]:
+                    pb = tgt.pose.bones[t]
+                    rot = src_rot(s) @ off[t]
+                    if t == "pelvis":
+                        loc = th + face @ ((world_m(src, src.pose.bones[s]).translation - sh) * k)
+                        if fixes:
+                            loc = Vector((th.x, th.y, loc.z))
+                    else:
+                        loc = world_m(tgt, pb).translation
+                    pb.matrix = tgt.matrix_world.inverted() @ Matrix.LocRotScale(loc, rot, Vector((1, 1, 1)))
+                bpy.context.view_layer.update()
+
+        # 상체와 팔은 첫 장에서 잰 고정 회전 하나로 (장마다 맞추면 숨 쉬는 움직임과 팔 흔들림까지 지워진다)
+        const = {}
+        if fixes:
+            pose_at(f0)
+            const[SPINE[0]] = turn_to(tgt, SPINE[0], SPINE[1], rest_dir[SPINE[0]], apply=True)
+            if "arms" in fixes:
+                for root, end in LIMBS["arms"]:
+                    const[root] = turn_to(tgt, root, end, rest_dir[root], apply=True)
+                # 서 있을 때는 고개도 쉬는 자세의 각도로 (동작 팩의 대기 자세는 고개를 조금 숙여 모자 챙이 얼굴을 가렸다.
+                # 얼굴이 뒤 벽과 섞여 verify 의 머리 색 검사가 ΔE 50 → 38 로 떨어졌다)
+                const["Head"] = rest_head @ world_m(tgt, tgt.pose.bones["Head"]).to_quaternion().inverted()
+                rotate_about_head(tgt, "Head", const["Head"])
+        for f in range(f0, f1 + 1):
+            pose_at(f)
+            if fixes:
+                rotate_about_head(tgt, SPINE[0], const[SPINE[0]])
+                for root, end in LIMBS["legs"]:  # 다리는 장마다 (발이 땅에서 미끄러지지 않게 늘 쉬는 자세 방향)
+                    turn_to(tgt, root, end, rest_dir[root], apply=True)
+                if "arms" in fixes:
+                    for root, end in LIMBS["arms"]:
+                        rotate_about_head(tgt, root, const[root])
+                    rotate_about_head(tgt, "Head", const["Head"])
+                pb = tgt.pose.bones["pelvis"]
+                low = min(world_m(tgt, tgt.pose.bones[b]).translation.z for b in ("foot_l", "foot_r"))
+                pw = world_m(tgt, pb)
+                pb.matrix = tgt.matrix_world.inverted() @ Matrix.Translation((0, 0, rest_foot - low)) @ pw
+                bpy.context.view_layer.update()
+            for s, t in m.items():
+                pb = tgt.pose.bones[t]
+                pb.keyframe_insert("rotation_quaternion", frame=f - f0)
+                if t == "pelvis":
+                    pb.keyframe_insert("location", frame=f - f0)
+        out[game_name] = new
+    tgt.animation_data.action = None
+    reset_pose(tgt)
+    return out
+
+
+def rotate_about_head(arm, name, q):
+    """뼈를 그 머리(뿌리) 둘레로 세상 기준 회전 q 만큼 돌린다 (자식 뼈는 따라 돈다)"""
+    pb = arm.pose.bones[name]
+    w = world_m(arm, pb)
+    head = w.translation.copy()
+    pb.matrix = arm.matrix_world.inverted() @ Matrix.Translation(head) @ q.to_matrix().to_4x4() @ Matrix.Translation(-head) @ w
+    bpy.context.view_layer.update()
+
+
+def turn_to(arm, root, end, want, apply):
+    """뿌리 뼈를 돌려 뿌리에서 끝 뼈로 가는 방향을 want 와 같게 하는 회전. apply 면 돌린다"""
+    v = world_m(arm, arm.pose.bones[end]).translation - world_m(arm, arm.pose.bones[root]).translation
+    q = v.rotation_difference(want)
+    if apply:
+        rotate_about_head(arm, root, q)
+    return q
+
+
+def death_fall(arm, act):
+    """쓰러지는 동작이 머리를 어느 쪽으로 눕히는지 (Blender x, y. 앞이 +y). 게임은 이것으로 맞은 쪽 반대로 눕도록 돌린다"""
+    scene = bpy.context.scene
+    arm.animation_data.action = act
+    pos = []
+    for f in (0, int(act.frame_range[1])):
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        pos.append((arm.matrix_world @ arm.pose.bones["Head"].matrix).translation.copy())
+    arm.animation_data.action = None
+    reset_pose(arm)
+    scene.frame_set(0)
+    d = pos[1] - pos[0]
+    return [round(d.x, 3), round(d.y, 3), round(pos[1].z, 3)]
+
+
+def render_clips(arm, clips, team_objs):
+    """동작마다 처음, 가운데, 끝 장을 옆과 앞에서 그려 한 장으로 (눈으로 본다)"""
+    scene = bpy.context.scene
+    for objs in team_objs.values():
+        for o in objs["gear"]:
+            o.hide_render = True
+    for o in team_objs["wolf"]["gear"]:
+        o.hide_render = o["hodl_gear"] in ("helmet", "vest")
+    files = []
+    for name, act in clips.items():
+        arm.animation_data.action = act
+        f1 = int(act.frame_range[1])
+        for label, f in (("0", 0), ("1", f1 // 2), ("2", f1)):
+            scene.frame_set(f)
+            for view, (x, y, yaw) in (("옆", (6, 0, math.pi / 2)), ("앞", (0, 6, math.pi))):
+                scene.camera.location = (x, y, 0.95)
+                scene.camera.rotation_euler = (math.radians(90), 0, yaw)
+                path = os.path.join(OUT, f"동작-{name}-{label}-{view}.png")
+                scene.render.filepath = path
+                bpy.ops.render.render(write_still=True)
+                files.append(path)
+    # 오른손과 권총을 가까이 (서 있을 때, 겨눌 때, 쏠 때 가운데 장)
+    cam = scene.camera
+    lens = cam.data.lens
+    cam.data.lens = lens * 3
+    for name, f in (("idle", 0), ("aim", 0), ("shoot", int(clips["shoot"].frame_range[1]) // 3)):
+        arm.animation_data.action = clips[name]
+        scene.frame_set(f)
+        bpy.context.view_layer.update()
+        hand = (arm.matrix_world @ arm.pose.bones["hand_r"].matrix).translation
+        for view, off in (("옆", Vector((2.2, 0.6, 0.15))), ("앞", Vector((0.5, 2.3, 0.15)))):
+            cam.location = hand + off
+            cam.rotation_euler = (-off).to_track_quat("-Z", "Y").to_euler()
+            path = os.path.join(OUT, f"손-{name}-{view}.png")
+            scene.render.filepath = path
+            bpy.ops.render.render(write_still=True)
+            files.append(path)
+    cam.data.lens = lens
+    arm.animation_data.action = None
+    reset_pose(arm)
+    scene.frame_set(0)
+    return files
+
+
 # ---------------------------------------------------------------- 판정 상자와 맞는지
 
 
@@ -855,6 +1177,7 @@ def export_team(team_id, arm, body, gear, fit):
     arm["team_name"] = TEAMS[team_id]["name"]
     arm["fit"] = json.dumps(fit)
     arm["hitbox"] = json.dumps(HITBOX)
+    arm["death_fall"] = json.dumps(death_fall(arm, bpy.data.actions["death"]))
     path = project_path("assets", f"soldier_{team_id}.glb")
     bpy.ops.export_scene.gltf(
         filepath=path,
@@ -863,7 +1186,9 @@ def export_team(team_id, arm, body, gear, fit):
         export_extras=True,
         export_yup=True,
         export_skins=True,
-        export_animations=False,
+        export_animations=True,
+        export_animation_mode="ACTIONS",
+        export_optimize_animation_size=True,
         export_apply=False,
         export_image_format="JPEG",
         export_jpeg_quality=88,
@@ -881,6 +1206,16 @@ def build():
     setup_render()
     os.makedirs(OUT, exist_ok=True)
     report = {"scale": round(scale, 4), "body_tris": triangles(body), "fit": fit, "teams": {}}
+    # 동작: 동작 팩을 불러와 군인 뼈대로 옮겨 굽고, 동작 팩 뼈대와 그 동작은 지운다
+    src, src_actions = import_ual()
+    clips = retarget(src, src_actions, arm)
+    for a in set(src_actions.values()) | {a for a in bpy.data.actions if a not in clips.values()}:
+        bpy.data.actions.remove(a)
+    bpy.data.objects.remove(src)
+    report["clips"] = {n: round((a.frame_range[1] - a.frame_range[0]) / ANIM_FPS, 3) for n, a in clips.items()}
+    report["death_fall"] = death_fall(arm, clips["death"])
+    for act in clips.values():
+        act.use_fake_user = True  # 쉬는 자세로 그리는 동안 어디에도 달려 있지 않아도 지워지지 않게
     team_objs = {}
     for team_id in TEAMS:
         img = paint_texture(body, parts, team_id, skin, fabric)
@@ -888,6 +1223,13 @@ def build():
         gear = [build_headgear(team_id, t["head_on"], body, parts, arm), build_headgear(team_id, t["head_off"], body, parts, arm), build_vest(team_id, body, parts, arm), build_kit(team_id, body, parts, arm)]
         if TEAMS[team_id]["pack"]:
             gear.append(build_pack(team_id, body, parts, arm))
+        if "muzzle" not in arm.data.bones:
+            gear.append(build_pistol(arm, clips))
+        else:  # 총구 뼈는 하나만: 두 번째 팀은 첫 팀 권총을 복제한다
+            first = next(o for o in next(iter(team_objs.values()))["gear"] if o["hodl_gear"] == "pistol")
+            dup = first.copy()
+            bpy.context.scene.collection.objects.link(dup)
+            gear.append(dup)
         team_objs[team_id] = {"img": img, "gear": gear}
     body.data.materials.clear()
     for team_id, objs in team_objs.items():
@@ -918,6 +1260,7 @@ def build():
             bpy.data.objects.remove(b)
         for o in objs["gear"]:
             o.hide_render = False
+    report["clip_renders"] = len(render_clips(arm, clips, team_objs))
     for objs in team_objs.values():
         for o in objs["gear"]:
             o.hide_set(False)

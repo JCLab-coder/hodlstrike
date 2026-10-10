@@ -5,9 +5,12 @@
 // 구멍은 네 모서리가 모두 면 위(어느 상자 안이나 바닥 아래)에 있을 때만 붙인다. 면 가장자리에 걸쳐 허공에 뜨지 않게.
 // 화면에만 있다: 판정과 sim 의 값은 바꾸지 않는다. 게임 시계로 흐르고, 흩어지는 방향은 맞은 틱과 자리로 정해 늘 같다.
 // 개수 상한: 구멍 IMPACT.holes.max, 튀는 것 IMPACT.particles.max (먼지는 dustMax). 넘으면 가장 오래된 것부터 지운다.
+// 사람(군인 과녁)을 맞히면 피 (addBlood): 핏방울과 붉은 안개가 탄이 날아간 쪽으로 튀고, 그 뒤쪽 가까운 벽이나 바닥에
+// 핏자국(stains, 상한 IMPACT.blood.stains.max)이 남는다.
 // 좌표: 평면도 (x 동쪽, y 북쪽, z 위, m).
 
 import { IMPACT, TICK_SECONDS } from "../config.js";
+import { pointAt, rayBox, rayFloor } from "../sim/raycast.js";
 
 const I = IMPACT;
 const EPS = 0.003;
@@ -18,7 +21,7 @@ export function hashAt(tick, p, k) {
 }
 
 export function createImpacts() {
-  return { holes: [], particles: [], version: 0 };
+  return { holes: [], stains: [], particles: [], version: 0 };
 }
 
 // 면 위의 두 방향 (구멍을 펼 방향). 면이 위나 아래를 보면 동서, 남북
@@ -66,6 +69,46 @@ export function addImpact(st, hit, tick, boxes) {
   return { hole: fits, material };
 }
 
+// 사람을 맞혔다 (hit: sim 의 맞은 곳 { kind: "target", part, point }, dir: 탄이 날아간 방향, boxes: 세상 충돌 상자).
+// 핏방울과 붉은 안개를 탄이 날아간 쪽으로 튀기고, 맞은 자리에서 탄 방향으로 조금 아래로 reach 안에 닿는 벽이나 바닥에
+// 핏자국을 남긴다 (면 가장자리에 걸치면 절반 크기로 한 번 더 해 보고, 그래도 걸치면 남기지 않는다). 머리는 더 크고 많다.
+// 돌려주는 것: { stain: 남긴 핏자국 또는 null }
+export function addBlood(st, hit, dir, tick, boxes) {
+  if (!hit || hit.kind !== "target" || !dir) return null;
+  const B = I.blood;
+  const head = hit.part === "head";
+  const p = hit.point;
+  const l = Math.hypot(...dir) || 1;
+  const d = dir.map((x) => x / l);
+  spawnParticles(st, "blood", p, d, tick, { many: head ? B.head : 1, spread: B.spread });
+  // 핏자국: 탄 방향에 아래를 더한 반직선이 처음 닿는 곳
+  const S = B.stains;
+  const r = [d[0], d[1], d[2] - S.drop];
+  const rl = Math.hypot(...r);
+  const ray = r.map((x) => x / rl);
+  let best = null;
+  for (const box of boxes) {
+    const h = rayBox(p, ray, box, S.reach);
+    if (h && (!best || h.dist < best.dist)) best = h;
+  }
+  const f = rayFloor(p, ray, S.reach);
+  if (f && (!best || f.dist < best.dist)) best = f;
+  let stain = null;
+  if (best) {
+    const at = pointAt(p, ray, best.dist);
+    const n = best.normal;
+    for (const size of [S.size * (head ? B.head : 1), (S.size * (head ? B.head : 1)) / 2]) {
+      if (!holeFits(boxes, at, n, size)) continue;
+      stain = { pos: at.map((v, i) => v + n[i] * S.lift), normal: n, rot: hashAt(tick, p, 7) * Math.PI * 2, size, tick, dist: best.dist, head };
+      st.stains.push(stain);
+      while (st.stains.length > S.max) st.stains.shift();
+      st.version++;
+      break;
+    }
+  }
+  return { stain };
+}
+
 // 면에서 바깥쪽으로 퍼지는 방향 (spread 가 클수록 면을 따라 넓게)
 function scatter(n, tick, p, k, spread) {
   const [u, v] = faceAxes(n);
@@ -78,19 +121,21 @@ function scatter(n, tick, p, k, spread) {
 
 const between = ([a, b], t) => a + (b - a) * t;
 
-function spawnParticles(st, material, p, n, tick) {
+function spawnParticles(st, material, p, n, tick, opts = {}) {
   const M = I[material];
+  const many = opts.many ?? 1;
+  const spreadOf = (s) => opts.spread ?? s;
   const push = (q) => st.particles.push({ material, born: tick, px: q.x, py: q.y, pz: q.z, ...q });
   let k = 10;
   if (M.dust) {
-    for (let i = 0; i < M.dust.count; i++, k += 3) {
-      const d = scatter(n, tick, p, k, 0.6);
+    for (let i = 0; i < Math.round(M.dust.count * many); i++, k += 3) {
+      const d = scatter(n, tick, p, k, spreadOf(0.6));
       push({ type: "dust", x: p[0] + n[0] * 0.02, y: p[1] + n[1] * 0.02, z: p[2] + n[2] * 0.02, vx: d[0] * M.dust.speed, vy: d[1] * M.dust.speed, vz: d[2] * M.dust.speed, ticks: M.dust.ticks, size: M.dust.size, rot: hashAt(tick, p, k + 2) * Math.PI * 2 });
     }
   }
   if (M.chips) {
-    for (let i = 0; i < M.chips.count; i++, k += 4) {
-      const d = scatter(n, tick, p, k, 1.1);
+    for (let i = 0; i < Math.round(M.chips.count * many); i++, k += 4) {
+      const d = scatter(n, tick, p, k, spreadOf(1.1));
       const sp = between(M.chips.speed, hashAt(tick, p, k + 2));
       push({ type: "chip", x: p[0], y: p[1], z: p[2], vx: d[0] * sp, vy: d[1] * sp, vz: d[2] * sp + 0.6, ticks: M.chips.ticks, size: between(M.chips.size, hashAt(tick, p, k + 3)), length: M.chips.length ?? 1, rot: hashAt(tick, p, k + 1) * Math.PI * 2, spin: (hashAt(tick, p, k + 2) - 0.5) * 40 });
     }

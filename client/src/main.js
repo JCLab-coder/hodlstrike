@@ -29,6 +29,7 @@ import smokePuffUrl from "../../assets/fx/smoke_puff.png?url";
 import holeStoneUrl from "../../assets/fx/hole_stone.png?url";
 import holeWoodUrl from "../../assets/fx/hole_wood.png?url";
 import holeMetalUrl from "../../assets/fx/hole_metal.png?url";
+import bloodUrl from "../../assets/fx/blood_splat.png?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
@@ -45,7 +46,7 @@ import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues }
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
 import { createTargetViews } from "./view/targets.js";
-import { addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
+import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
@@ -197,13 +198,13 @@ async function loadAssets() {
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   };
-  // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다
-  const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
-  updateTargets = createTargetViews(scene, game.targets, { wolf: soldierWolf.scene, tiger: soldierTiger.scene });
   const [shellRifle, shellPistol, shellSniper, ...fxTex] = await Promise.all([
     ...[shellRifleUrl, shellPistolUrl, shellSniperUrl].map((u) => loader.loadAsync(u)),
-    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl].map(loadTex),
+    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl, bloodUrl].map(loadTex),
   ]);
+  // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다. 동작도 군인 파일 안에 있다
+  const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
+  updateTargets = createTargetViews(scene, game.targets, { wolf: soldierWolf, tiger: soldierTiger }, { muzzle: fxTex.slice(0, 4) });
 
   map.scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -229,7 +230,7 @@ async function loadAssets() {
   effects = createEffects({
     scene,
     views: viewmodels.views,
-    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7] } },
+    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7] }, blood: fxTex[8] },
     shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper },
     worldCamera: camera,
     viewCamera,
@@ -245,6 +246,11 @@ function hitWorld(hit, tick) {
   sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]));
 }
 
+// 탄이나 칼이 사람(군인 과녁)에 맞았다: 피가 탄이 날아간 쪽으로 튀고 뒤쪽 벽이나 바닥에 핏자국 (view/impacts.js)
+function hitPerson(hit, dir, tick) {
+  if (hit?.kind === "target") addBlood(impacts, hit, dir, tick, game.boxes);
+}
+
 // sim 이 낸 일을 그림과 소리로 바꾼다
 function handleEvent(ev, tick) {
   switch (ev.type) {
@@ -253,10 +259,12 @@ function handleEvent(ev, tick) {
       effects.onShot(ev, tick);
       sounds.shot(ev.weapon);
       hitWorld(ev.hit, tick);
+      hitPerson(ev.hit, ev.dir, tick);
       break;
     case "swing":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.swing(ev.hit?.kind ?? null);
+      hitPerson(ev.hit, ev.dir, tick);
       break;
     case "draw":
       sounds.draw();
@@ -489,7 +497,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }) }),
       );
     }
   })
