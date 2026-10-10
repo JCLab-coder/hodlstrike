@@ -249,7 +249,7 @@ test("팔은 몸통 양옆에 붙고, 다른 판정 상자와 겹치지 않는�
   assert.ok(Math.abs(ARMS.side - ARMS.width / 2 - body.width / 2) < 1e-9, "팔 안쪽 끝 = 몸통 바깥 끝");
   assert.ok(ARMS.z[1] <= body.z[1], `팔 위 끝 ${ARMS.z[1]} 은 몸통 위 끝 안`);
   // 2026-10-10 군인 겉모습에 맞춰 팔 아래 끝이 몸통 아래(0.85)보다 낮아졌다 (0.78, 내린 손). 그 부분은 다리 상자 옆이다
-  if (ARMS.z[0] < body.z[0]) assert.ok(ARMS.side - ARMS.width / 2 >= legs.width / 2, "몸통 아래로 내려온 팔은 다리 상자와 겹치지 않는다");
+  if (ARMS.z[0] < body.z[0]) assert.ok(ARMS.side - ARMS.width / 2 >= legs.width / 2 - 1e-9, "몸통 아래로 내려온 팔은 다리 상자와 겹치지 않는다");
   assert.ok(ARMS.depth <= body.depth);
 });
 

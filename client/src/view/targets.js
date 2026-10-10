@@ -3,7 +3,8 @@
 // 군인은 판정 상자(config.js 의 TARGET.parts)에 맞게 만들어져 있다. 부위별 꼭짓점과 상자가 맞는지는 단위 시험이
 // glb 를 읽어 대 본다 (client/test/target_view.test.js).
 // 방탄복과 헬멧은 군인 파일 안의 따로 켜고 끄는 메시(노드 extras 의 hodl_gear: vest, helmet)다. 판정 상자를 키우지 않고
-// 과녁의 방어구(평면도 targets 의 vest, helmet)를 입었을 때만 보인다. 배낭(pack)과 주머니(pockets)는 늘 보인다.
+// 과녁의 방어구(평면도 targets 의 vest, helmet)를 입었을 때만 보인다. 헬멧을 벗으면 팀의 모자(cap: 청랑 털모자, 적호 챙
+// 넓은 천 모자)를 쓴다. 배낭(pack)과 장비 묶음(kit: 군화, 무릎 보호대, 걷은 소매 단, 주머니)은 늘 보인다.
 // 동작은 다음 수업 (Universal Animation Library). 지금은 팔을 내린 쉬는 자세로 서 있고, 쓰러질 때 통째로 넘어간다.
 
 import * as THREE from "three";
@@ -33,7 +34,7 @@ export function createTargetViews(scene, targets, models) {
 
     // 맞으면 붉게 번쩍인다: 복제한 군인은 재질을 함께 쓰므로 과녁마다 재질을 따로 둔다
     const mats = [];
-    const gear = { vest: [], helmet: [] };
+    const gear = { vest: [], helmet: [], cap: [] };
     body.traverse((o) => {
       const kind = o.userData?.hodl_gear;
       if (kind in gear) gear[kind].push(o);
@@ -83,6 +84,7 @@ export function createTargetViews(scene, targets, models) {
       v.root.rotation.y = t.yaw;
       for (const o of v.gear.vest) o.visible = t.vest;
       for (const o of v.gear.helmet) o.visible = t.helmet;
+      for (const o of v.gear.cap) o.visible = !t.helmet;
       if (v.flash) v.flash.visible = t.up && t.lastShotTick !== null && tick - t.lastShotTick >= 0 && tick - t.lastShotTick < 3;
 
       const flash = t.lastHitTick !== null && tick - t.lastHitTick < HIT_FLASH_TICKS ? 1 - (tick - t.lastHitTick) / HIT_FLASH_TICKS : 0;

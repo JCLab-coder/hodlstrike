@@ -108,10 +108,10 @@ test("군인의 부위마다 꼭짓점이 그 판정 상자 안에 들고(5cm �
   }
 });
 
-test("헬멧은 머리 상자, 조끼는 몸통과 팔 상자에서 6cm 안에 있다 (보이는데 맞지 않는 곳이 크지 않게). 두 팀 모두 헬멧과 조끼가 있다", () => {
+test("헬멧은 머리 상자, 조끼는 몸통과 팔 상자에서 6cm 안에 있다 (보이는데 맞지 않는 곳이 크지 않게). 두 팀 모두 헬멧, 모자, 조끼, 장비 묶음이 있다", () => {
   for (const team of TEAMS) {
     const { gear } = soldier(team);
-    assert.ok(gear.helmet && gear.vest, `${team} 장비 ${Object.keys(gear)}`);
+    assert.ok(gear.helmet && gear.cap && gear.vest && gear.kit, `${team} 장비 ${Object.keys(gear)}`);
     const helmet = gear.helmet.filter((q) => inBox(q, box("head"), 0.06)).length / gear.helmet.length;
     const vestBoxes = [box("body"), box("arms", -1), box("arms", 1)];
     const vest = gear.vest.filter((q) => vestBoxes.some((b) => inBox(q, b, 0.06))).length / gear.vest.length;
@@ -121,6 +121,11 @@ test("헬멧은 머리 상자, 조끼는 몸통과 팔 상자에서 6cm 안에 �
     assert.ok(Math.max(...gear.helmet.map((q) => q[2])) <= TARGET.parts.head.z[1] + 0.02);
   }
   assert.ok(soldier("tiger").gear.pack, "적호는 배낭을 멘다");
+  // 모자도 머리 가까이 (챙 넓은 모자의 챙은 머리 상자에서 8cm 안)
+  for (const team of TEAMS) {
+    const cap = soldier(team).gear.cap;
+    assert.ok(cap.filter((q) => inBox(q, box("head"), 0.08)).length / cap.length >= 0.95, `${team} 모자`);
+  }
 });
 
 // 가짜 군인: 몸 한 덩어리와 방어구 덩어리
@@ -129,7 +134,7 @@ function fakeSoldier(team) {
   g.name = `soldier_${team}`;
   const mat = new THREE.MeshStandardMaterial();
   g.add(new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.7, 0.2), mat));
-  for (const kind of ["vest", "helmet", "pack"]) {
+  for (const kind of ["vest", "helmet", "cap", "pack"]) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.1), mat);
     m.userData = { hodl_gear: kind };
     g.add(m);
@@ -154,7 +159,7 @@ test("과녁마다 평면도의 팀 군인이 그 자리, 그 방향에 서고, 
       if (o.userData.hodl_gear) vis[o.userData.hodl_gear] = o.visible;
     });
     assert.equal(model, `soldier_${t.team}`);
-    assert.deepEqual(vis, { vest: t.vest, helmet: t.helmet, pack: true }, t.id);
+    assert.deepEqual(vis, { vest: t.vest, helmet: t.helmet, cap: !t.helmet, pack: true }, t.id);
   });
   assert.ok(targets.some((t) => t.team === "wolf") && targets.some((t) => t.team === "tiger"), "두 팀 모두 선다");
   const t02 = targets.findIndex((t) => t.id === "target_02");
@@ -163,5 +168,5 @@ test("과녁마다 평면도의 팀 군인이 그 자리, 그 방향에 서고, 
   update(1);
   const vis = {};
   scene.children[t02].traverse((o) => o.userData.hodl_gear && (vis[o.userData.hodl_gear] = o.visible));
-  assert.deepEqual(vis, { vest: false, helmet: false, pack: true });
+  assert.deepEqual(vis, { vest: false, helmet: false, cap: true, pack: true });
 });

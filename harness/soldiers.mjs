@@ -2,7 +2,8 @@
 // 맵 안에서 가장 길게 떨어져도 20m 남짓이라, 15m 에서 찍은 화면을 가로세로 절반으로 줄여 30m 에서의 크기(키 28px 쯤)로 본다.
 // 그때 두 팀 군인 픽셀의 평균 색과 그 차이(ΔE)도 잰다. 판정 상자와 겉모습이 맞는지는 단위 시험(client/test/target_view.test.js),
 // 머리가 벽 앞에서 보이는지는 verify 가 본다. 군인을 바꿨을 때 이것으로 눈으로 본다.
-//   cd harness && npm run soldiers   # harness-output/soldiers-<시각>/
+//   cd harness && npm run soldiers                                         # harness-output/soldiers-<시각>/
+//   cd harness && npm run soldiers -- --before ../harness-output/soldiers-<앞 판>   # 앞 판과 위아래로 (비교.png)
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -127,6 +128,16 @@ try {
   await page.setViewportSize({ width: 6 * 200, height: 2 * 300 + 60 });
   await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:13px sans-serif;display:flex;flex-wrap:wrap">${names.map((n) => `<div style="width:200px"><div>${TEAM[n.split("-")[0]].name} ${n.split("-").slice(1).join(" ")}</div><img src="${img(n)}" width="200" height="280"></div>`).join("")}</body>`);
   await page.screenshot({ path: join(out, "군인 모음.png"), fullPage: true });
+  // 앞 판과 위아래로: 군인 모음과 30m 크기
+  const beforeAt = process.argv.indexOf("--before");
+  if (beforeAt > 0) {
+    const dir = process.argv[beforeAt + 1];
+    const pic = (d, f) => `data:image/png;base64,${readFileSync(join(d, f)).toString("base64")}`;
+    const row = (d, label) => `<div style="display:flex;gap:8px;align-items:flex-start;margin:6px"><div style="width:90px">${label}</div><img src="${pic(d, "군인 모음.png")}" width="900"><img src="${pic(d, "30m 크기 4배.png")}" width="480"></div>`;
+    await page.setViewportSize({ width: 1500, height: 1000 });
+    await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:15px sans-serif">${row(dir, "고치기 전")}${row(out, "고친 뒤")}</body>`);
+    await page.screenshot({ path: join(out, "비교.png"), fullPage: true });
+  }
   writeFileSync(join(out, "결과.json"), JSON.stringify({ far: { ...res, half: undefined, crop: undefined }, consoleErrors }, null, 2));
 } finally {
   await browser.close();
