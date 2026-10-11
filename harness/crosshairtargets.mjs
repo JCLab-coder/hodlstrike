@@ -96,3 +96,25 @@ export function readRecoil() {
   }
   return { weapons, hurt };
 }
+
+// '2-1 더함. 저격총 확대' 의 표: 확대 단계의 세로 시야각, 흔들림 몫, 무기 칸 안내 시간, 구멍 텍셀 상한(px), 벽 기울기 비 상한
+export function readScope() {
+  const md = readFileSync(PLAN, "utf8");
+  const from = md.indexOf("#### 2-1 더함. 저격총 확대");
+  if (from < 0) throw new Error("기획서에 저격총 확대 표가 없다");
+  const rows = md.slice(from).split("\n").filter((l) => l.startsWith("| ")).slice(1);
+  const cell = (name) => {
+    const r = rows.find((l) => l.split("|")[1].trim() === name);
+    if (!r) throw new Error(`저격총 확대 표에 '${name}' 줄이 없다`);
+    return r.split("|")[2];
+  };
+  const n = (s, re) => Number(re.exec(s)[1]);
+  return {
+    levels: [n(cell("확대 1단계"), /시야각 ([\d.]+)°/), n(cell("확대 2단계"), /시야각 ([\d.]+)°/)],
+    swayShare: n(cell("확대한 채 움직일 때 조준경 흔들림"), /크기의 ([\d.]+)/),
+    hintSeconds: n(cell("무기 칸 안내"), /([\d.]+)초 동안/),
+    holeTexelPx: n(cell("확대해도 구멍이 깨지지 않음"), /화면 (\d+)px 안/),
+    wallRatio: n(cell("확대해도 벽이 깨지지 않음"), /([\d.]+) 배 안/),
+  };
+}
+

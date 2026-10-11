@@ -13,7 +13,9 @@ export function createWeapon(id = DEFAULT_WEAPON) {
     reloadStartTick: null,
     drawStartTick: null, // 꺼내기 시작한 틱
     drawEndTick: 0, // 이 틱부터 쏠 수 있다 (꺼내는 중이 아니면 지난 틱)
-    scoped: false, // 조준경으로 확대했는지
+    scoped: false, // 조준경으로 확대했는지 (zoom > 0)
+    zoom: 0, // 확대 단계: 0 맨눈, 1, 2 (무기 수치표의 scope.levels)
+    rezoom: 0, // 쏘느라 풀린 확대 단계. 다음 발 준비가 끝나면 이 단계로 다시 확대한다 (0 이면 없음)
     spread: def.spread.base, // 쏠수록 쌓인 퍼짐 (라디안)
     postureAdd: 0, // 자세 퍼짐 (라디안). 자세의 add 로 틱마다 다가간다 (settlePosture)
     triggerHeld: false, // 지난 틱에 방아쇠를 당기고 있었는지 (반자동은 새로 당겨야 쏜다)
@@ -25,7 +27,13 @@ export function createWeapon(id = DEFAULT_WEAPON) {
 export function holsterWeapon(w) {
   w.reloadEndTick = null;
   w.reloadStartTick = null;
-  w.scoped = false;
+  setZoom(w, 0);
+  w.rezoom = 0;
+}
+
+function setZoom(w, zoom) {
+  w.zoom = zoom;
+  w.scoped = zoom > 0;
 }
 
 // 무기를 꺼낸다. drawTicks 동안은 쏘지 못한다.
@@ -61,7 +69,7 @@ export function settlePosture(w, stance) {
 // stance 는 쏘는 사람의 자세 (sim/player.js 의 posture).
 // 이번 틱에 일어난 일 목록을 돌려준다.
 // 일: { type: "shot", spread } | { type: "swing" } | { type: "dry" } | { type: "reloadStart" } | { type: "reloadEnd" }
-//     | { type: "scope", scoped } | { type: "throw" }
+//     | { type: "scope", scoped, zoom, bolt?, back? } | { type: "throw" }
 export function stepWeapon(w, input, tick, stance = "stand") {
   const def = weaponDef(w.id);
   const gun = def.kind === "gun";
@@ -80,16 +88,25 @@ export function stepWeapon(w, input, tick, stance = "stand") {
   if (gun && input.reload && !reloading && !drawing && w.ammo < def.magSize) {
     w.reloadStartTick = tick;
     w.reloadEndTick = tick + def.reloadTicks;
+    w.rezoom = 0;
     if (w.scoped) {
-      w.scoped = false;
-      events.push({ type: "scope", scoped: false });
+      setZoom(w, 0);
+      events.push({ type: "scope", scoped: false, zoom: 0 });
     }
     events.push({ type: "reloadStart" });
   }
 
+  // 오른쪽 버튼: 맨눈 → 1단계 → 2단계 → 맨눈. 쏘느라 풀려 있던 동안 누르면 다시 확대를 그만두고 맨눈에서 한 단계 올린다
   if (def.scope && input.aim && !drawing && w.reloadEndTick === null) {
-    w.scoped = !w.scoped;
-    events.push({ type: "scope", scoped: w.scoped });
+    w.rezoom = 0;
+    setZoom(w, (w.zoom + 1) % (def.scope.levels.length + 1));
+    events.push({ type: "scope", scoped: w.scoped, zoom: w.zoom });
+  }
+  // 쏘느라 풀린 확대: 다음 발 준비가 끝나면 같은 단계로 (이 틱에 쏘는 발도 확대한 퍼짐을 쓰게 쏘기 전에)
+  if (w.rezoom && tick >= w.nextFireTick && w.reloadEndTick === null && w.ammo > 0) {
+    setZoom(w, w.rezoom);
+    w.rezoom = 0;
+    events.push({ type: "scope", scoped: true, zoom: w.zoom, back: true });
   }
 
   // 반자동은 방아쇠를 새로 당긴 틱에만 쏜다
@@ -106,6 +123,12 @@ export function stepWeapon(w, input, tick, stance = "stand") {
       fired = true;
     } else if (w.ammo > 0) {
       events.push({ type: "shot", spread: shotSpread(def, w.spread, stance, w.scoped, w.postureAdd) });
+      // 확대한 채 쏘면 노리쇠를 당기는 동안 확대가 풀린다
+      if (def.scope && w.zoom > 0) {
+        w.rezoom = w.zoom;
+        setZoom(w, 0);
+        events.push({ type: "scope", scoped: false, zoom: 0, bolt: true });
+      }
       w.ammo -= 1;
       w.nextFireTick = tick + def.fireIntervalTicks;
       w.spread = Math.min(def.spread.max, w.spread + def.spread.perShot);

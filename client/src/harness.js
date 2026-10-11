@@ -98,6 +98,8 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           drawing: game.tick < w.drawEndTick,
           drawEndTick: w.drawEndTick,
           scoped: w.scoped,
+          zoom: w.zoom, // 확대 단계 0, 1, 2
+          rezoom: w.rezoom, // 쏘느라 풀린 단계 (다음 발 준비가 끝나면 돌아간다)
           spread: w.spread, // 쏠수록 쌓인 퍼짐 (라디안)
           postureAdd: w.postureAdd, // 자세 퍼짐 (라디안, 자세의 add 로 다가가는 중)
         },
@@ -562,7 +564,7 @@ function compact(ev, tick) {
   if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part, material: ev.hit.material } : null });
   if (ev.type === "playerHit") Object.assign(out, { part: ev.part, raw: ev.raw, damage: ev.damage, absorbed: ev.absorbed, armor: ev.armor, hp: ev.hp, from: ev.from, killed: ev.killed, dist: ev.dist });
   if (ev.type === "footstep") out.at = ev.at;
-  if (ev.type === "scope") out.scoped = ev.scoped;
+  if (ev.type === "scope") Object.assign(out, { scoped: ev.scoped, zoom: ev.zoom, bolt: !!ev.bolt, back: !!ev.back });
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;
     Object.assign(out, { targetId, part, dist, raw, damage, absorbed, armor, killed, hp });

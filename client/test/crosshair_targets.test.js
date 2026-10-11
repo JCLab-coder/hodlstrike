@@ -66,7 +66,8 @@ for (const id of ["rifle", "pistol", "sniper"]) {
     }
     close(top, t.jump, "점프 (공중에서 가장 큰)");
     if (t.unscoped !== null) {
-      step({ aim: true });
+      step({ aim: true }); // 1단계 → 2단계
+      step({ aim: true }); // → 맨눈
       assert.equal(g.weapon.scoped, false);
       close(now(), t.unscoped, "확대 안 함");
     }

@@ -241,7 +241,7 @@ function judgeLive(r, tg) {
     const v = fs.map((f) => f.gap).filter((x) => x !== null).sort((a, b) => a - b);
     return v.length ? v[Math.floor(v.length / 2)] : null;
   };
-  const scopedFov = WEAPONS[r.id].scope?.fov;
+  const scopedFov = WEAPONS[r.id].scope?.levels[0]; // 오른쪽 클릭 한 번 (1단계)
   const fovOf = (name) => (r.id === "sniper" && !name.startsWith("확대 안 함") ? scopedFov : CONFIG.VIEW.fov);
   add("HUD 의 무기가 맞다", r.held.weapon === WEAPONS[r.id].name, r.held.weapon);
   add("콘솔 오류 없음", r.errors.length === 0, r.errors.length);

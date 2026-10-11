@@ -23,7 +23,8 @@
     "finish": "node finish.mjs",
     "crosshair": "node crosshair.mjs",
     "recoil": "node recoil.mjs",
-    "firstuse": "node firstuse.mjs"
+    "firstuse": "node firstuse.mjs",
+    "scope": "node scope.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

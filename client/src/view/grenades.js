@@ -46,6 +46,18 @@ export function createGrenadeViews(scene, models) {
   const fireTex = softTexture("rgba(255, 210, 120, 1)", "rgba(255, 90, 20, 0)");
   const whiteTex = softTexture("rgba(255, 255, 255, 1)", "rgba(255, 255, 255, 0)");
 
+  // 폭발 불덩이와 섬광 번쩍임: 미리 만들어 숨겨 두고 돌려 쓴다. 터질 때마다 새 스프라이트와 재질을 만들면 처음 터지는 장이
+  // 무거웠다 (2026-10-11 편 마무리의 배포 빌드 판, CPU 4배 느리게 하면 첫 폭발 장 50.1ms). 숨겨 둔 것도 불러올 때 한 번 그린다
+  const BLAST_POOL = 4;
+  const pool = { frag: [], flash: [] };
+  for (const [kind, tex] of [["frag", fireTex], ["flash", whiteTex]])
+    for (let i = 0; i < BLAST_POOL; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      s.visible = false;
+      scene.add(s);
+      pool[kind].push(s);
+    }
+
   function cloneModel(type) {
     const m = models[type].clone(true);
     m.position.set(0, 0, 0);
@@ -63,10 +75,12 @@ export function createGrenadeViews(scene, models) {
     // sim 이 낸 'burst' 일: 폭발이면 불덩이, 섬광이면 흰 번쩍임
     onBurst(ev, tick) {
       if (ev.weapon === "smoke") return;
-      const tex = ev.weapon === "frag" ? fireTex : whiteTex;
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      // 쉬는 것을 고르고, 다 쓰고 있으면 가장 오래된 것을 다시 쓴다
+      const s = pool[ev.weapon].find((m) => !m.visible) ?? blasts.find((b) => b.kind === ev.weapon).mesh;
+      const old = blasts.findIndex((b) => b.mesh === s);
+      if (old >= 0) blasts.splice(old, 1);
       s.position.copy(toThree(ev.at)).add(new THREE.Vector3(0, 0.3, 0));
-      scene.add(s);
+      s.visible = true;
       blasts.push({ mesh: s, tick, kind: ev.weapon });
     },
 
@@ -96,8 +110,7 @@ export function createGrenadeViews(scene, models) {
         const age = tick - b.tick;
         const life = b.kind === "frag" ? BLAST_TICKS : FLASH_TICKS;
         if (age >= life) {
-          scene.remove(b.mesh);
-          b.mesh.material.dispose();
+          b.mesh.visible = false;
           blasts.splice(blasts.indexOf(b), 1);
           continue;
         }

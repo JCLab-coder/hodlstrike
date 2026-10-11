@@ -46,6 +46,7 @@ import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues }
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
 import { crosshairState, drawCrosshair } from "./view/crosshair.js";
+import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
 import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
@@ -54,6 +55,8 @@ import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVeloc
 const SUN_ELEVATION = 50;
 const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
+const SLOT_HINT_SECONDS = 1.5; // 무기 칸 안내가 떠 있는 시간 (docs/기획서.md '2-1 더함. 저격총 확대')
+const SCOPE_SWAY = 0.7; // 확대한 채 움직일 때 조준경 흔들림 = 자세 퍼짐을 화면으로 옮긴 크기 × 이 몫
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
 // 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
@@ -80,6 +83,7 @@ const hud = {
   hits: document.querySelector("#hits"),
   reloading: document.querySelector("#reloading"),
   headshot: document.querySelector("#headshot"),
+  slotHint: document.querySelector("#slot-hint"),
   weapon: document.querySelector("#weapon"),
   scope: document.querySelector("#scope"),
   blind: document.querySelector("#blind"),
@@ -91,6 +95,7 @@ const hud = {
   downTime: document.querySelector("#down-time"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
+let slotHintUntil = -Infinity; // 무기 칸 안내를 이 틱까지 보인다
 
 // ------------------------------------------------------------ 그리기 준비
 
@@ -245,10 +250,13 @@ async function loadAssets() {
 // '헤드샷' 이 처음 나타나는 장에서 그 굵기(800)의 한글 글꼴을 처음 읽고 그리느라 화면이 멈췄다 (2026-10-11, harness/firstuse.mjs:
 // CPU 를 6배 느리게 하면 처음 연사 0.53초에 133ms, 그 장의 스크립트는 17ms 뿐이고 나머지는 배치와 그리기)
 async function warmUpHud() {
-  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow].filter((e) => e?.hidden);
+  // 무기 칸 안내와 조준경 그림도 (2026-10-11 2-15 에서 생김). 안내는 모든 무기의 이름과 하는 일이 든 글로 그려 둔다
+  hud.slotHint.textContent = [...new Set(WEAPON_ORDER.map((id) => slotHint(id)))].join(" ");
+  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow, hud.slotHint, hud.scope].filter((e) => e?.hidden);
   for (const e of els) e.hidden = false;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   for (const e of els) e.hidden = true;
+  hud.slotHint.textContent = "";
 }
 
 // 셰이더를 미리 만든다: 처음 쓰는 효과(핏자국, 불꽃 등)를 게임 중에 처음 그리면 그 장에서 셰이더를 만드느라 멈춘다
@@ -339,6 +347,9 @@ function handleEvent(ev, tick) {
       break;
     case "draw":
       sounds.draw();
+      // 무기 칸 안내 (view/slothint.js)
+      hud.slotHint.textContent = slotHint(ev.weapon);
+      slotHintUntil = tick + ticks(SLOT_HINT_SECONDS);
       break;
     case "throw":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
@@ -401,6 +412,13 @@ function updateHud(tick) {
   hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
   hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
   hud.scope.hidden = !w.scoped;
+  // 확대한 채 움직이면 조준경 그림이 그때의 자세 퍼짐 × SCOPE_SWAY 만큼 떠돈다 (보이기만, 탄은 퍼짐대로). 서면 자세 퍼짐이 0 이라 멈춘다
+  if (w.scoped) {
+    const amp = SCOPE_SWAY * Math.tan(w.postureAdd) * (canvas.clientHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    const t = tick * TICK_SECONDS;
+    hud.scope.style.transform = `translate(${(amp * Math.sin((2 * Math.PI * t) / 1.1)).toFixed(1)}px, ${(amp * Math.sin((2 * Math.PI * t) / 0.7 + 1)).toFixed(1)}px)`;
+  }
+  hud.slotHint.hidden = tick >= slotHintUntil;
   // 체력과 방탄복
   const h = game.health;
   hud.hp.textContent = Math.ceil(h.hp);
@@ -437,7 +455,7 @@ function updateHud(tick) {
 // 조준경으로 확대하면 세로 시야각을 좁히고, 마우스 감도도 화면에서 같은 거리만큼 움직이게 줄인다
 function updateZoom() {
   const w = game.weapon;
-  const fov = w.scoped ? weaponDef(w.id).scope.fov : VIEW.fov;
+  const fov = w.zoom > 0 ? weaponDef(w.id).scope.levels[w.zoom - 1] : VIEW.fov;
   if (camera.fov !== fov) {
     camera.fov = fov;
     camera.updateProjectionMatrix();

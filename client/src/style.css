@@ -94,7 +94,7 @@ body {
 /* 조준경으로 볼 때: 둥근 구멍 밖은 검게, 가운데는 가는 십자선 */
 #scope {
   position: fixed;
-  inset: 0;
+  inset: -200px; /* 확대한 채 움직이면 흔들리므로(main.js 의 SCOPE_SWAY) 가장자리가 드러나지 않게 크게 깐다 */
   pointer-events: none;
   background:
     linear-gradient(#000, #000) center / 100% 1px no-repeat,
@@ -179,6 +179,21 @@ body {
   text-shadow:
     0 0 2px #000,
     0 1px 3px #000;
+}
+
+/* 무기 칸 안내: 무기를 바꾸면 1.5초 (view/slothint.js) */
+#slot-hint {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #f2ead8;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  pointer-events: none;
 }
 
 /* 왼쪽 아래 화면 정보: 맞힌 수, 남은 탄 */

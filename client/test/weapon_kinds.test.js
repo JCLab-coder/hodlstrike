@@ -174,21 +174,49 @@ test("권총 탄창이 비면 빈 소리가 나고, 재장전하면 권총 탄�
 
 // ------------------------------------------------------------ 저격총
 
-test("저격총: 오른쪽 버튼으로 확대를 켜고 끈다. 꺼내는 동안과 재장전 중에는 확대하지 못하고, 재장전하면 풀린다", () => {
+test("저격총: 오른쪽 버튼으로 맨눈, 1단계, 2단계, 맨눈을 돈다. 꺼내는 동안과 재장전 중에는 확대하지 못하고, 재장전하면 풀린다", () => {
   const g = setup();
   once(g, { slot: 1 });
   assert.equal(g.weapon.id, "sniper");
   assert.deepEqual(of(once(g, { aim: true }), "scope"), [], "꺼내는 중");
   hold(g, SNIPER.drawTicks);
-  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => e.scoped), [true]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[true, 1]]);
   assert.equal(g.weapon.scoped, true);
-  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => e.scoped), [false]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[true, 2]]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[false, 0]]);
   once(g, { aim: true });
   once(g, { fire: true });
   hold(g, SNIPER.fireIntervalTicks);
+  assert.equal(g.weapon.zoom, 1, "쏘고 다음 발 준비가 끝나면 같은 단계로");
   const ev = once(g, { reload: true });
   assert.deepEqual(of(ev, "scope").map((e) => e.scoped), [false]);
   assert.deepEqual(of(once(g, { aim: true }), "scope"), [], "재장전 중");
+});
+
+test("저격총: 확대한 채 쏘면 쏜 틱에 풀리고, 다음 발 준비가 끝나는 틱에 같은 단계로 다시 확대한다. 그사이 오른쪽 버튼은 맨눈에서 한 단계", () => {
+  const g = setup();
+  once(g, { slot: 1 });
+  hold(g, SNIPER.drawTicks);
+  once(g, { aim: true });
+  once(g, { aim: true });
+  assert.equal(g.weapon.zoom, 2);
+  const shotTick = g.tick;
+  const ev = once(g, { fire: true });
+  assert.deepEqual(of(ev, "scope").map((e) => [e.zoom, e.bolt]), [[0, true]], "쏜 틱에 풀림");
+  assert.equal(of(ev, "shot").length, 1);
+  let back = null;
+  while (g.tick < shotTick + SNIPER.fireIntervalTicks + 2) {
+    const t = g.tick;
+    if (of(once(g, {}), "scope").length) back = t;
+  }
+  assert.equal(back, shotTick + SNIPER.fireIntervalTicks, "다음 발 준비가 끝나는 틱");
+  assert.equal(g.weapon.zoom, 2, "같은 단계");
+  // 다시 쏘고 풀린 동안 오른쪽 버튼: 다시 확대를 그만두고 1단계
+  once(g, { fire: true });
+  once(g, { aim: true });
+  assert.equal(g.weapon.zoom, 1);
+  hold(g, SNIPER.fireIntervalTicks);
+  assert.equal(g.weapon.zoom, 1);
 });
 
 test("다른 무기는 오른쪽 버튼에 반응하지 않고, 저격총을 내리면 확대가 풀린다", () => {

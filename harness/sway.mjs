@@ -117,7 +117,8 @@ try {
     h.aim(); h.step(2);
     await h.frame();
     const a = h.state();
-    h.aim(); h.step(2);
+    h.aim(); h.step(2); // 2단계
+    h.aim(); h.step(2); // 풀림
     await h.frame();
     const b = h.state();
     return { on: { scoped: a.weapon.scoped, visible: a.viewmodel.visible }, off: { scoped: b.weapon.scoped, visible: b.viewmodel.visible } };

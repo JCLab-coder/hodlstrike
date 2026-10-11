@@ -6,7 +6,7 @@
 //
 // 판정 (--part check, 기본):
 //   1. 무기를 꺼내고 쓰는 동안 50ms(LONG_MS) 넘는 장이 없다. 소총 20판, 다른 무기 5판.
-//   2. 같은 것을 CPU 를 4배 느리게 하고(DevTools 의 CPU 느리게 하기) 소총 5판, 다른 무기 3판. 이 맥이 한가하면 처음 한 번의
+//   2. 같은 것을 CPU 를 3배 느리게 하고(DevTools 의 CPU 느리게 하기) 소총 5판, 다른 무기 3판. 이 맥이 한가하면 처음 한 번의
 //      비용이 16ms 안에 묻혀 걸림이 드러나지 않는다 (2026-10-11 처음 머리를 맞힌 장의 133ms 는 6배 느리게 했을 때만 4판 모두 보였다).
 //   3. 쓰는 동안 셰이더 프로그램, 텍스처, 모양 버퍼가 새로 생기지 않는다 (불러올 때 다 만들고 올리고 그려 둔다).
 // 진단 (--part diag): 걸린 장마다 그 장에서 바뀐 것과 그 장의 Long Animation Frame(돈 스크립트, 그리기 시작, 배치)을 낸다.
@@ -247,7 +247,9 @@ async function diag(out) {
 
 // ------------------------------------------------------------ 판정
 
-const PLAN = { normal: { rifle: 20, other: 5, throttle: 1 }, slow: { rifle: 5, other: 3, throttle: 4 } };
+// CPU 느리게 하기는 3배: 4배에서는 평소 장도 33.4ms(60Hz 두 장)로 그려져 맥이 조금 바쁘면 한 장이 밀려 50.1ms 가 되어, 처음 생긴
+// 것이 없는 장도 걸렸다 (2026-10-11 편 마무리의 섬광탄, 연막탄). 3배에서도 고치기 전 판의 처음 연사 걸림은 6판 모두 66.6ms 로 잡힌다
+const PLAN = { normal: { rifle: 20, other: 5, throttle: 1 }, slow: { rifle: 5, other: 3, throttle: 3 } };
 
 async function check(out) {
   const server = await startServer(5300, CLIENT_DIR);
@@ -330,7 +332,12 @@ async function liveRun(url, throttle) {
   const w = await page.evaluate(() => window.__first);
   await browser.close();
   const lf = longFrames(w.frames, t0);
-  return { long: lf.filter((x) => x.dt > LONG_MS), max: Math.max(...lf.map((x) => x.dt)) };
+  const long = lf.filter((x) => x.dt > LONG_MS).map((L) => {
+    const lo = w.loaf.filter((e) => e.start < L.now && e.start + e.duration > L.now - L.dt).sort((x, y) => y.duration - x.duration)[0];
+    return { ...L, loaf: lo ? `LoAF ${lo.duration.toFixed(0)}ms (스크립트 ${lo.scripts.reduce((a, x) => a + x.duration, 0).toFixed(0)}ms, 그리기 시작 +${(lo.renderStart - lo.start).toFixed(0)}ms, 배치 +${(lo.styleAndLayoutStart - lo.start).toFixed(0)}ms) ${lo.scripts.slice().sort((x, y) => y.duration - x.duration).slice(0, 2).map((x) => `${x.fn || "?"} ${x.invoker} ${x.duration.toFixed(0)}ms`).join(" | ")}` : "LoAF 없음" };
+  });
+  for (const L of long) console.log(`  배포 빌드${throttle > 1 ? ` (CPU ${throttle}배)` : ""}: ${L.t}ms 에 ${L.dt}ms | ${L.loaf}`);
+  return { long, max: Math.max(...lf.map((x) => x.dt)) };
 }
 
 async function live() {
@@ -339,7 +346,7 @@ async function live() {
   const stat = await serveStatic(dist, 5302);
   const checks = [];
   try {
-    for (const [throttle, n] of [[1, RUNS || 5], [4, RUNS || 3]]) {
+    for (const [throttle, n] of [[1, RUNS || 5], [3, RUNS || 3]]) {
       const runs = [];
       for (let i = 0; i < n; i++) runs.push(await liveRun(stat.url, throttle));
       const hit = runs.filter((r) => r.long.length);

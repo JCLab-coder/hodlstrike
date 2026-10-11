@@ -9,7 +9,9 @@
 //   slot        숫자키 칸. 1 주무기, 2 권총, 3 칼. 같은 칸에 둘 이상이면 그 키를 다시 눌러 넘긴다.
 //   drawTicks   꺼내는 시간. 그동안은 쏘거나 휘두르지 못한다.
 //   semiAuto    true 면 방아쇠를 한 번 당길 때 한 발 (누르고 있어도 더 나가지 않는다)
-//   scope       조준경 { fov: 확대한 세로 시야각(도), unscopedSpread: 확대하지 않고 쏠 때 가장 작은 퍼짐 } 또는 null
+//   scope       조준경 { levels: 확대 단계마다 세로 시야각(도, 오른쪽 클릭 한 번, 두 번), unscopedSpread: 확대하지 않고 쏠 때
+//               가장 작은 퍼짐 } 또는 null. 목표와 까닭은 docs/기획서.md '2-1 더함. 저격총 확대'
+//   role        무기 칸 안내에 보이는 하는 일 (소총, 저격총 등)
 //   cone        근접 무기의 판정 너비: 가운데 줄이 빗나가면 위아래 좌우로 이 각도만큼 벌린 줄도 본다
 //   spread      퍼짐 { base, perShot, max, recoverPerTick: 쏠수록 쌓이는 퍼짐,
 //                     posture: 자세마다 { scale, add }. 쏠 때 퍼짐 = 쌓인 퍼짐 × scale + 자세 퍼짐,
@@ -45,6 +47,7 @@ export const WEAPONS = {
   // 소총: 기본 주무기, 중간 거리
   rifle: {
     name: "참매",
+    role: "소총",
     kind: "gun",
     slot: 1,
     damage: 34, // 몸통 한 발 피해
@@ -98,6 +101,7 @@ export const WEAPONS = {
   // 저격총: 조준경, 한 발이 강함(몸통 한 발), 느린 연사. 확대하지 않고 쏘면 크게 퍼진다.
   sniper: {
     name: "수리",
+    role: "저격총",
     kind: "gun",
     slot: 1,
     damage: 115,
@@ -107,7 +111,8 @@ export const WEAPONS = {
     reloadTicks: ticks(3.0),
     drawTicks: ticks(1.0),
     semiAuto: true,
-    scope: { fov: 20, unscopedSpread: deg(5) }, // 확대하지 않으면 10m 사람도 운에 맡긴다
+    // 1단계 30°: 40m 머리 14px, 2단계 12°: 36px. 확대하지 않으면 10m 사람도 운에 맡긴다
+    scope: { levels: [30, 12], unscopedSpread: deg(5) },
     range: 200,
     armorPenetration: 0.95,
     // 확대하지 않으면 scope.unscopedSpread 보다 작아지지 않는다. 확대해 서면 50m 머리도, 확대해도 걸으면 30m 몸통 밖.
@@ -136,6 +141,7 @@ export const WEAPONS = {
   // 권총: 반자동, 보조 무기. 빨리 꺼내고 가까이서 쓸 만하다.
   pistol: {
     name: "물총새",
+    role: "권총",
     kind: "gun",
     slot: 2,
     damage: 26,
@@ -174,6 +180,7 @@ export const WEAPONS = {
   // 칼: 가까이서 휘두른다. 탄이 없다.
   knife: {
     name: "부리",
+    role: "칼",
     kind: "melee",
     slot: 3,
     damage: 45,
@@ -220,6 +227,7 @@ Object.assign(WEAPONS, {
   frag: {
     ...GRENADE_COMMON,
     name: "천둥",
+    role: "폭발 수류탄",
     damage: 0,
     armorPenetration: 0.6,
     throw: { speed: 14, fuseTicks: ticks(1.6) },
@@ -229,6 +237,7 @@ Object.assign(WEAPONS, {
   flash: {
     ...GRENADE_COMMON,
     name: "번개",
+    role: "섬광탄",
     damage: 0,
     armorPenetration: 0,
     throw: { speed: 14, fuseTicks: ticks(1.4) },
@@ -238,6 +247,7 @@ Object.assign(WEAPONS, {
   smoke: {
     ...GRENADE_COMMON,
     name: "안개",
+    role: "연막탄",
     damage: 0,
     armorPenetration: 0,
     throw: { speed: 12, fuseTicks: ticks(1.6) },

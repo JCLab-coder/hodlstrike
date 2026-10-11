@@ -459,13 +459,23 @@ async function run(plainPage) {
       );
 
     const scoped = await shootHead(true);
-    await H(() => window.__harness.frame());
+    // 2026-10-11 부터 쏘면 노리쇠를 당기는 동안 확대가 풀리고, 다음 발이 있을 때만 다시 확대한다. 탄창을 다 쏜 뒤라
+    // 맨눈이므로 aim() 으로 다시 확대하고 읽는다
+    await H(() => {
+      const h = window.__harness;
+      if (!h.state().weapon.scoped) {
+        h.aim();
+        h.step(1);
+      }
+      return h.frame();
+    });
     const sv = await state();
     const hud = await readHud();
     await snap("조준경");
-    const wantScale = Math.tan(((SNIPER.scope.fov / 2) * Math.PI) / 180) / Math.tan(((VIEW.fov / 2) * Math.PI) / 180);
+    // 하네스 통로 aim() 은 한 단계 올린다 (1단계). 실제 오른쪽 클릭으로 된다는 판정은 harness/scope.mjs
+    const wantScale = Math.tan(((SNIPER.scope.levels[0] / 2) * Math.PI) / 180) / Math.tan(((VIEW.fov / 2) * Math.PI) / 180);
     check("소총을 든 채 숫자키 1 을 눌러 저격총(수리)을 들었다", scoped.s.weapon.id === "sniper", scoped.s.weapon.id);
-    check(`오른쪽 버튼으로 확대하면 시야각이 ${SNIPER.scope.fov}도가 된다`, sv.weapon.scoped && near(sv.view.fov, SNIPER.scope.fov), `${sv.view.fov}도`);
+    check(`오른쪽 버튼으로 확대하면 시야각이 ${SNIPER.scope.levels[0]}도가 된다 (1단계)`, sv.weapon.scoped && near(sv.view.fov, SNIPER.scope.levels[0]), `${sv.view.fov}도`);
     check("확대 중 마우스 감도가 시야각 비율만큼 준다", near(sv.view.sensitivityScale, wantScale), `${f2(sv.view.sensitivityScale)} (기대 ${f2(wantScale)})`);
     // 2026-10-11 부터 조준선은 확대해도 보인다: 서 있으면 가장 작은 틈, 움직여 퍼지면 조준경 안에서 벌어진다 (crosshair.mjs)
     check("조준경 그림이 덮이고 조준선은 조준경 안의 모양이 된다", hud.scope && hud.crosshair && hud.crosshairMode === "scoped", `조준경 ${hud.scope}, 조준선 ${hud.crosshair} ${hud.crosshairMode}`);
