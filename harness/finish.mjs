@@ -1,8 +1,9 @@
 // 편 마무리 검사: 편을 마무리할 때 돈다 (커밋 전 검사는 이것의 빠른 일부만 돈다, docs/하네스.md 17).
-// 차례로 돌리고 걸린 시간과 결과를 표로 낸다. 하나라도 실패하면 종료 코드 1. 모두 30분쯤 걸리고, 마지막 perf 는 이 맥의
-// 실제 크롬 창을 하나 띄운다 (그래픽 카드로 프레임을 잰다).
+// 차례로 돌리고 걸린 시간과 결과를 표로 낸다. 하나라도 실패하면 종료 코드 1. 모두 40분쯤 걸린다. perf, livefire, playlive 는
+// 이 맥의 실제 크롬을 화면 없이 그래픽 카드로 띄운다 (화면 있는 창은 각 스크립트에 --headed 를 주고 따로 돌린다).
 //   cd harness && npm run finish
-//   cd harness && npm run finish -- --skip perf,live   # 창을 띄울 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+//   cd harness && npm run finish -- --skip perf,live   # 그래픽 카드를 쓸 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+//   cd harness && npm run finish -- --only perf        # 그 열쇠의 항목만 (나머지는 '건너뜀')
 
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -32,12 +33,13 @@ const JOBS = [
 ];
 
 const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));
+const only = process.argv.includes("--only") ? new Set(process.argv[process.argv.indexOf("--only") + 1].split(",")) : null;
 const out = makeOutDir("finish");
 const rows = [];
 let failed = 0;
 for (const [name, cmd, args, cwd = ".", key] of JOBS) {
-  if (key && skip.has(key)) {
-    rows.push([name, "건너뜀", "-", "--skip"]);
+  if ((key && skip.has(key)) || (only && !only.has(key))) {
+    rows.push([name, "건너뜀", "-", only ? "--only" : "--skip"]);
     continue;
   }
   const t0 = Date.now();
