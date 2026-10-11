@@ -20,7 +20,8 @@
     "perf": "node perf.mjs",
     "livefire": "node livefire.mjs",
     "playlive": "node playlive.mjs",
-    "finish": "node finish.mjs"
+    "finish": "node finish.mjs",
+    "crosshair": "node crosshair.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

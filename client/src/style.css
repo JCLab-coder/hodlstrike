@@ -13,32 +13,81 @@ body {
   height: 100vh;
 }
 
-/* 화면 가운데 조준점: 가는 십자 네 갈래 */
+/* 화면 가운데 조준선: 십자 네 갈래(<i> 넷). 갈래 안쪽 끝이 가운데에서 --gap 만큼 떨어진다 (view/crosshair.js 가 다음 발의
+   퍼짐으로 정한다). 갈래 길이 --arm, 굵기 --thick 은 화면 높이에 비례한다. 밝은 초록 가운데 선(밝기 209)을 1px 검은 테두리가
+   감싸 밝은 모래 벽, 그늘, 하늘 어디서든 둘 중 하나가 배경과 크게 차이 난다 (docs/기획서.md '조준선이 잘 보이는 기준').
+   칼과 수류탄은 가운데 점 하나. 조준경 안에서도 보이게 조준경 위에 그린다. */
 #crosshair {
+  --gap: 3px;
+  --arm: 12px;
+  --thick: 2px;
   position: fixed;
   left: 50%;
   top: 50%;
-  width: 22px;
-  height: 22px;
-  transform: translate(-50%, -50%);
+  z-index: 2;
+  width: 0;
+  height: 0;
   pointer-events: none;
-  background:
-    linear-gradient(#7dff7d, #7dff7d) center top / 2px 7px no-repeat,
-    linear-gradient(#7dff7d, #7dff7d) center bottom / 2px 7px no-repeat,
-    linear-gradient(#7dff7d, #7dff7d) left center / 7px 2px no-repeat,
-    linear-gradient(#7dff7d, #7dff7d) right center / 7px 2px no-repeat;
-  filter: drop-shadow(0 0 1px #000);
 }
 
-/* 과녁을 맞히면 조준점이 잠깐 붉어진다 */
-#crosshair.hit {
-  animation: hitmark 0.15s ease-out;
+#crosshair i,
+#crosshair[data-mode="dot"]::after {
+  position: absolute;
+  background: #5cff5c;
+  box-shadow: 0 0 0 1px #000;
+}
+
+#crosshair i:nth-child(1) {
+  left: calc(var(--thick) / -2);
+  top: calc(-1 * (var(--gap) + var(--arm)));
+  width: var(--thick);
+  height: var(--arm);
+}
+
+#crosshair i:nth-child(2) {
+  left: calc(var(--thick) / -2);
+  top: var(--gap);
+  width: var(--thick);
+  height: var(--arm);
+}
+
+#crosshair i:nth-child(3) {
+  left: calc(-1 * (var(--gap) + var(--arm)));
+  top: calc(var(--thick) / -2);
+  width: var(--arm);
+  height: var(--thick);
+}
+
+#crosshair i:nth-child(4) {
+  left: var(--gap);
+  top: calc(var(--thick) / -2);
+  width: var(--arm);
+  height: var(--thick);
+}
+
+#crosshair[data-mode="dot"] i {
+  display: none;
+}
+
+#crosshair[data-mode="dot"]::after {
+  content: "";
+  left: -2px;
+  top: -2px;
+  width: 4px;
+  height: 4px;
+}
+
+/* 과녁을 맞히면 0.15초 동안 가운데 선이 하얗게, 테두리가 짙은 빨강(밝기 29)으로 바뀐다. 크기와 틈은 그대로 (틈이 곧 퍼짐이다) */
+#crosshair.hit i,
+#crosshair.hit[data-mode="dot"]::after {
+  animation: hitmark 0.15s step-end;
 }
 
 @keyframes hitmark {
-  from {
-    filter: drop-shadow(0 0 1px #000) hue-rotate(250deg) brightness(1.6);
-    transform: translate(-50%, -50%) scale(1.4);
+  0%,
+  100% {
+    background: #fff;
+    box-shadow: 0 0 0 1px #8a0000;
   }
 }
 

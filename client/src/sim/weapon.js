@@ -14,7 +14,8 @@ export function createWeapon(id = DEFAULT_WEAPON) {
     drawStartTick: null, // 꺼내기 시작한 틱
     drawEndTick: 0, // 이 틱부터 쏠 수 있다 (꺼내는 중이 아니면 지난 틱)
     scoped: false, // 조준경으로 확대했는지
-    spread: def.spread.base, // 다음 발의 퍼짐 (라디안)
+    spread: def.spread.base, // 쏠수록 쌓인 퍼짐 (라디안)
+    postureAdd: 0, // 자세 퍼짐 (라디안). 자세의 add 로 틱마다 다가간다 (settlePosture)
     triggerHeld: false, // 지난 틱에 방아쇠를 당기고 있었는지 (반자동은 새로 당겨야 쏜다)
     dryClicked: false, // 이번에 방아쇠를 당긴 동안 빈 탄창 소리를 냈는지 (한 번만 내려고)
   };
@@ -35,12 +36,25 @@ export function drawWeapon(w, tick) {
   w.triggerHeld = true;
 }
 
-// 쏠 때 퍼짐: 쏠수록 쌓인 퍼짐(w.spread)에 자세를 곱하고 더한다. 조준경이 있는 총을 확대하지 않았으면
-// 적어도 unscopedSpread 만큼 퍼진다.
-export function shotSpread(def, spread, stance, scoped) {
-  const p = def.spread.posture[stance];
-  const s = spread * p.scale + p.add;
+// 쏠 때 퍼짐: 쏠수록 쌓인 퍼짐(w.spread)에 자세의 배율을 곱하고 자세 퍼짐(postureAdd)을 더한다. 조준경이 있는 총을
+// 확대하지 않았으면 적어도 unscopedSpread 만큼 퍼진다. 화면의 조준선 틈도 이 함수로 그린다 (view/crosshair.js).
+// postureAdd 를 주지 않으면 그 자세의 add 를 바로 쓴다 (자세가 오래 이어진 때).
+export function shotSpread(def, spread, stance, scoped, postureAdd = def.spread.posture[stance].add) {
+  const s = spread * def.spread.posture[stance].scale + postureAdd;
   return def.scope && !scoped ? Math.max(s, def.scope.unscopedSpread) : s;
+}
+
+// 다음 발의 퍼짐 (조준선이 보여 주는 값)
+export function nextShotSpread(w, stance) {
+  return shotSpread(weaponDef(w.id), w.spread, stance, w.scoped, w.postureAdd);
+}
+
+// 자세 퍼짐을 그 자세의 add 로 한 틱만큼 다가가게 한다 (커질 때 moveGrowPerTick, 작아질 때 moveRecoverPerTick).
+// 틱 끝에 부르므로, 틱 사이에 그린 조준선과 다음 틱에 나가는 발이 같은 값을 쓴다.
+export function settlePosture(w, stance) {
+  const s = weaponDef(w.id).spread;
+  const goal = s.posture[stance].add;
+  w.postureAdd = w.postureAdd < goal ? Math.min(goal, w.postureAdd + s.moveGrowPerTick) : Math.max(goal, w.postureAdd - s.moveRecoverPerTick);
 }
 
 // 한 틱 진행. input: { fire, reload, aim }. aim 은 이번 틱에 오른쪽 버튼을 눌렀는지 (확대 켜고 끄기).
@@ -91,7 +105,7 @@ export function stepWeapon(w, input, tick, stance = "stand") {
       w.nextFireTick = tick + def.fireIntervalTicks;
       fired = true;
     } else if (w.ammo > 0) {
-      events.push({ type: "shot", spread: shotSpread(def, w.spread, stance, w.scoped) });
+      events.push({ type: "shot", spread: shotSpread(def, w.spread, stance, w.scoped, w.postureAdd) });
       w.ammo -= 1;
       w.nextFireTick = tick + def.fireIntervalTicks;
       w.spread = Math.min(def.spread.max, w.spread + def.spread.perShot);
@@ -107,5 +121,6 @@ export function stepWeapon(w, input, tick, stance = "stand") {
   }
   if (!input.fire) w.dryClicked = false;
   w.triggerHeld = !!input.fire;
+  settlePosture(w, stance);
   return events;
 }

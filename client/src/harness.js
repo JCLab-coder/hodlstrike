@@ -97,6 +97,8 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           drawing: game.tick < w.drawEndTick,
           drawEndTick: w.drawEndTick,
           scoped: w.scoped,
+          spread: w.spread, // 쏠수록 쌓인 퍼짐 (라디안)
+          postureAdd: w.postureAdd, // 자세 퍼짐 (라디안, 자세의 add 로 다가가는 중)
         },
         // 무기마다 남은 탄
         inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
@@ -279,6 +281,12 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     },
 
     // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
+    // 그려진 조준선 (view/crosshair.js 가 DOM 에 적은 것): 모양, 틈(px), 숨김, 그때 카메라의 세로 시야각과 화면 높이
+    crosshair() {
+      const el = document.querySelector("#crosshair");
+      return { mode: el.dataset.mode ?? null, gap: parseFloat(el.style.getPropertyValue("--gap")), hidden: el.hidden, fov: camera.fov, height: document.querySelector("#game").clientHeight };
+    },
+
     frame() {
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     },

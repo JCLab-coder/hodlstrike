@@ -30,6 +30,7 @@ const JOBS = [
   // 화면 없는 실제 크롬(그래픽 카드)과 실제 시계로 (docs/하네스.md 19, 20장). 화면 있는 창으로 보려면 따로 --headed 를 주고 돌린다
   ["실제 시계로 그린 화면의 손과 총", "node", ["livefire.mjs"], ".", "live"],
   ["배포 빌드를 사람처럼 (영상)", "node", ["playlive.mjs", "--modes", "display,60,jitter"], ".", "live"],
+  ["조준선 틈 (배포 빌드와 개발 빌드)", "node", ["crosshair.mjs"], ".", "live"],
 ];
 
 const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));

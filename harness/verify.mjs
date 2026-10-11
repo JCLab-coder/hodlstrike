@@ -90,6 +90,7 @@ async function readHud() {
     mag: document.querySelector("#mag").textContent,
     scope: !document.querySelector("#scope").hidden,
     crosshair: !document.querySelector("#crosshair").hidden,
+    crosshairMode: document.querySelector("#crosshair").dataset.mode ?? null, // lines | scoped | dot (view/crosshair.js)
   }));
 }
 
@@ -466,7 +467,8 @@ async function run(plainPage) {
     check("소총을 든 채 숫자키 1 을 눌러 저격총(수리)을 들었다", scoped.s.weapon.id === "sniper", scoped.s.weapon.id);
     check(`오른쪽 버튼으로 확대하면 시야각이 ${SNIPER.scope.fov}도가 된다`, sv.weapon.scoped && near(sv.view.fov, SNIPER.scope.fov), `${sv.view.fov}도`);
     check("확대 중 마우스 감도가 시야각 비율만큼 준다", near(sv.view.sensitivityScale, wantScale), `${f2(sv.view.sensitivityScale)} (기대 ${f2(wantScale)})`);
-    check("조준경 그림이 덮이고 조준점은 숨는다", hud.scope && !hud.crosshair, `조준경 ${hud.scope}, 조준점 ${hud.crosshair}`);
+    // 2026-10-11 부터 조준선은 확대해도 보인다: 서 있으면 가장 작은 틈, 움직여 퍼지면 조준경 안에서 벌어진다 (crosshair.mjs)
+    check("조준경 그림이 덮이고 조준선은 조준경 안의 모양이 된다", hud.scope && hud.crosshair && hud.crosshairMode === "scoped", `조준경 ${hud.scope}, 조준선 ${hud.crosshair} ${hud.crosshairMode}`);
     check(`확대하고 탄창 ${SNIPER.magSize}발을 쏘면 6.5m 머리에 모두 맞는다`, scoped.parts.every((p) => p === "head"), scoped.parts.join(","));
 
     const loose = await shootHead(false);

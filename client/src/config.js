@@ -149,6 +149,15 @@ export const SOLDIER = {
   flashTicks: 3, // 되쏘는 군인의 총구 불꽃이 보이는 시간
 };
 
+// 조준선 (view/crosshair.js). 틈은 퍼짐에서 오고, 조준선만 쓰는 숫자는 이것뿐이다.
+export const CROSSHAIR = {
+  minGapPx: 3, // 퍼짐이 아주 작아도 갈래가 가운데에 붙지 않게 (서서 쏜 소총 첫 발 0.11° 는 화면에서 1px 이 안 된다)
+  // 잘 보이게 (docs/기획서.md '조준선이 잘 보이는 기준'): 갈래 길이는 화면 높이에 비례, 가운데 선은 720px 마다 2px.
+  // 빛깔과 1px 검은 테두리는 style.css 의 #crosshair
+  armOfHeight: 0.017, // 720px 화면에서 12px
+  thickPer720: 2,
+};
+
 export const VIEW = {
   fov: 75, // 세상을 보는 세로 시야각 (도). 조준과 판정은 이 카메라로 한다
   viewmodelFov: 40, // 1인칭 손과 총만 그리는 카메라의 세로 시야각 (도). 그 시절 게임처럼 좁게 해 총을 눈에서 떨어뜨려도 크고 덜 일그러진다. blender/arms_v1.py, harness/fit_view.py 와 같은 값

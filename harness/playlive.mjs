@@ -41,7 +41,7 @@ const MODES = opt("--modes", "display").split(",");
 
 // ------------------------------------------------------------ 배포 빌드와 정적 서버
 
-function build(clientDir, outDir) {
+export function build(clientDir, outDir) {
   const vite = join(clientDir, "node_modules", "vite", "bin", "vite.js");
   return new Promise((ok, fail) => {
     const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir });
@@ -52,7 +52,7 @@ function build(clientDir, outDir) {
   });
 }
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml" };
-function serveStatic(dir, port) {
+export function serveStatic(dir, port) {
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
     let file = join(dir, path);
@@ -238,7 +238,7 @@ function makeVideo(frameDir, times, out) {
   if (r.status !== 0) throw new Error(`ffmpeg 영상: ${r.stderr}`);
 }
 
-async function sheet(browser, files, labels, out, cols = 6, width = 320) {
+export async function sheet(browser, files, labels, out, cols = 6, width = 320) {
   const page = await browser.newPage({ viewport: { width: cols * (width + 4), height: 400 } });
   const html = `<body style="margin:0;background:#222;color:#eee;font:12px sans-serif;display:grid;grid-template-columns:repeat(${cols},${width}px);gap:4px">` +
     files.map((f, i) => `<div><img width=${width} src="data:image/jpeg;base64,${readFileSync(f).toString("base64")}"><div>${labels[i]}</div></div>`).join("") + "</body>";

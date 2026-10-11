@@ -19,20 +19,20 @@
 <line x1="10" y1="170" x2="210" y2="170" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="190" y1="10" x2="190" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="10" y1="190" x2="210" y2="190" stroke="#ddd2bd" stroke-width="0.6"/>
-<circle cx="110" cy="110" r="3.5" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
+<circle cx="110" cy="110" r="6.2" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
 <circle cx="109.9" cy="110.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="107.3" cy="110.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="111.9" cy="110.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="107.2" cy="112.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="105.4" cy="107.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="106.0" cy="108.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="112.8" cy="106.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="110.0" cy="107.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="107.8" cy="109.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="103.6" cy="105.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="106.4" cy="110.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="112.8" cy="110.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="105.4" cy="114.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="102.1" cy="106.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="102.8" cy="107.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="115.1" cy="104.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="110.1" cy="104.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="105.9" cy="109.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="97.8" cy="100.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
 <path d="M104 110H116M110 104V116" stroke="#2a7d2a" stroke-width="1.5"/>
 <text x="10" y="232" font-size="14" font-weight="bold" fill="#2b1d12">서기</text>
-<text x="10" y="250" font-size="11" fill="#4a3c2a">평균 3.54cm, 가장 먼 8.06cm</text>
+<text x="10" y="250" font-size="11" fill="#4a3c2a">평균 6.20cm, 가장 먼 15.44cm</text>
 <rect x="230" y="10" width="200" height="200" fill="none" stroke="#c9bb9f"/>
 <line x1="250" y1="10" x2="250" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="230" y1="30" x2="430" y2="30" stroke="#ddd2bd" stroke-width="0.6"/>
@@ -52,20 +52,20 @@
 <line x1="230" y1="170" x2="430" y2="170" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="410" y1="10" x2="410" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="230" y1="190" x2="430" y2="190" stroke="#ddd2bd" stroke-width="0.6"/>
-<circle cx="330" cy="110" r="7.9" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
-<circle cx="329.2" cy="106.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="335.5" cy="108.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="322.8" cy="114.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="328.7" cy="105.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="325.5" cy="116.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="330.3" cy="115.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="328.4" cy="118.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="331.7" cy="123.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="330.8" cy="97.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="334.9" cy="102.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="330" cy="110" r="12.8" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
+<circle cx="329.0" cy="105.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="337.8" cy="107.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="319.3" cy="116.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="328.0" cy="103.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="322.9" cy="120.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="330.5" cy="118.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="327.4" cy="124.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="332.9" cy="132.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="331.4" cy="88.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="338.6" cy="97.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
 <path d="M324 110H336M330 104V116" stroke="#2a7d2a" stroke-width="1.5"/>
 <text x="230" y="232" font-size="14" font-weight="bold" fill="#2b1d12">걷기 (Shift)</text>
-<text x="230" y="250" font-size="11" fill="#4a3c2a">평균 7.95cm, 가장 먼 13.56cm</text>
+<text x="230" y="250" font-size="11" fill="#4a3c2a">평균 12.76cm, 가장 먼 22.81cm</text>
 <rect x="450" y="10" width="200" height="200" fill="none" stroke="#c9bb9f"/>
 <line x1="470" y1="10" x2="470" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="450" y1="30" x2="650" y2="30" stroke="#ddd2bd" stroke-width="0.6"/>
@@ -85,20 +85,20 @@
 <line x1="450" y1="170" x2="650" y2="170" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="630" y1="10" x2="630" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="450" y1="190" x2="650" y2="190" stroke="#ddd2bd" stroke-width="0.6"/>
-<circle cx="550" cy="110" r="24.2" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
-<circle cx="536.3" cy="101.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="566.1" cy="87.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="539.9" cy="115.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="549.3" cy="102.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="527.5" cy="131.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="552.5" cy="75.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="545.6" cy="131.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="540.4" cy="82.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="539.2" cy="138.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="566.0" cy="137.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="550" cy="110" r="35.4" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
+<circle cx="531.3" cy="98.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="572.4" cy="78.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="536.9" cy="116.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="549.1" cy="99.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="517.8" cy="141.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="553.6" cy="60.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="543.5" cy="142.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="535.8" cy="68.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="534.9" cy="150.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="577.8" cy="157.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
 <path d="M544 110H556M550 104V116" stroke="#2a7d2a" stroke-width="1.5"/>
 <text x="450" y="232" font-size="14" font-weight="bold" fill="#2b1d12">달리기</text>
-<text x="450" y="250" font-size="11" fill="#4a3c2a">평균 24.24cm, 가장 먼 34.23cm</text>
+<text x="450" y="250" font-size="11" fill="#4a3c2a">평균 35.42cm, 가장 먼 54.87cm</text>
 <rect x="670" y="10" width="200" height="200" fill="none" stroke="#c9bb9f"/>
 <line x1="690" y1="10" x2="690" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="670" y1="30" x2="870" y2="30" stroke="#ddd2bd" stroke-width="0.6"/>
@@ -118,20 +118,20 @@
 <line x1="670" y1="170" x2="870" y2="170" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="850" y1="10" x2="850" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="670" y1="190" x2="870" y2="190" stroke="#ddd2bd" stroke-width="0.6"/>
-<circle cx="770" cy="110" r="46.9" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
-<circle cx="782.4" cy="99.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="814.8" cy="151.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="837.0" cy="138.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="806.3" cy="47.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="800.7" cy="120.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="806.1" cy="115.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="746.0" cy="89.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="727.1" cy="79.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="733.2" cy="166.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="744.3" cy="115.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="770" cy="110" r="52.7" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
+<circle cx="782.9" cy="98.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="818.3" cy="154.6" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="843.1" cy="141.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="810.2" cy="40.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="804.4" cy="121.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="811.0" cy="115.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="742.5" cy="86.8" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="720.1" cy="74.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="726.8" cy="175.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="739.5" cy="116.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
 <path d="M764 110H776M770 104V116" stroke="#2a7d2a" stroke-width="1.5"/>
 <text x="670" y="232" font-size="14" font-weight="bold" fill="#2b1d12">점프</text>
-<text x="670" y="250" font-size="11" fill="#4a3c2a">평균 46.89cm, 가장 먼 72.81cm</text>
+<text x="670" y="250" font-size="11" fill="#4a3c2a">평균 52.74cm, 가장 먼 80.08cm</text>
 <rect x="890" y="10" width="200" height="200" fill="none" stroke="#c9bb9f"/>
 <line x1="910" y1="10" x2="910" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="890" y1="30" x2="1090" y2="30" stroke="#ddd2bd" stroke-width="0.6"/>
@@ -151,19 +151,19 @@
 <line x1="890" y1="170" x2="1090" y2="170" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="1070" y1="10" x2="1070" y2="210" stroke="#ddd2bd" stroke-width="0.6"/>
 <line x1="890" y1="190" x2="1090" y2="190" stroke="#ddd2bd" stroke-width="0.6"/>
-<circle cx="990" cy="110" r="1.9" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
+<circle cx="990" cy="110" r="3.3" fill="none" stroke="#b05a3c" stroke-dasharray="3 2"/>
 <circle cx="990.4" cy="111.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="989.9" cy="109.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="989.3" cy="108.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="989.8" cy="109.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="988.7" cy="111.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="989.4" cy="108.9" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="990.7" cy="109.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="988.8" cy="106.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="989.0" cy="111.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
-<circle cx="986.0" cy="110.2" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="989.9" cy="109.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="989.0" cy="107.1" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="989.6" cy="108.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="987.8" cy="113.3" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="989.0" cy="108.0" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="991.2" cy="108.5" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="987.8" cy="103.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="988.1" cy="112.7" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
+<circle cx="982.4" cy="110.4" r="3.5" fill="#7a3a1c" stroke="#2b1d12" stroke-width="0.6"/>
 <path d="M984 110H996M990 104V116" stroke="#2a7d2a" stroke-width="1.5"/>
 <text x="890" y="232" font-size="14" font-weight="bold" fill="#2b1d12">앉기 (C)</text>
-<text x="890" y="250" font-size="11" fill="#4a3c2a">평균 1.89cm, 가장 먼 3.99cm</text>
+<text x="890" y="250" font-size="11" fill="#4a3c2a">평균 3.26cm, 가장 먼 7.65cm</text>
 <text x="10" y="282" font-size="11" fill="#4a3c2a">소총 참매, 자세마다 10발 연사. 10m 앞에서 그 발의 조준(반동 포함)에서 벗어난 거리. 격자 20cm, 점선 원은 평균 거리</text>
 </svg>

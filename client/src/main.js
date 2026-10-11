@@ -45,6 +45,7 @@ import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
+import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { createTargetViews } from "./view/targets.js";
 import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
@@ -382,7 +383,8 @@ function updateHud(tick) {
   const white = flashWhite(game.blind, tick);
   hud.blind.style.opacity = white;
   hud.blind.hidden = white <= 0;
-  crosshair.hidden = w.scoped || game.health.dead;
+  // 조준선 틈 = 다음 발의 퍼짐 (view/crosshair.js). 조준경 안에서도 움직여 퍼지면 벌어진다
+  drawCrosshair(crosshair, crosshairState(game, camera.fov, canvas.clientHeight), game.health.dead);
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
   const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;

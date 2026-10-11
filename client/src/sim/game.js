@@ -13,7 +13,7 @@ import { createRecoil, kick, recover } from "./recoil.js";
 import { bodyHeight, createPlayer, eyeHeight, posture, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
-import { createWeapon, drawWeapon, holsterWeapon, stepWeapon } from "./weapon.js";
+import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon } from "./weapon.js";
 
 export function createGame(plan, seed = 1) {
   const spawn = plan.spawns[0];
@@ -114,6 +114,9 @@ export function stepGame(g, input) {
       events.push({ type: "hit", targetId: target.id, part: hit.part, dist: hit.dist, raw, damage, absorbed, armor, killed, hp: target.hp });
     }
   }
+
+  // 들지 않은 무기(와 쓰러져 있는 동안 든 무기)의 자세 퍼짐도 몸을 따라간다. 바꿔 들어도 자세 퍼짐이 이어진다
+  for (const w of Object.values(g.inventory)) if (w !== g.weapon || h.dead) settlePosture(w, stance);
 
   // 되쏘는 과녁: 이번 틱에 쓰러지지 않은 과녁만 쏜다
   for (const shot of stepShooters(g, tick, () => randomOf(g, "shooterRng"))) {

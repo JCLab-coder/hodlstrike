@@ -12,8 +12,11 @@
 //   scope       조준경 { fov: 확대한 세로 시야각(도), unscopedSpread: 확대하지 않고 쏠 때 가장 작은 퍼짐 } 또는 null
 //   cone        근접 무기의 판정 너비: 가운데 줄이 빗나가면 위아래 좌우로 이 각도만큼 벌린 줄도 본다
 //   spread      퍼짐 { base, perShot, max, recoverPerTick: 쏠수록 쌓이는 퍼짐,
-//                     posture: 자세마다 { scale, add }. 쏠 때 퍼짐 = 쌓인 퍼짐 × scale + add }
+//                     posture: 자세마다 { scale, add }. 쏠 때 퍼짐 = 쌓인 퍼짐 × scale + 자세 퍼짐,
+//                     moveGrowPerTick, moveRecoverPerTick: 자세 퍼짐은 한 틱에 뛰지 않고 그 자세의 add 로 틱마다 이만큼씩
+//                     다가간다 (커질 때와 작아질 때) }
 //               자세는 stand 서기, walk 걷기(Shift), run 달리기, jump 공중, crouch 앉기 (config.js 의 POSTURE)
+//               목표와 까닭은 docs/기획서.md '2-1 더함. 조준선이 벌어지고 모인다' 의 표. 조준선 틈이 이 퍼짐이다.
 //   throw       수류탄 { speed: 던지는 빠르기(m/s), fuseTicks: 손을 떠나 터지기까지 } (kind "grenade")
 //   blast       폭발 { damage: 터진 자리 피해, radius: 이 거리에서 0 이 된다 (그사이는 거리에 비례해 준다) }
 //   flash       섬광 { radius, holdTicks: 정면으로 보면 하얗게 머무는 시간, fadeTicks: 옅어지는 시간 }
@@ -28,6 +31,10 @@ const NO_RECOIL = { pattern: [], recoverPerTick: 0.0015 };
 
 // 자세와 상관없는 퍼짐 (칼)
 const NO_POSTURE = { stand: { scale: 1, add: 0 }, walk: { scale: 1, add: 0 }, run: { scale: 1, add: 0 }, jump: { scale: 1, add: 0 }, crouch: { scale: 1, add: 0 } };
+const NO_SPREAD = { base: 0, perShot: 0, max: 0, recoverPerTick: 0, posture: NO_POSTURE, moveGrowPerTick: 0, moveRecoverPerTick: 0 };
+
+// 도를 라디안으로 (퍼짐은 기획서 표와 대 보기 쉽게 도로 적는다)
+const deg = (d) => (d * Math.PI) / 180;
 
 // 칸을 n 번 되풀이한다 (패턴을 읽기 쉽게 적으려고)
 const times = (n, step) => Array.from({ length: n }, () => step);
@@ -50,20 +57,22 @@ export const WEAPONS = {
     range: 200, // 탄이 닿는 거리
     armorPenetration: 0.8, // 관통력: 방탄복이나 헬멧을 맞았을 때 뚫고 들어가는 피해 비율. 나머지(1 - 이 값)를 막는다.
     // 퍼짐: 조준 방향에서 벗어나는 최대 각도. 쏠수록 커지고 멈추면 줄어든다.
-    // 반동이 생겨 퍼짐은 작게 둔다: 패턴을 익혀 끌어내리면 10m 머리를 맞힐 수 있게
+    // 처음 세 발은 10m 머리 안, 10발이 넘으면 10m 몸통쯤. 상한은 반동을 끌어내린 30발이 10m 에서 25cm 안에 묶이게.
     spread: {
-      base: 0.002, // 첫 발
-      perShot: 0.0008, // 한 발 쏠 때마다 더해지는 양
-      max: 0.015, // 아무리 쏴도 이보다 커지지 않는다
-      recoverPerTick: 0.003, // 쏘지 않는 틱마다 줄어드는 양
-      // 서서 쏘는 것이 기준. 뛰면 크게 퍼지고(10m 에서 30cm 쯤), 공중에서는 더, 앉으면 더 모인다.
+      base: deg(0.11), // 첫 발: 30m 머리(0.21°)도 맞는다
+      perShot: deg(0.1), // 한 발 쏠 때마다 더해지는 양 (3발째 0.31°, 10발 뒤 1.11°)
+      max: deg(1.2), // 아무리 쏴도 이보다 커지지 않는다
+      recoverPerTick: deg(0.052), // 쏘지 않는 틱마다 줄어드는 양 (상한에서 첫 발까지 0.35초)
+      // 서서 쏘는 것이 기준. 걸으면 10m 머리는 맞고, 뛰면 10m 몸통 반폭의 두 배, 공중에서는 거의 못 맞힌다. 앉으면 더 모인다.
       posture: {
-        stand: { scale: 1, add: 0 },
-        walk: { scale: 1, add: 0.006 },
-        run: { scale: 1, add: 0.03 },
-        jump: { scale: 1.5, add: 0.08 },
-        crouch: { scale: 0.6, add: 0 },
+        stand: { scale: 1, add: 0 }, // 0.11°
+        walk: { scale: 1, add: deg(0.5) }, // 0.6°
+        run: { scale: 1, add: deg(2.4) }, // 2.5°
+        jump: { scale: 1.5, add: deg(4.8) }, // 5°
+        crouch: { scale: 0.6, add: 0 }, // 0.07°
       },
+      moveGrowPerTick: deg(0.35), // 뛰기까지 0.12초, 공중 퍼짐까지 0.23초
+      moveRecoverPerTick: deg(0.135), // 뛰다 멈추면 0.3초에 모인다
     },
     // 처음 8발은 곧게 위로 (합 0.106 rad, 10m 에서 1m 쯤), 그다음은 오른쪽, 왼쪽, 오른쪽, 왼쪽으로 흔들리며 조금씩 오른다
     recoil: {
@@ -93,22 +102,24 @@ export const WEAPONS = {
     reloadTicks: ticks(3.0),
     drawTicks: ticks(1.0),
     semiAuto: true,
-    scope: { fov: 20, unscopedSpread: 0.08 },
+    scope: { fov: 20, unscopedSpread: deg(5) }, // 확대하지 않으면 10m 사람도 운에 맡긴다
     range: 200,
     armorPenetration: 0.95,
-    // 확대하지 않으면 scope.unscopedSpread 보다 작아지지 않는다. 확대해도 움직이면 크게 퍼진다.
+    // 확대하지 않으면 scope.unscopedSpread 보다 작아지지 않는다. 확대해 서면 50m 머리도, 확대해도 걸으면 30m 몸통 밖.
     spread: {
-      base: 0.0005,
+      base: deg(0.03),
       perShot: 0,
-      max: 0.0005,
-      recoverPerTick: 0.003,
+      max: deg(0.03),
+      recoverPerTick: deg(0.03),
       posture: {
-        stand: { scale: 1, add: 0 },
-        walk: { scale: 1, add: 0.012 },
-        run: { scale: 1, add: 0.05 },
-        jump: { scale: 1, add: 0.12 },
-        crouch: { scale: 0.5, add: 0 },
+        stand: { scale: 1, add: 0 }, // 0.03°
+        walk: { scale: 1, add: deg(0.97) }, // 1°
+        run: { scale: 1, add: deg(3.47) }, // 3.5°
+        jump: { scale: 1, add: deg(6.97) }, // 7°
+        crouch: { scale: 0.5, add: 0 }, // 0.015°
       },
+      moveGrowPerTick: deg(0.4), // 뛰기까지 0.15초
+      moveRecoverPerTick: deg(0.145), // 뛰다 멈추면 0.4초에 모인다
     },
     // 한 발에 크게 튀고, 다음 발(1.5초)까지는 돌아온다
     recoil: { pattern: [[0.004, 0.05]], recoverPerTick: 0.0012 },
@@ -131,19 +142,21 @@ export const WEAPONS = {
     scope: null,
     range: 200,
     armorPenetration: 0.5,
-    // 이동 중에도 쓸 만하다: 걷기, 달리기에서 소총보다 덜 퍼진다
+    // 첫 발이 가장 정확하고 누를 때마다 조금씩 벌어진다. 걷기, 달리기에서 소총보다 덜 퍼진다.
     spread: {
-      base: 0.003,
-      perShot: 0.01,
-      max: 0.04,
-      recoverPerTick: 0.004,
+      base: deg(0.06), // 멈춰 쏜 첫 발은 50m 머리(0.13°)도
+      perShot: deg(0.3), // 누를 때마다 (2발째 0.36°, 4발째 0.96°)
+      max: deg(1.8),
+      recoverPerTick: deg(0.097), // 상한에서 첫 발까지 0.3초
       posture: {
-        stand: { scale: 1, add: 0 },
-        walk: { scale: 1, add: 0.002 },
-        run: { scale: 1, add: 0.012 },
-        jump: { scale: 1.2, add: 0.05 },
-        crouch: { scale: 0.7, add: 0 },
+        stand: { scale: 1, add: 0 }, // 0.06°
+        walk: { scale: 1, add: deg(0.24) }, // 0.3°
+        run: { scale: 1, add: deg(1.14) }, // 1.2°
+        jump: { scale: 1.2, add: deg(2.93) }, // 3°
+        crouch: { scale: 0.7, add: 0 }, // 0.04°
       },
+      moveGrowPerTick: deg(0.3), // 뛰기까지 0.07초
+      moveRecoverPerTick: deg(0.076), // 뛰다 멈추면 0.25초에 모인다
     },
     // 발마다 위로 튀며 좌우로 조금씩 엇갈린다
     recoil: { pattern: [[0.003, 0.018], [-0.004, 0.02], [0.005, 0.02], [-0.005, 0.022], [0.006, 0.022], [-0.006, 0.024]], recoverPerTick: 0.002 },
@@ -167,7 +180,7 @@ export const WEAPONS = {
     range: 1.6, // 칼끝이 닿는 거리 (눈에서)
     cone: 0.12,
     armorPenetration: 0.85,
-    spread: { base: 0, perShot: 0, max: 0, recoverPerTick: 0, posture: NO_POSTURE },
+    spread: NO_SPREAD,
     recoil: NO_RECOIL,
     falloff: 1,
     moveSpeedMultiplier: 1, // (아직 안 씀)
@@ -187,7 +200,7 @@ const GRENADE_COMMON = {
   scope: null,
   range: 0,
   falloff: 1,
-  spread: { base: 0, perShot: 0, max: 0, recoverPerTick: 0, posture: NO_POSTURE },
+  spread: NO_SPREAD,
   recoil: NO_RECOIL,
   moveSpeedMultiplier: 1, // (아직 안 씀)
 };
