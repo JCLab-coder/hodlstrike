@@ -477,6 +477,8 @@ function frame(nowMs) {
     alpha = advanceClock(clock, nowMs, runTick);
   }
   placeView(alpha);
+  // 하네스가 실제 시계로 그린 화면 한 장마다 손과 총의 자리를 적는다 (harness/livefire.mjs). 배포 빌드에서는 걸리는 것이 없다.
+  control.onFrame?.(nowMs, alpha);
 
   renderer.info.reset(); // 세상과 1인칭 두 번 그린 것을 합쳐 센다 (하네스가 그리는 양을 잰다)
   renderer.clear();
@@ -525,7 +527,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
       );
     }
   })

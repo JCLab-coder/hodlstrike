@@ -24,12 +24,13 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, shotfx, targetViews, vmViews, renderInfo }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
+  const frameLog = []; // recordFrames 가 적는 화면 한 장마다의 손과 총
   let maskSaved = null; // maskWorld 가 숨기기 전의 것
 
   control.beforeTick = (tick) => {
@@ -254,6 +255,27 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       // aim: 지금 쏘면 탄이 나갈 방향 (sim/game.js 의 aimAngles, 다음 틱에 쏘는 탄이 쓴다)
       const aim = aimAngles(game);
       return { tick: game.tick - 1 + alpha, view: { yaw: deg(camera.rotation.y), pitch: deg(camera.rotation.x), fov: camera.fov }, aim: { yaw: deg(aim.yaw), pitch: deg(aim.pitch) }, vm };
+    },
+
+    // 실제 시계로 그리는 화면 한 장마다 그린 손과 총의 자리를 적는다 (harness/livefire.mjs). on 이 거짓이면 끄고 적은 것을 돌려준다.
+    // 장마다: 실제 시각(ms), 틱, 두 틱 사이 alpha, 무기, 탄, 동작 이름과 진행도, 섞는 몫, 앞 동작, 손 파일 동작들의 무게 합,
+    // 손과 총의 점(1인칭 카메라 좌표와 화면 자리), 총의 방향. 무게 합이 1 보다 작으면 모자란 몫을 뼈대의 쉬는 자세가 채운다.
+    recordFrames(on = true) {
+      if (!on) {
+        control.onFrame = null;
+        const out = frameLog.splice(0);
+        return out;
+      }
+      frameLog.length = 0;
+      control.onFrame = (now, alpha) => {
+        const w = game.weapon;
+        const v = vmViews()[w.id];
+        const all = v ? [...Object.entries(v.actions), ...Object.entries(v.prevActions ?? {}).map(([n, a]) => [`앞 ${n}`, a])] : [];
+        const weights = Object.fromEntries(all.map(([n, a]) => [n, +a.getEffectiveWeight().toFixed(4)]).filter(([, x]) => x > 0));
+        const p = probeShown();
+        frameLog.push({ now: +now.toFixed(2), alpha: +alpha.toFixed(4), tick: game.tick, weapon: w.id, ammo: w.ammo, scoped: w.scoped, dead: game.health.dead, weights, weightSum: +Object.values(weights).reduce((s, x) => s + x, 0).toFixed(4), vm: p });
+      };
+      return true;
     },
 
     // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
