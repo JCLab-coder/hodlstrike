@@ -70,3 +70,29 @@ export function readLook() {
     contrastMin: n(contrast, /밝기 차이 (\d+) 이상/),
   };
 }
+
+// '2-1 더함. 반동이 무겁다' 의 두 표: 무기마다 오름(첫 발, 3발, 10발 뒤, 도), 손 떼면 돌아오는 빠르기(도/초), 한 발마다 화면 튐(도),
+// 그리고 맞았을 때 시점 튐(피해 10마다, 많아야, 도)과 느려짐(초, 배).
+export function readRecoil() {
+  const md = readFileSync(PLAN, "utf8");
+  const from = md.indexOf("#### 2-1 더함. 반동이 무겁다");
+  if (from < 0) throw new Error("기획서에 반동 표가 없다");
+  const lines = md.slice(from).split("\n");
+  const cells = (l) => l.split("|").slice(1, -1).map((c) => c.trim());
+  const deg = (c) => (/([\d.]+)°/.exec(c) ? Number(/([\d.]+)°/.exec(c)[1]) : null);
+  const weapons = {};
+  const head = lines.findIndex((l) => l.startsWith("| 무기"));
+  for (let i = head + 2; lines[i]?.startsWith("|"); i++) {
+    const c = cells(lines[i]);
+    const id = Object.keys(WEAPONS).find((k) => c[0].includes(WEAPONS[k].name));
+    weapons[id] = { first: deg(c[1]), three: deg(c[2]), ten: deg(c[3]), recover: Number(/초당 ([\d.]+)°/.exec(c[4])[1]), punch: deg(c[5]) };
+  }
+  const hurtHead = lines.findIndex((l) => l.startsWith("| 맞았을 때"));
+  const hurt = {};
+  for (let i = hurtHead + 2; lines[i]?.startsWith("|"); i++) {
+    const c = cells(lines[i]);
+    if (c[0] === "시점 튐") Object.assign(hurt, { per10: Number(/피해 10마다 ([\d.]+)°/.exec(c[1])[1]), max: Number(/많아야 ([\d.]+)°/.exec(c[1])[1]), yawShare: c[1].includes("그 반만큼") ? 0.5 : 0 });
+    if (c[0] === "느려짐") Object.assign(hurt, { seconds: Number(/([\d.]+)초 동안/.exec(c[1])[1]), scale: Number(/([\d.]+)배/.exec(c[1])[1]) });
+  }
+  return { weapons, hurt };
+}

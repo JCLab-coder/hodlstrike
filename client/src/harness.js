@@ -294,6 +294,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // ---------------------------------------------------- 4) 장면 준비
 
     // 시점 반동을 화면에 나눠 그릴지 (view/viewkick.js). 끄면 예전처럼 한 틱 사이에 다 그린다. 견줘 재려고 둔다
+    // 한 발마다 화면 튐을 켜고 끈다 (켜고 끈 두 판의 카메라 각도 차이로 튐을 잰다, harness/recoil.mjs)
+    setViewPunch(on) {
+      control.viewPunchOff = !on;
+    },
+
     setViewKick(on) {
       control.viewKickOff = !on;
     },
@@ -508,7 +513,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 
   function kickNow() {
     if (control.viewKickOff || !control.viewKick) return { yaw: 0, pitch: 0 };
-    const k = viewKickOffset(control.viewKick, game.tick);
+    const k = viewKickOffset(control.viewKick, game.tick, !control.viewPunchOff);
     return { yaw: deg(k.yaw), pitch: deg(k.pitch) };
   }
 

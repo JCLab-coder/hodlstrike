@@ -23,6 +23,8 @@
 //   smoke       연막 { radius: 연기 공 반지름, growTicks: 다 퍼지기까지, durationTicks: 터진 뒤 남는 시간, fadeTicks: 끝에 옅어지는 시간 }
 //   recoil      반동 { pattern: 연사 n 번째 발 뒤에 시점이 튀는 [오른쪽, 위] 각도 목록 (다 쓰면 마지막 칸을 되풀이),
 //                     recoverPerTick: 쏘지 않는 틱마다 원래 자리로 돌아오는 각도 }. sim/recoil.js 가 쓴다.
+//               목표와 까닭은 docs/기획서.md '2-1 더함. 반동이 무겁다' 의 표.
+//   viewPunch   한 발마다 화면이 짧게 위로 튀는 각도. 보이기만 하고 조준과 탄에는 영향이 없다 (view/viewkick.js)
 
 import { ticks } from "./config.js";
 
@@ -74,17 +76,20 @@ export const WEAPONS = {
       moveGrowPerTick: deg(0.35), // 뛰기까지 0.12초, 공중 퍼짐까지 0.23초
       moveRecoverPerTick: deg(0.135), // 뛰다 멈추면 0.3초에 모인다
     },
-    // 처음 8발은 곧게 위로 (합 0.106 rad, 10m 에서 1m 쯤), 그다음은 오른쪽, 왼쪽, 오른쪽, 왼쪽으로 흔들리며 조금씩 오른다
+    // 첫 발은 0.9° 들리고, 둘째와 셋째 발은 조금만(10m 몸통 안), 넷째 발부터 한 발에 1° 안팎으로 크게 올라 10발이면 9.4°
+    // (10m 에서 1.6m 위). 11발째부터는 오른쪽, 왼쪽, 오른쪽, 왼쪽으로 흔들리며 조금씩 오른다
     recoil: {
       pattern: [
-        [0, 0.012], [0, 0.014], [0, 0.016], [0, 0.016], [0, 0.015], [0, 0.013], [0, 0.011], [0, 0.009],
-        ...times(4, [0.007, 0.003]),
-        ...times(7, [-0.008, 0.002]),
-        ...times(7, [0.008, 0.001]),
-        ...times(4, [-0.007, 0.001]),
+        [0, deg(0.9)], [0, deg(0.5)], [0, deg(0.6)], [0, deg(0.8)], [0, deg(1.0)],
+        [0, deg(1.1)], [0, deg(1.2)], [0, deg(1.2)], [0, deg(1.1)], [0, deg(1.0)],
+        ...times(4, [deg(0.4), deg(0.25)]),
+        ...times(7, [deg(-0.45), deg(0.15)]),
+        ...times(7, [deg(0.45), deg(0.1)]),
+        ...times(2, [deg(-0.4), deg(0.05)]),
       ],
-      recoverPerTick: 0.0015, // 1초에 0.09 rad. 30발 다 오른 것(0.14 rad)이 1.6초쯤에 돌아온다
+      recoverPerTick: 0.0015, // 1초에 5.2°. 10발 오름(9.4°)이 1.8초에 돌아온다
     },
+    viewPunch: deg(0.4),
     // 거리 감소율: 10m 갈 때마다 피해가 이 비율만큼 남는다. 피해 × falloff^(거리 / 10). 1 이면 줄지 않는다.
     falloff: 0.98,
     moveSpeedMultiplier: 1, // 들고 있을 때 이동 속도 배율 (아직 안 씀)
@@ -123,6 +128,7 @@ export const WEAPONS = {
     },
     // 한 발에 크게 튀고, 다음 발(1.5초)까지는 돌아온다
     recoil: { pattern: [[0.004, 0.05]], recoverPerTick: 0.0012 },
+    viewPunch: deg(1.8), // 한 발이 무거워 화면 튐도 가장 크다
     falloff: 0.99,
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
@@ -160,6 +166,7 @@ export const WEAPONS = {
     },
     // 발마다 위로 튀며 좌우로 조금씩 엇갈린다
     recoil: { pattern: [[0.003, 0.018], [-0.004, 0.02], [0.005, 0.02], [-0.005, 0.022], [0.006, 0.022], [-0.006, 0.024]], recoverPerTick: 0.002 },
+    viewPunch: deg(0.5),
     falloff: 0.93,
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
@@ -182,6 +189,7 @@ export const WEAPONS = {
     armorPenetration: 0.85,
     spread: NO_SPREAD,
     recoil: NO_RECOIL,
+    viewPunch: 0,
     falloff: 1,
     moveSpeedMultiplier: 1, // (아직 안 씀)
   },
@@ -202,6 +210,7 @@ const GRENADE_COMMON = {
   falloff: 1,
   spread: NO_SPREAD,
   recoil: NO_RECOIL,
+  viewPunch: 0,
   moveSpeedMultiplier: 1, // (아직 안 씀)
 };
 

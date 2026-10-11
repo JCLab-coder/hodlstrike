@@ -29,6 +29,15 @@ export const MOVE = {
 };
 
 // 플레이어의 체력과 방어구. 맞는 판정 상자는 과녁과 같은 부위(TARGET.parts)를 지금 몸 높이에 맞춰 늘이거나 줄인다.
+// 맞았을 때 (sim/game.js 의 damagePlayer). 서버도 같은 sim 을 돌려 같은 값이 된다. 목표와 까닭은 docs/기획서.md '2-1 더함. 반동이 무겁다'.
+export const HURT = {
+  flinchPer10Deg: 0.6, // 피해 10마다 시점이 위로 튀는 각도 (도)
+  flinchMaxDeg: 2.4, // 많아야
+  flinchYawShare: 0.5, // 좌우로는 위로 튄 것의 이만큼 (왼쪽이나 오른쪽, hurtRng 로 고른다)
+  slowSeconds: 0.4, // 맞은 뒤 이 동안
+  slowScale: 0.65, // 걷는 빠르기 배율
+};
+
 export const HEALTH = {
   hp: 100,
   vest: true, // 방탄복을 입고 시작한다 (몸통, 팔. 막는 비율은 쏜 무기의 관통력)
@@ -166,6 +175,7 @@ export const VIEW = {
   // 쏜 발의 시점 반동을 화면에만 이만큼의 틱에 나눠 그린다 (client/src/view/viewkick.js). 조준과 판정은 sim 의 반동 그대로.
   // 반동이 있는 무기의 가장 짧은 연사 간격(소총 6틱) 이하여야 다음 탄이 나갈 때 조준점이 탄 방향과 같다.
   kickTicks: 6,
+  punchTicks: 3, // 한 발마다 화면 튐이 돌아오는 틱 (0.05초, view/viewkick.js)
 };
 
 // 1인칭 손 동작 (client/src/view/viewmodel.js, 동작 모양은 blender/arms_actions.py). 시간은 틱.

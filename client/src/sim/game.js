@@ -2,7 +2,7 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { GRENADE, SHOOTER, TARGET, VIEW } from "../config.js";
+import { GRENADE, HURT, SHOOTER, TARGET, VIEW, ticks } from "../config.js";
 import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders } from "./collision.js";
 import { rawDamage } from "./damage.js";
@@ -36,6 +36,8 @@ export function createGame(plan, seed = 1) {
     nextGrenadeId: 1,
     rng: seed >>> 0, // 퍼짐에 쓰는 난수 상태. 같은 seed 면 같은 결과가 나온다.
     shooterRng: (SHOOTER.seed + seed) >>> 0, // 되쏘는 과녁이 쓰는 난수 (플레이어 퍼짐과 따로)
+    hurtRng: (0x5eed + seed) >>> 0, // 맞았을 때 시점이 좌우 어느 쪽으로 튈지 (퍼짐과 따로)
+    slowUntilTick: 0, // 맞은 뒤 이 틱 전까지 걷는 빠르기가 HURT.slowScale 배
   };
 }
 
@@ -58,7 +60,8 @@ export function stepGame(g, input) {
   // 서 있는 과녁도 벽처럼 몸을 막는다
   const p = g.player;
   const [x0, y0] = [p.x, p.y];
-  stepPlayer(p, input, g.boxes.concat(targetColliders(g.targets)));
+  // 맞은 뒤 잠깐 느려진다 (damagePlayer)
+  stepPlayer(p, tick < g.slowUntilTick ? { ...input, speedScale: HURT.slowScale } : input, g.boxes.concat(targetColliders(g.targets)));
   if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z] });
 
   for (const id of stepTargets(g.targets, tick)) {
@@ -294,8 +297,17 @@ function cross(a, b) {
 function damagePlayer(g, part, raw, penetration, from, tick, events, dist) {
   const ev = hurtPlayer(g.health, part, raw, penetration, from, tick);
   if (!ev) return;
+  flinchPlayer(g, ev.damage, tick);
   events.push(dist === undefined ? ev : { ...ev, dist });
   if (ev.killed) events.push({ type: "playerDown" });
+}
+
+// 맞으면 시점이 위로(좌우로는 그 반만큼) 튀고 반동처럼 돌아오며, 잠깐 느려진다 (HURT)
+export function flinchPlayer(g, damage, tick) {
+  const flinch = (Math.min(HURT.flinchMaxDeg, (damage / 10) * HURT.flinchPer10Deg) * Math.PI) / 180;
+  g.recoil.pitch += flinch;
+  g.recoil.yaw += flinch * HURT.flinchYawShare * (randomOf(g, "hurtRng") < 0.5 ? -1 : 1);
+  g.slowUntilTick = tick + ticks(HURT.slowSeconds);
 }
 
 // 플레이어 몸의 다리, 몸통, 머리 가운데 (폭발이 보이는지 볼 점). 과녁과 같은 비율을 지금 몸 높이에 맞춘다.

@@ -45,7 +45,7 @@ function headroom(p, height, boxes) {
   return true;
 }
 
-// input: { forward, back, left, right, walk, jump, crouch } (모두 참거짓), yaw, pitch
+// input: { forward, back, left, right, walk, jump, crouch } (모두 참거짓), yaw, pitch, speedScale (걷는 빠르기 배율, 없으면 1)
 export function stepPlayer(p, input, boxes) {
   p.yaw = input.yaw;
   p.pitch = input.pitch;
@@ -71,6 +71,7 @@ export function stepPlayer(p, input, boxes) {
   const len = Math.hypot(wx, wy);
   let speed = input.walk ? MOVE.walkSpeed : MOVE.runSpeed;
   if (isCrouched(p)) speed = Math.min(speed, MOVE.crouchSpeed);
+  speed *= input.speedScale ?? 1; // 맞은 뒤 잠깐 느려질 때 (sim/game.js)
   if (len > 0) {
     wx = (wx / len) * speed;
     wy = (wy / len) * speed;

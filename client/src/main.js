@@ -463,7 +463,7 @@ function runTick() {
   for (const hit of stepShotFx(shotFx, game.boxes, tick)) sounds.shell(hit.kind, hit.speed);
   stepImpacts(impacts, tick);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
-  noteViewKick(viewKick, recoilBefore, game.recoil, tick);
+  noteViewKick(viewKick, recoilBefore, game.recoil, tick, weaponDef(game.weapon.id).viewPunch);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
   stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);
@@ -505,7 +505,7 @@ function placeView(alpha) {
   camera.position.set(x, z + eye, -y);
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
   // 쏜 발의 반동은 화면에만 VIEW.kickTicks 에 나눠 그린다 (view/viewkick.js). 조준과 판정은 sim 의 반동 그대로다.
-  const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow);
+  const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow, !control.viewPunchOff);
   const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha + kickOff.yaw;
   const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha + kickOff.pitch;
   camera.rotation.set(Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, input.pitch + rp)), input.yaw + ry, 0);
