@@ -50,7 +50,7 @@ async function film(id, action, start, dur) {
 // 동작 하나: begin() 으로 시작시키고(시작 틱을 돌려준다), 찍고, 이름과 소리를 확인한다
 async function run(id, action, begin, extra) {
   const def = WEAPONS[id];
-  const dur = { draw: def.drawTicks, reload: def.reloadTicks, reloadEmpty: def.reloadTicks, dry: VIEWMODEL.dryTicks }[action] ?? def.fireIntervalTicks;
+  const dur = { draw: def.drawTicks, reload: def.reloadTicks, reloadEmpty: def.reloadTicks, dry: VIEWMODEL.dryTicks, stab: def.stab?.intervalTicks }[action] ?? def.fireIntervalTicks;
   const start = await begin();
   const frames = await film(id, action, start, dur);
   const names = frames.slice(0, -1).map((f) => f.vm.cur.name);
@@ -143,6 +143,13 @@ try {
   // 칼, 수류탄
   await hold("knife");
   await run("knife", "swing", shoot);
+  await H((t) => window.__harness.step(t), WEAPONS.knife.fireIntervalTicks);
+  // 찌르기 (오른쪽 버튼): 칼이 화면 가운데 쪽 앞으로 곧게 나갔다가 돌아온다. 휘두르기처럼 옆으로 쓸지 않는다
+  await run("knife", "stab", () => H(() => { const h = window.__harness; h.aim(); h.step(1); return h.state().tick - 1; }), async (fr) => {
+    const tip = fr.map((f) => f.vm.points?.tip_knife ?? null);
+    const fwd = tip.map((p) => (p ? +(-p[2]).toFixed(3) : NaN)); // 눈 좌표 three.js: 앞은 -z
+    check("knife stab: 칼끝이 앞으로 10cm 넘게 나갔다 제자리로", Math.max(...fwd) - fwd[0] > 0.1 && Math.abs(fwd.at(-1) - fwd[0]) < 0.005, fwd.join(","));
+  });
   await hold("frag");
   await run("frag", "throw", shoot, async (fr) => {
     const vis = fr.map((f) => (f.vm.itemVisible ? 1 : 0));

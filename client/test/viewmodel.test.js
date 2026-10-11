@@ -38,6 +38,7 @@ test("동작 길이는 무기 수치표의 시간이다 (빈 탄창 당김만 VI
     } else {
       assert.equal(actionTicks(def, def.kind === "melee" ? "swing" : "throw"), def.fireIntervalTicks);
     }
+    if (def.kind === "melee") assert.equal(actionTicks(def, "stab"), 60, "찌르기는 1.0초");
   }
 });
 

@@ -93,13 +93,47 @@ body {
 
 /* 조준경으로 볼 때: 둥근 구멍 밖은 검게, 가운데는 가는 십자선 */
 #scope {
+  --gap: 3px;
   position: fixed;
-  inset: -200px; /* 확대한 채 움직이면 흔들리므로(main.js 의 SCOPE_SWAY) 가장자리가 드러나지 않게 크게 깐다 */
+  inset: -200px; /* 확대한 채 움직이면 흔들려 옮겨 그리므로(main.js) 가장자리가 드러나지 않게 크게 깐다 */
   pointer-events: none;
-  background:
-    linear-gradient(#000, #000) center / 100% 1px no-repeat,
-    linear-gradient(#000, #000) center / 1px 100% no-repeat,
-    radial-gradient(circle at center, transparent 0, transparent 44vh, #000 calc(44vh + 1px));
+  background: radial-gradient(circle at center, transparent 0, transparent 44vh, #000 calc(44vh + 1px));
+}
+
+/* 조준경 십자선: 네 갈래, 가운데 틈이 다음 발의 퍼짐 (확대 중에는 이것이 하나뿐인 표시다) */
+#scope i {
+  position: absolute;
+  background: #000;
+}
+
+#scope i:nth-child(1),
+#scope i:nth-child(2) {
+  left: calc(50% - 1px);
+  width: 2px;
+  height: calc(50% - var(--gap));
+}
+
+#scope i:nth-child(1) {
+  top: 0;
+}
+
+#scope i:nth-child(2) {
+  bottom: 0;
+}
+
+#scope i:nth-child(3),
+#scope i:nth-child(4) {
+  top: calc(50% - 1px);
+  height: 2px;
+  width: calc(50% - var(--gap));
+}
+
+#scope i:nth-child(3) {
+  left: 0;
+}
+
+#scope i:nth-child(4) {
+  right: 0;
 }
 
 /* 맞았을 때 붉어지는 화면 가장자리. 짙기는 main.js 가 게임 시계로 정한다. */

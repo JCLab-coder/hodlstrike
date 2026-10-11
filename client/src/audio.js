@@ -94,6 +94,13 @@ export const sounds = {
     if (hitKind === "world") click(0.05, 2400, 0.5);
     if (hitKind === "target") thump({ at: 0.05, from: 220, to: 90, gain: 0.5, decay: 0.08 });
   },
+  // 칼 찌르기: 휘두르기보다 낮고 짧게 '훅' 내지르는 소리. 닿으면 더 무겁게
+  stab(hitKind) {
+    if (!ctx) return;
+    burst({ at: 0.08, type: "bandpass", freq: 500, sweepTo: 1600, q: 1.2, gain: 0.3, attack: 0.03, decay: 0.1 });
+    if (hitKind === "world") click(0.14, 1800, 0.6);
+    if (hitKind === "target") thump({ at: 0.14, from: 160, to: 60, gain: 0.7, decay: 0.12 });
+  },
   // 수류탄 던지기: 팔을 휘두르는 '휙'과 안전핀 빠지는 '팅'
   throw() {
     if (!ctx) return;

@@ -56,7 +56,6 @@ const SUN_ELEVATION = 50;
 const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
 const SLOT_HINT_SECONDS = 1.5; // 무기 칸 안내가 떠 있는 시간 (docs/기획서.md '2-1 더함. 저격총 확대')
-const SCOPE_SWAY = 0.7; // 확대한 채 움직일 때 조준경 흔들림 = 자세 퍼짐을 화면으로 옮긴 크기 × 이 몫
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
 // 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
@@ -341,8 +340,9 @@ function handleEvent(ev, tick) {
       hitPerson(ev.hit, ev.dir, tick);
       break;
     case "swing":
+    case "stab":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
-      sounds.swing(ev.hit?.kind ?? null);
+      sounds[ev.type](ev.hit?.kind ?? null);
       hitPerson(ev.hit, ev.dir, tick);
       break;
     case "draw":
@@ -412,11 +412,12 @@ function updateHud(tick) {
   hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
   hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
   hud.scope.hidden = !w.scoped;
-  // 확대한 채 움직이면 조준경 그림이 그때의 자세 퍼짐 × SCOPE_SWAY 만큼 떠돈다 (보이기만, 탄은 퍼짐대로). 서면 자세 퍼짐이 0 이라 멈춘다
+  // 확대한 채 움직이면 조준경 그림이 다음 발의 흔들림(sim 의 swayX, swayY)만큼 옮겨진다. 탄의 가운데 방향도 같다.
+  // 조준경 십자선 가운데 틈은 다음 발의 퍼짐 (조준선과 같은 셈, 조준경 시야각으로). 확대 중에는 초록 조준선을 숨겨 표시가 하나다
   if (w.scoped) {
-    const amp = SCOPE_SWAY * Math.tan(w.postureAdd) * (canvas.clientHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
-    const t = tick * TICK_SECONDS;
-    hud.scope.style.transform = `translate(${(amp * Math.sin((2 * Math.PI * t) / 1.1)).toFixed(1)}px, ${(amp * Math.sin((2 * Math.PI * t) / 0.7 + 1)).toFixed(1)}px)`;
+    const k = (canvas.clientHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    hud.scope.style.transform = `translate(${(Math.tan(w.swayX) * k).toFixed(1)}px, ${(-Math.tan(w.swayY) * k).toFixed(1)}px)`;
+    hud.scope.style.setProperty("--gap", `${crosshairState(game, camera.fov, canvas.clientHeight).gap}px`);
   }
   hud.slotHint.hidden = tick >= slotHintUntil;
   // 체력과 방탄복
@@ -444,7 +445,7 @@ function updateHud(tick) {
   hud.blind.style.opacity = white;
   hud.blind.hidden = white <= 0;
   // 조준선 틈 = 다음 발의 퍼짐 (view/crosshair.js). 조준경 안에서도 움직여 퍼지면 벌어진다
-  drawCrosshair(crosshair, crosshairState(game, camera.fov, canvas.clientHeight), game.health.dead);
+  drawCrosshair(crosshair, crosshairState(game, camera.fov, canvas.clientHeight), game.health.dead || w.scoped);
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
   const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;

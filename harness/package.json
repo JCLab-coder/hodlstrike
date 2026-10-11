@@ -24,7 +24,8 @@
     "crosshair": "node crosshair.mjs",
     "recoil": "node recoil.mjs",
     "firstuse": "node firstuse.mjs",
-    "scope": "node scope.mjs"
+    "scope": "node scope.mjs",
+    "speed": "node speed.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

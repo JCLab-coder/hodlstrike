@@ -388,7 +388,8 @@ async function dev(out, browser, url, T) {
     const wantLen = want * Math.hypot(1, H_.yawShare);
     add(`맞았을 때 시점 튐: 피해 ${hurt.hit.damage.toFixed(1)} → 위로 ${want.toFixed(2)}°, 좌우 그 반 (크기 ±0.05°)`, dp > 0 && Math.abs(len - wantLen) <= 0.05 && Math.abs(Math.abs(dy) / dp - H_.yawShare) <= 0.05, `위 ${dp.toFixed(2)}°, 좌우 ${dy.toFixed(2)}° (한 틱 돌아온 ${back.toFixed(3)}° 를 더한 크기 ${len.toFixed(2)}°)`);
     const n = Math.round(H_.seconds * CONFIG.TICK_RATE);
-    const run = CONFIG.MOVE.runSpeed / CONFIG.TICK_RATE;
+    // 든 소총의 무게(기획서 '2-1 더함. 무기 무게와 칼 찌르기', 무게가 없던 판은 1)까지 곱한 빠르기가 기준이다
+    const run = (CONFIG.MOVE.runSpeed * (WEAPONS.rifle.moveSpeedMultiplier ?? 1)) / CONFIG.TICK_RATE;
     // 걷기 시작 가속을 빼려고 맞은 뒤 8틱부터 n 틱 전까지, 그리고 n+8 틱부터의 빠르기
     const slow = hurt.steps.slice(8, n - 1);
     const fast = hurt.steps.slice(n + 8, n + 20);

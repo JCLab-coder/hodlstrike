@@ -28,6 +28,10 @@ export const MOVE = {
   crouchSpeed: 1.6, // 앉아서 움직일 때 (m/s)
 };
 
+// 확대한 채 움직일 때 조준경 흔들림 (sim/weapon.js 의 settlePosture). 흔들림 = 자세 퍼짐 × share 를 두 주기의 사인으로.
+// 탄이 나가는 가운데 방향도 같이 흔들린다 (sim/game.js). 목표와 까닭은 docs/기획서.md '2-1 더함. 저격총 확대'
+export const SCOPE_SWAY = { share: 0.7, periodX: 1.1, periodY: 0.7 };
+
 // 플레이어의 체력과 방어구. 맞는 판정 상자는 과녁과 같은 부위(TARGET.parts)를 지금 몸 높이에 맞춰 늘이거나 줄인다.
 // 맞았을 때 (sim/game.js 의 damagePlayer). 서버도 같은 sim 을 돌려 같은 값이 된다. 목표와 까닭은 docs/기획서.md '2-1 더함. 반동이 무겁다'.
 export const HURT = {

@@ -3,7 +3,7 @@
 //  - `vite build` 로 만든 배포 빌드(하네스 통로가 없다)를 정적 서버로 띄워, 실제 크롬(그래픽 카드로 그린다)과 실제 시계로 돌린다.
 //    기본은 화면 없는 크롬이고 마우스와 키는 크롬 안으로 넣는다. 화면 없는 크롬은 마우스 잠금을 거절하므로 하네스가 Pointer Lock
 //    API 자리를 대신한다 (lib.mjs 의 pointerLockStandIn, 못 재는 것은 docs/하네스.md 20장). --headed 면 화면 있는 창으로 띄운다.
-//  - 화면을 클릭해 마우스를 잠그고, 마우스를 누른 채 연사하고, R 로 장전하고, 숫자키와 휠로 무기를 바꾸고, 칼을 휘두르고,
+//  - 화면을 클릭해 마우스를 잠그고, 마우스를 누른 채 연사하고, R 로 장전하고, 숫자키와 휠로 무기를 바꾸고, 칼을 휘두르고 오른쪽 버튼으로 찌르고,
 //    수류탄을 던진다. 마우스도 조금씩 움직인다.
 //  - 그동안 크롬이 그린 화면을 한 장도 빼지 않고 받아(DevTools 의 화면 전송) 영상(화면.webm)으로 묶는다.
 //  - 숫자: 화면 픽셀만으로 장마다 '튐 지수' 를 잰다. 배포 빌드에는 게임 속을 읽는 통로가 없으므로 사람 눈과 같은 것만 본다.
@@ -163,6 +163,14 @@ async function play(page, mark, expect) {
   h = await hud();
   expect("칼로 바꿈 (탄 없음)", h.ammo === "-", h);
   await holdFire(1800);
+  await sleep(400);
+  mark("칼 찌르기 둘 (오른쪽 버튼)");
+  for (let n = 0; n < 2; n++) {
+    await m.down({ button: "right" });
+    await sleep(60);
+    await m.up({ button: "right" });
+    await sleep(1150);
+  }
   mark("수류탄 던지기 둘 (4)");
   await k.press("Digit4");
   await sleep(1000);

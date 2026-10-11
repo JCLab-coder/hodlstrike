@@ -91,6 +91,7 @@ async function readHud() {
     scope: !document.querySelector("#scope").hidden,
     crosshair: !document.querySelector("#crosshair").hidden,
     crosshairMode: document.querySelector("#crosshair").dataset.mode ?? null, // lines | scoped | dot (view/crosshair.js)
+    scopeGap: document.querySelector("#scope").style.getPropertyValue("--gap"), // 조준경 십자선 가운데 틈 (main.js)
   }));
 }
 
@@ -477,8 +478,10 @@ async function run(plainPage) {
     check("소총을 든 채 숫자키 1 을 눌러 저격총(수리)을 들었다", scoped.s.weapon.id === "sniper", scoped.s.weapon.id);
     check(`오른쪽 버튼으로 확대하면 시야각이 ${SNIPER.scope.levels[0]}도가 된다 (1단계)`, sv.weapon.scoped && near(sv.view.fov, SNIPER.scope.levels[0]), `${sv.view.fov}도`);
     check("확대 중 마우스 감도가 시야각 비율만큼 준다", near(sv.view.sensitivityScale, wantScale), `${f2(sv.view.sensitivityScale)} (기대 ${f2(wantScale)})`);
-    // 2026-10-11 부터 조준선은 확대해도 보인다: 서 있으면 가장 작은 틈, 움직여 퍼지면 조준경 안에서 벌어진다 (crosshair.mjs)
-    check("조준경 그림이 덮이고 조준선은 조준경 안의 모양이 된다", hud.scope && hud.crosshair && hud.crosshairMode === "scoped", `조준경 ${hud.scope}, 조준선 ${hud.crosshair} ${hud.crosshairMode}`);
+    // 2026-10-11 (2-15) 부터 확대 중에는 초록 조준선을 숨기고 조준경 십자선 하나가 표시다. 십자선 가운데 틈이 조준선과 같은 셈의
+    // 퍼짐이다 (움직이며 재는 것은 crosshair.mjs, 걸으며 쏜 탄 자리는 scope.mjs)
+    const cross = await H(() => window.__harness.crosshair());
+    check("조준경 그림이 덮이고 초록 조준선은 숨어 표시가 조준경 십자선 하나다 (가운데 틈이 조준선의 틈)", hud.scope && !hud.crosshair && hud.scopeGap === `${cross.gap}px`, `조준경 ${hud.scope}, 초록 조준선 ${hud.crosshair}, 십자선 틈 ${hud.scopeGap} (조준선 틈 ${cross.gap}px)`);
     check(`확대하고 탄창 ${SNIPER.magSize}발을 쏘면 6.5m 머리에 모두 맞는다`, scoped.parts.every((p) => p === "head"), scoped.parts.join(","));
 
     const loose = await shootHead(false);
@@ -490,10 +493,11 @@ async function run(plainPage) {
     await snap("확대-안-함");
   });
 
-  await stage(`칼 휘두르기 (${target.id})`, async (check, snap) => {
-    const swingFrom = (dx) =>
+  await stage(`칼 휘두르기와 찌르기 (${target.id})`, async (check, snap) => {
+    // stab: 오른쪽 버튼 찌르기 (기획서 '2-1 더함. 무기 무게와 칼 찌르기')
+    const swingFrom = (dx, stab = false) =>
       H(
-        ({ f, p }) => {
+        ({ f, p, stab }) => {
           const h = window.__harness;
           h.reviveTargets();
           h.resetWeapon();
@@ -503,11 +507,17 @@ async function run(plainPage) {
           h.step(h.state().weapon.drawEndTick - h.state().tick);
           h.aimPart(p, "body");
           const from = h.state().tick;
-          h.shoot();
+          if (stab) h.aim();
+          else h.shoot();
           const evs = h.step(1);
-          return { swing: evs.find((e) => e.type === "swing"), hit: evs.find((e) => e.type === "hit"), sounds: h.sounds(from).map((e) => e.name) };
+          // 다음 공격까지: 같은 칼로 왼쪽 버튼을 누르고 있으면 언제 다시 나가나
+          h.hold("fire", 120);
+          let next = null;
+          for (let i = 0; i < 120 && next === null; i++) if (h.step(1).some((e) => e.type === "swing")) next = h.state().tick - 1 - from;
+          h.releaseAll();
+          return { swing: evs.find((e) => e.type === (stab ? "stab" : "swing")), hit: evs.find((e) => e.type === "hit"), sounds: h.sounds(from).filter((e) => e.tick <= from + 1).map((e) => e.name), next };
         },
-        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: target.id },
+        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: target.id, stab },
       );
     const close = await swingFrom(1.2);
     await H(() => window.__harness.step(3)); // 휘두르는 동작 가운데쯤을 찍는다
@@ -517,6 +527,14 @@ async function run(plainPage) {
     check("휘두르는 소리를 냈고 총소리는 내지 않았다", close.sounds.includes("swing") && !close.sounds.includes("shot"), close.sounds.join(","));
     const far = await swingFrom(2.2);
     check(`2.2m 에서는 닿지 않는다 (칼 거리 ${KNIFE.range}m)`, far.swing && far.swing.hit === null && !far.hit, JSON.stringify(far.swing?.hit));
+    const stab = await swingFrom(1.2, true);
+    await H(() => window.__harness.step(14)); // 내지른 끝쯤을 찍는다 (진행도 0.25)
+    await snap("찌르기");
+    check(`1.2m 에서 오른쪽 버튼으로 찌르면 몸통에 ${KNIFE.stab.damage}`, stab.hit?.part === "body" && nearDmg(stab.hit.damage, KNIFE.stab.damage), stab.hit && `${stab.hit.part} ${f2(stab.hit.damage)}`);
+    check("찌르는 소리를 냈다 (휘두르는 소리, 총소리는 없다)", stab.sounds.includes("stab") && !stab.sounds.includes("swing") && !stab.sounds.includes("shot"), stab.sounds.join(","));
+    check(`찌른 뒤 다음 공격까지 ${KNIFE.stab.intervalTicks}틱 (휘두른 뒤는 ${KNIFE.fireIntervalTicks}틱)`, stab.next === KNIFE.stab.intervalTicks && close.next === KNIFE.fireIntervalTicks, `찌른 뒤 ${stab.next}틱, 휘두른 뒤 ${close.next}틱`);
+    const stabFar = await swingFrom(1.75, true);
+    check(`1.75m 에서 찌르기는 닿지 않는다 (찌르기 거리 ${KNIFE.stab.range}m)`, stabFar.swing && stabFar.swing.hit === null && !stabFar.hit, JSON.stringify(stabFar.swing?.hit));
   });
 
   await stage("앉기 (C)", async (check, snap) => {

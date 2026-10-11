@@ -86,7 +86,7 @@ test("맞으면 피해 10마다 0.6° (많아야 2.4°) 위로, 좌우로 그 �
   for (let i = 0; i < 40; i++) {
     const x = g.player.x;
     step({ right: true });
-    speeds.push(((g.player.x - x) * TICK_RATE) / MOVE.runSpeed);
+    speeds.push(((g.player.x - x) * TICK_RATE) / (MOVE.runSpeed * WEAPONS.rifle.moveSpeedMultiplier)); // 소총의 무게를 뺀 몫
   }
   const n = Math.round(h.seconds * TICK_RATE);
   assert.ok(speeds.slice(3, n - 1).every((v) => Math.abs(v - h.scale) < 0.01), `맞은 뒤 ${speeds.slice(0, n).map((v) => v.toFixed(2)).join(" ")}`);

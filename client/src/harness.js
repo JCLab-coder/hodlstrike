@@ -229,7 +229,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       input.wheelQueued += Math.sign(dir);
     },
 
-    // 오른쪽 버튼을 한 번 누른다 (조준경 켜고 끄기)
+    // 오른쪽 버튼을 한 번 누른다 (조준경 켜고 끄기, 칼이면 찌르기)
     aim() {
       input.aimQueued = true;
     },
@@ -548,7 +548,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 // 일을 기록하기 좋게 줄인다. 반직선 방향 같은 큰 값은 뺀다.
 function compact(ev, tick) {
   const out = { tick, type: ev.type };
-  if (ev.type === "shot" || ev.type === "swing") {
+  if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab") {
     out.weapon = ev.weapon;
     out.aim = { yaw: deg(ev.aim.yaw), pitch: deg(ev.aim.pitch) };
     out.dir = ev.dir; // 퍼짐까지 들어간 실제 탄 방향 (평면도 좌표 단위 벡터)

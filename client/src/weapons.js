@@ -26,6 +26,8 @@
 //   recoil      반동 { pattern: 연사 n 번째 발 뒤에 시점이 튀는 [오른쪽, 위] 각도 목록 (다 쓰면 마지막 칸을 되풀이),
 //                     recoverPerTick: 쏘지 않는 틱마다 원래 자리로 돌아오는 각도 }. sim/recoil.js 가 쓴다.
 //               목표와 까닭은 docs/기획서.md '2-1 더함. 반동이 무겁다' 의 표.
+//   moveSpeedMultiplier  들고 있을 때 달리는(걷는) 빠르기 배율. scopedMoveSpeedMultiplier 는 확대한 채 (저격총).
+//               목표와 까닭은 docs/기획서.md '2-1 더함. 무기 무게와 칼 찌르기'
 //   viewPunch   한 발마다 화면이 짧게 위로 튀는 각도. 보이기만 하고 조준과 탄에는 영향이 없다 (view/viewkick.js)
 
 import { ticks } from "./config.js";
@@ -95,7 +97,7 @@ export const WEAPONS = {
     viewPunch: deg(0.4),
     // 거리 감소율: 10m 갈 때마다 피해가 이 비율만큼 남는다. 피해 × falloff^(거리 / 10). 1 이면 줄지 않는다.
     falloff: 0.98,
-    moveSpeedMultiplier: 1, // 들고 있을 때 이동 속도 배율 (아직 안 씀)
+    moveSpeedMultiplier: 0.92, // 들고 있을 때 달리는 빠르기 배율 (주무기의 기본, 10m 를 0.17초 늦게)
   },
 
   // 저격총: 조준경, 한 발이 강함(몸통 한 발), 느린 연사. 확대하지 않고 쏘면 크게 퍼진다.
@@ -135,7 +137,8 @@ export const WEAPONS = {
     recoil: { pattern: [[0.004, 0.05]], recoverPerTick: 0.0012 },
     viewPunch: deg(1.8), // 한 발이 무거워 화면 튐도 가장 크다
     falloff: 0.99,
-    moveSpeedMultiplier: 1, // (아직 안 씀)
+    moveSpeedMultiplier: 0.84, // 무거워 자리 잡기까지 느리다
+    scopedMoveSpeedMultiplier: 0.6, // 확대한 채로는 (확대하고 뛰어다니며 쏘기를 막는다)
   },
 
   // 권총: 반자동, 보조 무기. 빨리 꺼내고 가까이서 쓸 만하다.
@@ -174,7 +177,7 @@ export const WEAPONS = {
     recoil: { pattern: [[0.003, 0.018], [-0.004, 0.02], [0.005, 0.02], [-0.005, 0.022], [0.006, 0.022], [-0.006, 0.024]], recoverPerTick: 0.002 },
     viewPunch: deg(0.5),
     falloff: 0.93,
-    moveSpeedMultiplier: 1, // (아직 안 씀)
+    moveSpeedMultiplier: 1, // 가벼워 몸이 빠르다
   },
 
   // 칼: 가까이서 휘두른다. 탄이 없다.
@@ -193,12 +196,14 @@ export const WEAPONS = {
     scope: null,
     range: 1.6, // 칼끝이 닿는 거리 (눈에서)
     cone: 0.12,
+    // 오른쪽 버튼 찌르기: 느리고 세다 (기획서 '2-1 더함. 무기 무게와 칼 찌르기'). 찌른 뒤 intervalTicks 동안은 휘두르기도 못 한다
+    stab: { damage: 65, intervalTicks: ticks(1.0), range: 1.4 },
     armorPenetration: 0.85,
     spread: NO_SPREAD,
     recoil: NO_RECOIL,
     viewPunch: 0,
     falloff: 1,
-    moveSpeedMultiplier: 1, // (아직 안 씀)
+    moveSpeedMultiplier: 1, // 가벼워 몸이 빠르다
   },
 };
 
@@ -218,7 +223,7 @@ const GRENADE_COMMON = {
   spread: NO_SPREAD,
   recoil: NO_RECOIL,
   viewPunch: 0,
-  moveSpeedMultiplier: 1, // (아직 안 씀)
+  moveSpeedMultiplier: 1, // 가벼워 몸이 빠르다
 };
 
 // 수류탄 셋 (4 로 고르고 G 로 바꾼다). 이름은 날씨에서 지었다.

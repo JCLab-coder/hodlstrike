@@ -60,8 +60,10 @@ export function stepGame(g, input) {
   // 서 있는 과녁도 벽처럼 몸을 막는다
   const p = g.player;
   const [x0, y0] = [p.x, p.y];
-  // 맞은 뒤 잠깐 느려진다 (damagePlayer)
-  stepPlayer(p, tick < g.slowUntilTick ? { ...input, speedScale: HURT.slowScale } : input, g.boxes.concat(targetColliders(g.targets)));
+  // 든 무기의 무게(저격총은 확대한 채 더 느리다)와 맞은 뒤 잠깐 느려짐을 곱한다
+  const held = weaponDef(g.weapon.id);
+  const weight = g.weapon.scoped && held.scopedMoveSpeedMultiplier ? held.scopedMoveSpeedMultiplier : held.moveSpeedMultiplier;
+  stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes.concat(targetColliders(g.targets)));
   if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z] });
 
   for (const id of stepTargets(g.targets, tick)) {
@@ -88,7 +90,7 @@ export function stepGame(g, input) {
       events.push(throwGrenade(g, tick));
       continue;
     }
-    if (ev.type !== "shot" && ev.type !== "swing") {
+    if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") {
       events.push(ev);
       continue;
     }
@@ -96,21 +98,22 @@ export function stepGame(g, input) {
     g.stats.shots += 1;
     const origin = eyePosition(g.player);
     // 쏘는 곳 = 마우스로 정한 시점 + 반동 어긋남. 이번 발의 반동은 쏜 뒤에 더해진다.
-    const aim = aimAngles(g);
+    // 확대한 채 움직이면 탄이 나가는 가운데 방향도 조준경과 같이 흔들린다 (지난 틱 끝에 정한 다음 발의 흔들림)
+    const aim = ev.sway ? { yaw: aimAngles(g).yaw - ev.sway[0], pitch: aimAngles(g).pitch + ev.sway[1] } : aimAngles(g);
     let dir;
     let hit;
     if (ev.type === "shot") {
       dir = spreadDirection(aimDirection(aim.yaw, aim.pitch), aim.yaw, ev.spread, g);
       hit = traceShot(g, origin, dir);
     } else {
-      ({ dir, hit } = traceSwing(g, origin, aim));
+      ({ dir, hit } = traceSwing(g, origin, aim, ev.type === "stab" ? def.stab.range : def.range));
     }
     kick(g.recoil, def.recoil.pattern);
     events.push({ type: ev.type, weapon: g.weapon.id, posture: stance, spread: ev.spread, origin, aim, dir, hit });
 
     if (hit && hit.kind === "target") {
       const target = g.targets.find((t) => t.id === hit.targetId);
-      const raw = rawDamage(def, hit.part, hit.dist);
+      const raw = rawDamage(ev.type === "stab" ? { ...def, damage: def.stab.damage } : def, hit.part, hit.dist);
       const { damage, absorbed, armor, killed } = damageTarget(target, hit.part, raw, def.armorPenetration, tick, { dir, point: hit.point });
       g.stats.hits += 1;
       if (killed) g.stats.kills += 1;
@@ -119,7 +122,7 @@ export function stepGame(g, input) {
   }
 
   // 들지 않은 무기(와 쓰러져 있는 동안 든 무기)의 자세 퍼짐도 몸을 따라간다. 바꿔 들어도 자세 퍼짐이 이어진다
-  for (const w of Object.values(g.inventory)) if (w !== g.weapon || h.dead) settlePosture(w, stance);
+  for (const w of Object.values(g.inventory)) if (w !== g.weapon || h.dead) settlePosture(w, stance, tick);
 
   // 되쏘는 과녁: 이번 틱에 쓰러지지 않은 과녁만 쏜다
   for (const shot of stepShooters(g, tick, () => randomOf(g, "shooterRng"))) {
@@ -245,7 +248,8 @@ export function chooseWeapon(current, input) {
 
 // 근접 무기 판정. 눈에서 range 안의 가운데 줄을 먼저 보고, 과녁에 안 닿으면 위아래 좌우로 cone 만큼 벌린 줄을 본다.
 // 과녁에 처음 닿은 줄을 쓰고, 어느 줄도 과녁에 안 닿으면 가운데 줄의 결과(벽이나 없음)를 쓴다.
-export function traceSwing(g, origin, { yaw, pitch } = g.player) {
+// range: 닿는 거리 (휘두르기는 수치표 range, 찌르기는 stab.range)
+export function traceSwing(g, origin, { yaw, pitch } = g.player, range = weaponDef(g.weapon.id).range) {
   const { cone } = weaponDef(g.weapon.id);
   const tries = [
     [yaw, pitch],
@@ -255,14 +259,13 @@ export function traceSwing(g, origin, { yaw, pitch } = g.player) {
     [yaw, pitch - cone],
   ].map(([y, p]) => {
     const dir = aimDirection(y, p);
-    return { dir, hit: traceShot(g, origin, dir) };
+    return { dir, hit: traceShot(g, origin, dir, range) };
   });
   return tries.find((t) => t.hit?.kind === "target") ?? tries[0];
 }
 
 // 반직선이 처음 닿는 것: 과녁, 벽이나 상자, 바닥 가운데 가장 가까운 것. 아무것도 없으면 null.
-export function traceShot(g, origin, dir) {
-  const { range } = weaponDef(g.weapon.id);
+export function traceShot(g, origin, dir, range = weaponDef(g.weapon.id).range) {
   let best = null;
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };

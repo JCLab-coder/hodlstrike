@@ -22,6 +22,7 @@ import { pathToFileURL } from "node:url";
 
 import * as CONFIG from "../client/src/config.js";
 import { readScope } from "./crosshairtargets.mjs";
+import { aimDirection } from "../client/src/sim/game.js";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, ROOT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
 
@@ -75,17 +76,29 @@ export function zoomScale(base, zoomed, R = 120) {
   return { scale: fine[1], err: fine[0], dy: fine[2] };
 }
 const cornersDark = (img) => [[8, 8], [W - 9, 8], [8, H - 9], [W - 9, H - 9]].every(([x, y]) => img[y * W + x] < 20);
-// 조준경 구멍의 가운데: 검지 않은(밝기 25 넘는) 픽셀의 가운데 (HUD 가 있는 아래 90px 는 뺀다)
+// 조준경 구멍의 가운데. 줄마다 검지 않은(밝기 25 넘는) 곳의 왼쪽 끝과 오른쪽 끝을 찾아, 가로 가운데는 그 가운데값, 세로 가운데는 원의 식
+// (반너비² + y² = a + 2·cy·y) 에 최소제곱으로 맞춘다. 밝은 픽셀의 가운데로 찾으면 구멍이 아래로 흔들려 아랫부분이 HUD 줄(재지
+// 않는 곳)에 걸릴 때 위로 25~31px 치우쳤다 (2026-10-11)
 function holeCenter(img) {
-  let sx = 0, sy = 0, n = 0;
-  for (let y = 0; y < H - 90; y += 2)
-    for (let x = 0; x < W; x += 2)
-      if (img[y * W + x] > 25) {
-        sx += x;
-        sy += y;
-        n++;
-      }
-  return n ? [sx / n, sy / n] : [NaN, NaN];
+  const mids = [];
+  const pts = [];
+  for (let y = 4; y < H - 100; y += 2) {
+    let l = -1, r = -1;
+    for (let x = 0; x < W; x++) if (img[y * W + x] > 25) { l = x; break; }
+    if (l < 0) continue;
+    for (let x = W - 1; x >= 0; x--) if (img[y * W + x] > 25) { r = x; break; }
+    if (l === 0 || r === W - 1) continue; // 화면 끝에 닿은 줄은 원의 끝이 아니다
+    mids.push((l + r) / 2);
+    const half = (r - l) / 2;
+    pts.push([y, half * half + y * y]);
+  }
+  if (pts.length < 10) return [NaN, NaN];
+  mids.sort((a, b) => a - b);
+  const n = pts.length;
+  const my = pts.reduce((s, p) => s + p[0], 0) / n;
+  const mz = pts.reduce((s, p) => s + p[1], 0) / n;
+  const b = pts.reduce((s, p) => s + (p[0] - my) * (p[1] - mz), 0) / pts.reduce((s, p) => s + (p[0] - my) ** 2, 0);
+  return [mids[Math.floor(mids.length / 2)], b / 2];
 }
 
 async function openGame(browser, url) {
@@ -330,9 +343,82 @@ async function sharpRun(out, browser, url) {
   return { hole, wall: { period, ratio: best.ratio } };
 }
 
+// ------------------------------------------------------------ 개발 빌드: 확대한 채 걸으며 쏜 탄과 화면의 표시
+
+// 카메라 기준으로 방향 v 가 화면 가운데에서 몇 px (오른쪽, 아래가 +) 인지
+function screenOffset(v, viewYawDeg, viewPitchDeg, fov) {
+  const y = viewYawDeg * DEG;
+  const p = viewPitchDeg * DEG;
+  const f = aimDirection(y, p);
+  const r = aimDirection(y - Math.PI / 2, 0);
+  const u = aimDirection(y, p + Math.PI / 2);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const P = pxPerRad(fov);
+  return [(dot(v, r) / dot(v, f)) * P, -(dot(v, u) / dot(v, f)) * P];
+}
+
+// 남쪽 담 6m 앞, 실제 오른쪽 클릭으로 1단계, 실제 A, D 키로 0.7초씩 달리며 네 발. 쏘기 직전에 게임 시계를 멈추고 화면을 찍어
+// 조준경 구멍의 가운데(십자선 가운데)를 찾고, 한 틱을 진행해 그 발의 조준(탄이 나가는 가운데)과 탄 방향을 화면 px 로 옮겨 견준다
+async function aimRun(out, browser, url) {
+  const page = await browser.newPage({ viewport: VIEWPORT });
+  await page.addInitScript({ content: `(${pointerLockStandIn})()` });
+  await page.goto(`${url}?harness=1`);
+  await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
+  await liveGpu(page);
+  await page.evaluate(() => {
+    const h = window.__harness;
+    h.pause();
+    h.setShooting(false);
+    h.resetTargets();
+    h.releaseAll();
+    h.placePlayer({ x: 6, y: 6.05, yaw: 180, pitch: 0 });
+    h.selectSlot(1);
+    h.step(90);
+    h.resume();
+  });
+  await page.mouse.click(CX, CY);
+  await sleep(1200);
+  await rightClick(page);
+  await sleep(500);
+  const shots = [];
+  for (let k = 0; k < 4; k++) {
+    const key = k % 2 ? "KeyD" : "KeyA";
+    await page.keyboard.down(key);
+    await sleep(700);
+    const png = await page.evaluate(async () => {
+      const h = window.__harness;
+      h.pause();
+      await h.frame();
+    }).then(() => page.screenshot({ type: "png" }));
+    const img = decode(png);
+    const rgb = decode(png, "rgb24");
+    let green = 0;
+    for (let i = 0; i < W * (H - 90); i++) if (rgb[i * 3 + 1] > 190 && rgb[i * 3 + 1] - rgb[i * 3] > 45 && rgb[i * 3 + 1] - rgb[i * 3 + 2] > 45) green++;
+    const r = await page.evaluate(() => {
+      const h = window.__harness;
+      const st = h.state();
+      h.shoot();
+      const shot = h.step(1).find((e) => e.type === "shot");
+      h.resume();
+      return { view: st.view, scoped: st.weapon.scoped, posture: st.player.posture, shot };
+    });
+    await page.keyboard.up(key);
+    writeFileSync(join(out, `${LABEL}-걸으며쏘기-${k + 1}.png`), png);
+    const ret = holeCenter(img);
+    const fov = r.view.fov;
+    const aimPx = r.shot ? screenOffset(aimDirection(r.shot.aim.yaw * DEG, r.shot.aim.pitch * DEG), r.view.yaw, r.view.pitch, fov) : [NaN, NaN];
+    const dirPx = r.shot ? screenOffset(r.shot.dir, r.view.yaw, r.view.pitch, fov) : [NaN, NaN];
+    const spreadPx = r.shot ? Math.tan(r.shot.spread) * pxPerRad(fov) : NaN;
+    shots.push({ k: k + 1, key, posture: r.posture, scoped: r.scoped, fov, green, reticle: [ret[0] - CX, ret[1] - CY], aimPx, dirPx, spreadPx });
+    await sleep(1700); // 노리쇠를 당기고 다시 확대될 때까지
+  }
+  await page.close();
+  return shots;
+}
+
 // ------------------------------------------------------------ 판정
 
-function judge(rec, sharp) {
+function judge(rec, sharp, aim) {
   const checks = [];
   const add = (label, ok, got) => checks.push({ label, ok: !!ok, got: String(got) });
   const S = WEAPONS.sniper.name;
@@ -364,6 +450,14 @@ function judge(rec, sharp) {
   add(`1단계로 걸으면 조준경이 ${walkWant.toFixed(0)}px 안팎 흔들린다 (±35%)`, Math.abs(aWalk - walkWant) <= walkWant * 0.35, `${aWalk.toFixed(1)}px (${rec.sway.walk.length}장)`);
   add(`가장 큰 확대로 1m 앞 구멍: 그림 텍셀 하나가 화면 ${T.holeTexelPx}px 안`, sharp.hole.texelPx <= T.holeTexelPx, `${sharp.hole.texelPx.toFixed(2)}px (배율 ${sharp.hole.zoom.toFixed(2)}, 화면 너비 ${sharp.hole.screenW}px / 그림 불투명 너비 ${sharp.hole.opaqueW}px, 그림 ${sharp.hole.texW}px)`);
   add(`2단계 3m 앞 벽: 텍셀 경계와 그 사이의 밝기 기울기 비 ${T.wallRatio} 배 안`, sharp.wall.ratio <= T.wallRatio, `${sharp.wall.ratio.toFixed(2)}배 (텍셀 하나 ${sharp.wall.period.toFixed(1)}px)`);
+  // 확대 중 표시 하나: 초록 조준선이 없고, 탄의 가운데 방향이 십자선 가운데와 2px 안, 탄이 십자선 틈(퍼짐) 안
+  for (const a of aim) {
+    const dAim = Math.hypot(a.aimPx[0] - a.reticle[0], a.aimPx[1] - a.reticle[1]);
+    const dDir = Math.hypot(a.dirPx[0] - a.reticle[0], a.dirPx[1] - a.reticle[1]);
+    add(`확대해 ${a.key === "KeyA" ? "A" : "D"} 로 달리며 ${a.k}번째 발 (${a.posture}): 초록 조준선이 보이지 않는다`, a.scoped && a.green === 0, `확대 ${a.scoped}, 초록 픽셀 ${a.green}`);
+    add(`확대해 달리며 ${a.k}번째 발: 탄의 가운데 방향과 화면의 십자선 가운데가 2px 안`, dAim <= 2, `${dAim.toFixed(1)}px (십자선 ${a.reticle.map((v) => v.toFixed(1)).join(", ")}, 탄 가운데 ${a.aimPx.map((v) => v.toFixed(1)).join(", ")})`);
+    add(`확대해 달리며 ${a.k}번째 발: 탄이 십자선 틈(퍼짐 ${a.spreadPx.toFixed(1)}px) 안`, dDir <= a.spreadPx + 1, `${dDir.toFixed(1)}px`);
+  }
   add("콘솔 오류 없음", rec.errors.length === 0, rec.errors.length);
   return checks;
 }
@@ -375,10 +469,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const stat = await serveStatic(dist, 5303);
   const server = await startServer(5305, CLIENT_DIR);
   const browser = await launchLive();
-  let rec, sharp;
+  let rec, sharp, aim;
   try {
     rec = await liveRun(out, browser, stat.url);
     sharp = await sharpRun(out, browser, server.url);
+    aim = await aimRun(out, browser, server.url);
     await sheet(browser, rec.shots.map((s) => s.file), rec.shots.map((s) => s.label), join(out, `${LABEL}-확대.png`), 4, 320);
   } finally {
     await browser.close();
@@ -387,10 +482,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   }
   console.log(table(["어떻게", "무기", "무기 칸 안내"], rec.select.map((s) => [s.how, s.weapon, s.hint ?? "없음"])));
   console.log(table(["때", "배율", "세로 시야각", "조준경 그림"], [...rec.zoom.map((z) => [`오른쪽 클릭 ${z.click}번`, z]), ...rec.fire.map((f) => [f.when, f])].map(([l, z]) => [l, z.scale.toFixed(2), `${((2 * Math.atan(Math.tan((CONFIG.VIEW.fov / 2) * DEG) / z.scale)) / DEG).toFixed(1)}°`, z.scopeArt ? "있음" : "없음"])));
-  const checks = judge(rec, sharp);
+  console.log(table(["발", "키", "자세", "초록 픽셀", "십자선 가운데(px)", "탄 가운데(px)", "탄(px)", "퍼짐(px)"], aim.map((a) => [String(a.k), a.key, a.posture, String(a.green), a.reticle.map((v) => v.toFixed(1)).join(", "), a.aimPx.map((v) => v.toFixed(1)).join(", "), a.dirPx.map((v) => v.toFixed(1)).join(", "), a.spreadPx.toFixed(1)])));
+  const checks = judge(rec, sharp, aim);
   console.log(`저격총 확대 (${CLIENT_DIR})`);
   console.log(table(["확인", "결과", "값"], checks.map((c) => [c.label, c.ok ? "○" : "×", c.got])));
-  writeFileSync(join(out, `${LABEL}-기록.json`), JSON.stringify({ rec: { ...rec, sway: rec.sway }, sharp, checks }, null, 1));
+  writeFileSync(join(out, `${LABEL}-기록.json`), JSON.stringify({ rec: { ...rec, sway: rec.sway }, sharp, aim, checks }, null, 1));
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 사진과 기록: ${out}`);
   void ROOT;

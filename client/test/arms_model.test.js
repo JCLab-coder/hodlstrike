@@ -18,7 +18,7 @@ const arms = glbJson("arms_v1.glb");
 // 무기 종류마다 있어야 하는 동작 (client/src/view/viewmodel.js 가 고른다)
 const ACTIONS_OF_KIND = {
   gun: ["hold", "draw", "fire", "dry", "reload", "reloadEmpty"],
-  melee: ["hold", "draw", "swing"],
+  melee: ["hold", "draw", "swing", "stab"],
   grenade: ["hold", "draw", "throw"],
 };
 

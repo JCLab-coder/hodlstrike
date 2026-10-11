@@ -1193,7 +1193,7 @@ def build():
     for o in (cam, bpy.data.objects["arms_render_sun"], bpy.data.objects["arms_render_fill"]):
         bpy.data.objects.remove(o)
 
-    # 내보내기: 뼈대와 메시, 동작 일곱
+    # 내보내기: 뼈대와 메시, 무기마다 동작들
     bpy.ops.object.select_all(action="DESELECT")
     for o in (rig, mesh):
         o.select_set(True)

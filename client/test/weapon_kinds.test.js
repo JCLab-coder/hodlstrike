@@ -343,3 +343,49 @@ test("칼은 누르고 있으면 휘두르는 간격마다 휘두른다", () => 
   const ev = hold(g, 3 * KNIFE.fireIntervalTicks, { fire: true });
   assert.equal(of(ev, "swing").length, 3);
 });
+
+// ------------------------------------------------------------ 칼 찌르기 (오른쪽 버튼, 기획서 '2-1 더함. 무기 무게와 칼 찌르기')
+
+const STAB = { ...KNIFE, damage: 65 }; // 기획서의 찌르기 피해
+
+test("칼을 든 채 오른쪽 버튼이면 찌른다. 몸통에 65, 거리 감소 없이", () => {
+  const g = setup(T03[0] - 1.2, T03[1]);
+  equip(g, { slot: 3 });
+  const ev = once(g, { ...aimAt(g, see(g, "body")), aim: true });
+  assert.deepEqual(of(ev, "swing"), []);
+  const stab = of(ev, "stab")[0];
+  assert.ok(stab, "찌르기가 나가야 한다");
+  assert.equal(stab.hit.kind, "target");
+  const hit = of(ev, "hit")[0];
+  assert.equal(hit.part, "body");
+  assert.equal(hit.damage, expectedRaw(STAB, "body", hit.dist));
+  assert.equal(hit.damage, 65);
+});
+
+test("찌르기는 1.4m 보다 먼 과녁에 닿지 않는다 (휘두르기는 닿는 거리)", () => {
+  // 눈에서 몸통 앞면까지 1.4m 와 휘두르기 거리(range) 사이
+  const g = setup(T03[0] - 1.75, T03[1]);
+  equip(g, { slot: 3 });
+  const aim = aimAt(g, see(g, "body"));
+  const ev = once(g, { ...aim, aim: true });
+  assert.equal(of(ev, "stab")[0].hit, null);
+  assert.deepEqual(of(ev, "hit"), []);
+  hold(g, 60);
+  const sw = once(g, { ...aim, fire: true });
+  assert.equal(of(sw, "swing")[0].hit?.kind, "target", "같은 자리에서 휘두르기는 닿는다");
+  const d = of(sw, "hit")[0].dist;
+  assert.ok(d > 1.4 && d <= KNIFE.range, `휘두르기가 닿은 거리 ${d}`);
+});
+
+test("찌르고 1.0초 (60틱) 동안은 찌르기도 휘두르기도 나가지 않는다", () => {
+  const g = setup();
+  equip(g, { slot: 3 });
+  const first = once(g, { aim: true });
+  assert.equal(of(first, "stab").length, 1);
+  const wait = hold(g, 59, { fire: true, aim: true });
+  assert.deepEqual([...of(wait, "stab"), ...of(wait, "swing")], []);
+  const next = once(g, { aim: true });
+  assert.equal(of(next, "stab").length, 1, "60틱째에는 다시 찌른다");
+  const ev = hold(g, 3 * 60, { aim: true });
+  assert.equal(of(ev, "stab").length, 3);
+});

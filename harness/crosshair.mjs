@@ -77,6 +77,78 @@ export function measureGap(rowA, colA, mark = isMark) {
   return { arms, gap, arm, dot: dot && got.length === 0 };
 }
 
+// 확대 중 표시: 조준경 십자선(검은 2px 네 갈래, 가운데 틈이 다음 발의 퍼짐). 확대한 채 움직이면 십자선이 흔들림만큼 가운데에서
+// 비켜나므로(main.js) 먼저 세로 갈래가 지나는 열과 가로 갈래가 지나는 행을 찾고, 둘이 만나는 점에서 measureGap 처럼 네 갈래의
+// 안쪽 끝까지 잰다. cov 는 화면 가운데를 가운데로 오린 RETICLE × RETICLE 그림의 픽셀마다 십자선이 덮은 몫(0~1).
+// 흔들림으로 옮긴 자리는 픽셀 사이에 걸치므로 갈래 가운데와 끝을 덮은 몫으로 픽셀보다 잘게 잰다.
+export const RETICLE = 600;
+export function measureReticle(cov, size = RETICLE) {
+  const c = size / 2;
+  const at = (x, y) => (x < 0 || y < 0 || x >= size || y >= size ? 0 : cov[y * size + x]);
+  const BAND = 220; // 갈래를 세는 폭 (조준경 둥근 테두리 44vh 가 흔들려 들어오지 않는 안쪽)
+  const SEARCH = 140; // 십자선 가운데를 찾는 범위 (흔들림)
+  const line = (sum) => {
+    const n = [];
+    for (let k = -SEARCH; k < SEARCH; k++) n.push(sum(c + k));
+    const top = Math.max(...n);
+    const i = n.indexOf(top);
+    if (top < 40) return null;
+    // 가장 많이 덮인 열(행)과 둘레 2칸의 무게 중심 (픽셀 가운데가 +0.5)
+    let s = 0;
+    let w = 0;
+    for (let j = Math.max(0, i - 2); j <= Math.min(n.length - 1, i + 2); j++) if (n[j] >= top * 0.2) (s += (j - SEARCH + c + 0.5) * n[j]), (w += n[j]);
+    return s / w;
+  };
+  const vx = line((x) => { let n = 0; for (let y = c - BAND; y < c + BAND; y++) n += at(x, y); return n; });
+  const hy = line((y) => { let n = 0; for (let x = c - BAND; x < c + BAND; x++) n += at(x, y); return n; });
+  if (vx === null || hy === null) return { gap: null, center: null, arms: [] };
+  const rx = Math.round(vx);
+  const ry = Math.round(hy);
+  const hx = (x) => Math.max(at(x, ry - 1), at(x, ry));
+  const vy = (y) => Math.max(at(rx - 1, y), at(rx, y));
+  const first = (f, from, to, d) => {
+    for (let i = from; d > 0 ? i <= to : i >= to; i += d) if (f(i) > 0.1) return i;
+    return null;
+  };
+  // 갈래 끝: 처음 닿은 픽셀에서 덮인 몫만큼 (오른쪽 갈래는 그 픽셀의 오른쪽 몫을 덮는다)
+  const R = first(hx, rx + 2, size - 1, 1);
+  const L = first(hx, rx - 3, 0, -1);
+  const D = first(vy, ry + 2, size - 1, 1);
+  const U = first(vy, ry - 3, 0, -1);
+  const arms = [
+    R === null ? null : R + 1 - hx(R) - vx,
+    L === null ? null : vx - (L + hx(L)),
+    D === null ? null : D + 1 - vy(D) - hy,
+    U === null ? null : hy - (U + vy(U)),
+  ].map((v) => (v === null ? null : +v.toFixed(1)));
+  const got = arms.filter((v) => v !== null).sort((a, b) => a - b);
+  return { gap: got.length >= 3 ? Math.round(got[0]) : null, center: [+(vx - c).toFixed(1), +(hy - c).toFixed(1)], arms };
+}
+
+// 장 파일들에서 화면 가운데를 오린 밝기 그림마다 조준경 십자선 틈 (from 번째 장부터)
+function reticleStrips(frameDir, from) {
+  const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-start_number", String(from), "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${RETICLE}:${RETICLE}:${CX - RETICLE / 2}:${CY - RETICLE / 2}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 30 });
+  if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
+  const n = r.stdout.length / (RETICLE * RETICLE);
+  // 화면 전송 그림에는 십자선을 숨긴 장이 없으므로, 밝기 100 아래를 십자선이 덮은 픽셀로 본다 (모래 벽 밝기 180 넘음).
+  // 조준경이 덮인 장만 잰다: 오린 그림의 네 모서리(가운데에서 424px)는 조준경 둥근 테두리(44vh, 317px) 밖이라 검다. 흔들림으로
+  // 한 모서리는 테두리 안에 들 수 있어 셋 넘게 검으면 덮인 것이다 (쏘느라 확대가 풀린 장에서 총과 군인의 어두운 곳을 십자선으로
+  // 잡았다, 2026-10-11)
+  const cov = new Float32Array(RETICLE * RETICLE);
+  return Array.from({ length: n }, (_, i) => {
+    const g = r.stdout.subarray(i * cov.length, (i + 1) * cov.length);
+    const corner = (x0, y0) => {
+      let s = 0;
+      for (let y = y0; y < y0 + 8; y++) for (let x = x0; x < x0 + 8; x++) s += g[y * RETICLE + x];
+      return s / 64 < 20;
+    };
+    const e = RETICLE - 8;
+    if ([corner(0, 0), corner(e, 0), corner(0, e), corner(e, e)].filter(Boolean).length < 3) return { gap: null, center: null, arms: [] };
+    for (let k = 0; k < cov.length; k++) cov[k] = g[k] < 100 ? 1 : 0;
+    return measureReticle(cov);
+  });
+}
+
 // 장 파일들에서 가운데 가로 두 줄, 세로 두 줄을 뽑는다
 function strips(frameDir) {
   const run = (crop) => {
@@ -224,6 +296,18 @@ async function liveWeapon(browser, url, id, dir) {
 
   const g = strips(join(dir, "장"));
   const frames = g.map((v, i) => ({ i: i + 1, t: times[i], ...v }));
+  // 저격총은 확대한 뒤로 조준경 십자선을 잰다 (확대 중에는 초록 조준선이 숨고 조준경 십자선 하나가 표시다).
+  // 쏘느라 확대가 풀린 장은 십자선이 없어 초록 조준선을 그대로 쓴다
+  if (id === "sniper") {
+    const t0 = marks.find((mk) => mk.name === "확대 (오른쪽 버튼)").t;
+    const from = frames.find((f) => f.t >= t0)?.i;
+    if (from) {
+      reticleStrips(join(dir, "장"), from).forEach((v, k) => {
+        const f = frames[from - 1 + k];
+        if (f && v.gap !== null) Object.assign(f, { gap: v.gap, arms: v.arms, dot: false, reticle: v.center });
+      });
+    }
+  }
   return { id, gpu, held, fired, marks, frames, shots, errors };
 }
 
@@ -383,6 +467,23 @@ const rgbOf = async (page, clip) => {
 };
 async function screenGap(page, mark = isMark) {
   return measureGap(await rgbOf(page, { x: 0, y: CY - 1, width: W, height: 2 }), await rgbOf(page, { x: CX - 1, y: 0, width: 2, height: H }), mark);
+}
+// 확대 중: 조준경 십자선의 틈 (measureReticle). 게임 시계가 멈춰 있으니 십자선을 보이고, 숨기고 찍어 십자선 픽셀만 고른다
+// (앞 무기로 벽에 쏜 구멍이 틈 안에 들어 갈래로 잡혔다, 2026-10-11). 덮인 몫 = 1 - 보인 밝기 / 숨긴 밝기 (십자선은 검정)
+async function scopeGap(page, file) {
+  const clip = { x: CX - RETICLE / 2, y: CY - RETICLE / 2, width: RETICLE, height: RETICLE };
+  const grab = async () => {
+    const png = await page.screenshot({ clip, type: "png" });
+    return { png, gray: spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout };
+  };
+  const show = await grab();
+  if (file) writeFileSync(file, show.png);
+  await page.evaluate(() => document.querySelectorAll("#scope i").forEach((i) => (i.style.visibility = "hidden")));
+  const hide = await grab();
+  await page.evaluate(() => document.querySelectorAll("#scope i").forEach((i) => (i.style.visibility = "")));
+  const cov = new Float32Array(show.gray.length);
+  for (let i = 0; i < cov.length; i++) cov[i] = hide.gray[i] > 20 ? Math.min(1, Math.max(0, 1 - show.gray[i] / hide.gray[i])) : 0;
+  return measureReticle(cov);
 }
 
 // ------------------------------------------------------------ 개발 빌드: 잘 보이는지
@@ -644,7 +745,8 @@ async function dev(out, browser, url) {
     await H_(() => window.__harness.frame());
     const st = await H_(() => window.__harness.state());
     const cross = await H_(() => window.__harness.crosshair());
-    const got = await screenGap(page);
+    // 확대 중에는 초록 조준선이 숨고 조준경 십자선이 표시다. 초록 조준선은 보이지 않아야 한다
+    const got = st.weapon.scoped ? { ...(await scopeGap(page, join(out, `개발_확대_${label.replace(/[\s()]/g, "_")}.png`))), green: (await screenGap(page)).gap } : await screenGap(page);
     return { label, st, cross, got };
   };
   const rows = [];
@@ -652,7 +754,8 @@ async function dev(out, browser, url) {
     const want = simGap(r.st, r.cross);
     const drawn = r.got.gap;
     rows.push([weaponName, r.label, r.st.player.posture, r.st.weapon.scoped ? "확대" : "", want.deg.toFixed(3), want.px.toFixed(2), String(r.cross.gap), String(drawn ?? "-")]);
-    add(`${weaponName} ${r.label}: 화면 틈과 sim 퍼짐(${want.deg.toFixed(2)}°)을 옮긴 ${want.px.toFixed(1)}px 이 1px 안`, drawn !== null && Math.abs(drawn - want.px) <= 1, `화면 ${drawn ?? "안 보임"}px (조준선이 적은 틈 ${r.cross.gap}px)`);
+    const where = r.st.weapon.scoped ? `조준경 십자선, 가운데에서 ${r.got.center?.join(", ") ?? "-"}px, 초록 조준선 ${r.got.green ?? "없음"}` : "조준선";
+    add(`${weaponName} ${r.label}: 화면 틈과 sim 퍼짐(${want.deg.toFixed(2)}°)을 옮긴 ${want.px.toFixed(1)}px 이 1px 안`, drawn !== null && Math.abs(drawn - want.px) <= 1 && !(r.st.weapon.scoped && r.got.green != null), `화면 ${drawn ?? "안 보임"}px (${where}, 조준선이 적은 틈 ${r.cross.gap}px)`);
   };
   const spawn = () => H_(() => {
     const h = window.__harness;
