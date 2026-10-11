@@ -35,7 +35,8 @@ import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
-import { loadSounds, sounds, unlock as unlockAudio } from "./audio.js";
+import { loadSounds, setListener, setMuffle, setSpace, sounds, unlock as unlockAudio } from "./audio.js";
+import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
 import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "./sim/game.js";
 import { flashWhite } from "./sim/grenade.js";
 import { hitDirection } from "./sim/health.js";
@@ -332,7 +333,36 @@ function hitWorld(hit, tick) {
   if (!hit || hit.kind !== "world") return;
   const r = addImpact(impacts, hit, tick, game.boxes);
   const eye = eyePosition(player);
-  sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]));
+  // 맞은 자리에서 난 소리 (거리만큼 늦고 작고 고음이 준다, 2-17)
+  sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]), hit.point);
+}
+
+// ------------------------------------------------------------ 귀 (공간, 먹먹함, 2-17)
+
+// 폭발이 이 거리 안에서 터지면 귀가 울리고 다른 소리가 먹먹하다: DEAF.hold 초 동안 다 먹먹하다가 DEAF.back 초에 걸쳐 돌아온다
+const DEAF = { meters: 6, hold: 1.6, back: 0.4 };
+let deafTick = null;
+// 틱의 먹먹함 0 ~ 1: 가까운 폭발과 섬광의 하얀 정도 가운데 큰 쪽. 섬광은 하얀 정도 그대로라 하얀 화면과 같은 틱에 끝난다
+function muffleAt(tick) {
+  let a = 0;
+  if (deafTick !== null) {
+    const age = (tick - deafTick) * TICK_SECONDS;
+    a = age < 0 ? 0 : age <= DEAF.hold ? 1 : Math.max(0, 1 - (age - DEAF.hold) / DEAF.back);
+  }
+  return Math.max(a, flashWhite(game.blind, tick));
+}
+const mixer = createMixer("open");
+let spaceMs = 0;
+control.audio = (tick) => ({ muffle: +muffleAt(tick).toFixed(4), space: mixer.space, mix: { ...mixer.mix }, spaceMs });
+// 화면 한 장마다: 듣는 자리와 방향, 공간 재기와 섞기, 먹먹함
+function updateEars(tickNow) {
+  const eye = eyePosition(player);
+  setListener(eye, player.yaw, player.pitch);
+  const t0 = performance.now();
+  const sp = measureSpace(game.boxes, eye);
+  spaceMs = +(performance.now() - t0).toFixed(3);
+  setSpace(stepMixer(mixer, sp.space, performance.now() / 1000));
+  setMuffle(muffleAt(tickNow));
 }
 
 // 탄이나 칼이 사람(군인 과녁)에 맞았다: 피가 탄이 날아간 쪽으로 튀고 뒤쪽 벽이나 바닥에 핏자국 (view/impacts.js)
@@ -368,15 +398,21 @@ function handleEvent(ev, tick) {
       sounds.throw();
       break;
     case "bounce":
-      sounds.bounce(ev.speed);
+      sounds.bounce(ev.speed, ev.at);
       break;
-    case "burst":
+    case "burst": {
       grenadeViews.onBurst(ev, tick);
-      sounds.burst(ev.weapon);
+      // 가까운 폭발(DEAF.meters 안)이나 이번 틱에 하얘진 섬광이면 귀가 먹먹하다 (그 소리 자체는 먹먹하지 않고 귀가 운다)
+      const eye = eyePosition(player);
+      const near = ev.weapon === "frag" && Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]) <= DEAF.meters;
+      if (near) deafTick = tick;
+      const blinded = ev.weapon === "flash" && game.blind?.tick === tick && flashWhite(game.blind, tick) > 0;
+      sounds.burst(ev.weapon, ev.at, near || blinded);
       break;
+    }
     case "enemyShot":
       hitWorld(ev.hit, tick);
-      sounds.enemyShot();
+      sounds.enemyShot(ev.origin);
       break;
     case "playerHit":
       sounds.hurt(ev.part === "head");
@@ -553,6 +589,7 @@ function frame(nowMs) {
     alpha = advanceClock(clock, nowMs, runTick);
   }
   placeView(alpha);
+  updateEars(game.tick - 1 + alpha);
   // 하네스가 실제 시계로 그린 화면 한 장마다 손과 총의 자리를 적는다 (harness/livefire.mjs). 배포 빌드에서는 걸리는 것이 없다.
   control.onFrame?.(nowMs, alpha);
 
@@ -620,7 +657,7 @@ Promise.all([loadAssets(), loadSounds()])
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
       );
     }
   })

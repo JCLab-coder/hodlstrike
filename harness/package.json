@@ -27,7 +27,8 @@
     "scope": "node scope.mjs",
     "speed": "node speed.mjs",
     "sounds": "node soundtap.mjs",
-    "soundformat": "node soundformat.mjs"
+    "soundformat": "node soundformat.mjs",
+    "soundworld": "node soundworld.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

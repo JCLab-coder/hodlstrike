@@ -194,3 +194,84 @@ export function wav(x, rate) {
   for (let i = 0; i < x.length; i++) b.writeFloatLE(x[i], 44 + i * 4);
   return b;
 }
+
+// ------------------------------------------------------------ 수류탄과 공간 소리 (harness/soundworld.mjs)
+
+// 짧은 창(N 표본, 걸음 hop 초)마다 [lo, hi) Hz 대역의 힘을 dB 로. [{t, db}]
+export function bandFrames(x, rate, lo, hi, hopS = 0.005, N = 1024) {
+  const hop = Math.round(hopS * rate);
+  const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const re = new Float64Array(N);
+  const im = new Float64Array(N);
+  const out = [];
+  for (let s = 0; s + N <= x.length; s += hop) {
+    for (let i = 0; i < N; i++) (re[i] = x[s + i] * win[i]), (im[i] = 0);
+    fft(re, im);
+    let p = 0;
+    for (let k = Math.ceil((lo * N) / rate); k < Math.min(N / 2, (hi * N) / rate); k++) p += re[k] * re[k] + im[k] * im[k];
+    out.push({ t: (s + N / 2) / rate, db: 10 * Math.log10(p + 1e-20) });
+  }
+  return out;
+}
+
+// 귀 울림: 50ms 창(4096 표본)마다 [lo, hi] 에서 가장 센 칸이 그 대역 가운데값보다 몇 dB 솟았는지와 그 주파수.
+// 솟음이 문턱(dB) 넘고 주파수가 앞 창의 ±5% 안인 창이 이어진 가장 긴 시간(초)과 그 주파수
+export function ringing(x, rate, lo = 2000, hi = 8000, threshold = 15) {
+  const N = 4096;
+  const hop = Math.round(0.05 * rate);
+  const re = new Float64Array(N);
+  const im = new Float64Array(N);
+  const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const frames = [];
+  for (let s = 0; s + N <= x.length; s += hop) {
+    for (let i = 0; i < N; i++) (re[i] = x[s + i] * win[i]), (im[i] = 0);
+    fft(re, im);
+    const k0 = Math.ceil((lo * N) / rate);
+    const k1 = Math.floor((hi * N) / rate);
+    const p = [];
+    for (let k = k0; k <= k1; k++) p.push(re[k] * re[k] + im[k] * im[k]);
+    const sorted = [...p].sort((a, b) => a - b);
+    const med = sorted[sorted.length >> 1] + 1e-30;
+    let top = 0;
+    for (let k = 1; k < p.length; k++) if (p[k] > p[top]) top = k;
+    frames.push({ t: s / rate, f: ((k0 + top) * rate) / N, rise: 10 * Math.log10(p[top] / med) });
+  }
+  let best = { seconds: 0, f: null, from: null };
+  let run = null;
+  for (const fr of frames) {
+    const ok = fr.rise >= threshold && (!run || Math.abs(fr.f - run.f) <= run.f * 0.05);
+    if (ok) {
+      run = run ?? { from: fr.t, f: fr.f, n: 0 };
+      run.n++;
+      const sec = run.n * 0.05;
+      if (sec > best.seconds) best = { seconds: +sec.toFixed(2), f: Math.round(run.f), from: +run.from.toFixed(2) };
+    } else run = fr.rise >= threshold ? { from: fr.t, f: fr.f, n: 1 } : null;
+  }
+  return best;
+}
+
+// 처음 len 초의 [lo, 끝) Hz 고음 크기 (dB, 대역 힘의 합)
+export function highDb(x, rate, lo = 3000, len = 0.06) {
+  const n = Math.min(x.length, Math.round(len * rate));
+  const { freq, power } = powerSpectrum(x.subarray(0, n), rate, 1024);
+  let p = 0;
+  for (let k = 1; k < power.length; k++) if (freq(k) >= lo) p += power[k];
+  return 10 * Math.log10(p + 1e-20);
+}
+
+// 크기가 가장 큰 표본의 10% 를 넘은 때부터 가장 큰 표본까지 (ms, 처음 len 초 안)
+export function riseMs(x, rate, len = 0.05) {
+  const n = Math.min(x.length, Math.round(len * rate));
+  let top = 0;
+  let at = 0;
+  for (let i = 0; i < n; i++) if (Math.abs(x[i]) > top) (top = Math.abs(x[i])), (at = i);
+  const first = x.findIndex((v) => Math.abs(v) > top * 0.1);
+  return +(((at - first) / rate) * 1000).toFixed(2);
+}
+
+// 두 소리의 크기 차이 (dB, 제곱평균)
+export function rmsDb(x) {
+  let e = 0;
+  for (const v of x) e += v * v;
+  return 10 * Math.log10(e / Math.max(1, x.length) + 1e-20);
+}

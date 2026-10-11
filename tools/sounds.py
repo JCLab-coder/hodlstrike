@@ -350,6 +350,97 @@ def hand_raw(name, seed):
     raise ValueError(name)
 
 
+# ------------------------------------------------------------ 수류탄 (2-17)
+
+# 녹음에서 쓰는 발: 폭발 앞소리는 12게이지 산탄총을 반 빠르기로 늘여 낮게, 섬광 앞소리는 .380 권총의 날카로운 한 발
+GRENADE_SHOTS = {
+    "frag": [("Mossberg/N_30P.wav", 1.70), ("Mossberg/N_30P.wav", 4.96)],
+    "flash": [("Bersa/F_47P.wav", 0.33)],
+}
+
+
+def stretch(x, k):
+    """빠르기 k 배로 (k < 1 이면 길고 낮게). 사이를 곧게 잇는다"""
+    n = int(len(x) / k)
+    return np.interp(np.arange(n) * k, np.arange(len(x)), x)
+
+
+def debris(rng, sec, count, start, end):
+    """파편이 흩어지는 자잘한 소리: 짧은 띠 잡음과 작은 쇠 울림을 아무렇게나 흩뿌린다 (뒤로 갈수록 작다)"""
+    out = np.zeros(int(sec * RATE))
+    times = np.sort(rng.uniform(start, end, count))
+    for t in times:
+        g = 0.9 * np.exp(-(t - start) / (end - start) * 2.2) * rng.uniform(0.4, 1.0)
+        if rng.random() < 0.6:
+            n = int(rng.uniform(0.002, 0.006) * RATE)
+            burst = sosfilt(sos("bandpass", [2500, 8000], 2), rng.standard_normal(n)) * np.hanning(n)
+            place(out, g * burst / (np.abs(burst).max() + 1e-9), t)
+        else:
+            f = rng.uniform(1800, 5200)
+            place(out, g * 0.6 * modes(rng, 0.05, [f, f * 1.47], [0.012, 0.008], [1, 0.5]), t)
+    return out
+
+
+def grenade(raw, name, k=0):
+    rng = np.random.default_rng(7000 + 97 * ["frag", "flash", "smoke", "throw", "pin", "bounce"].index(name) + k)
+    if name == "frag":
+        # 폭발: 산탄총 앞소리를 반 빠르기로 + 60Hz 에서 32Hz 로 떨어지는 긴 충격(1/e 0.5초) + 흙과 파편 + 2초 넘는 꼬리
+        rel, at = GRENADE_SHOTS["frag"][k]
+        front = stretch(recorded_shot(raw, rel, at), 0.5)
+        out = np.zeros(int(3.0 * RATE))
+        place(out, front * 1.6, 0)
+        place(out, tail(rng, 0.5, [300, 3500], 0.06, 0.9, 0.0), 0.001)  # 터지는 '퍽' (가운데 대역, 가까이서만 들린다)
+        place(out, boom(rng, 2.5, 60, 32, 0.5, 1.0), 0.002)
+        place(out, boom(rng, 0.8, 140, 60, 0.12, 0.5), 0.0)
+        place(out, debris(rng, 2.0, 46, 0.15, 1.5) * 1.0, 0)
+        place(out, tail(rng, 3.0, [80, 900], 0.75, 0.35, 0.03), 0)
+        place(out, tail(rng, 3.0, [600, 3000], 0.35, 0.10, 0.05), 0)
+        return finish(out, 2.6)
+    if name == "flash":
+        # 섬광: .380 권총의 찢는 앞소리 + 높은 '빵'(3kHz 위 잡음 0.15초) + 낮은 받침. 귀 울림은 게임이 따로 낸다 (audio.js)
+        rel, at = GRENADE_SHOTS["flash"][0]
+        front = recorded_shot(raw, rel, at)
+        out = np.zeros(int(0.8 * RATE))
+        place(out, sosfilt(sos("highpass", 600, 2), front) * 1.6, 0)
+        place(out, tail(rng, 0.6, [3000, 12000], 0.05, 0.5, 0.003), 0)
+        place(out, boom(rng, 0.5, 200, 90, 0.06, 0.15), 0.004)
+        return finish(out, 0.6)
+    if name == "smoke":
+        # 연막: 깡통이 터지는 '퉁'(쇠 울림과 낮은 턱) 뒤에 연기가 퍼지는 동안 쉬익 (0.1초에 커져 1.6초까지 이어지다가 줄어든다)
+        out = np.zeros(int(2.8 * RATE))
+        place(out, 1.0 * click(rng, 0.25, [720, 1680, 2950], [0.06, 0.04, 0.025], [1, 0.6, 0.35], (500, 4000)), 0)
+        place(out, thunk(rng, 0.2, 150, 0.04, 0.8), 0)
+        t = t_axis(2.6)
+        n = sosfilt(sos("bandpass", [1800, 9000], 2), rng.standard_normal(len(t)))
+        n = n / (np.abs(n).max() + 1e-9)
+        e = np.minimum(1, np.maximum(0, (t - 0.08) / 0.12)) * np.where(t < 1.7, 1.0, np.exp(-(t - 1.7) / 0.35))
+        e = e * (0.85 + 0.15 * np.sin(2 * np.pi * 7 * t + rng.uniform(0, 6)))
+        place(out, 0.11 * n * e, 0.05)
+        return finish(out, 2.7)
+    if name == "throw":
+        # 던지기: 팔을 휘두르는 낮은 '휙' (400Hz~1.5kHz) 과 소매 스치는 소리
+        out = np.zeros(int(0.35 * RATE))
+        place(out, whoosh(rng, 0.28, 300, 1400, 600, 1.8, 0.5), 0)
+        place(out, rustle(rng, 0.2, [300, 1200], 0.3), 0.02)
+        return finish(out, 0.3)
+    if name == "pin":
+        # 안전핀 뽑기: 가는 쇠고리가 '칭' 하고 오래 운다 (높다)
+        out = np.zeros(int(0.4 * RATE))
+        place(out, click(rng, 0.35, [3300, 5250, 7600], [0.12, 0.08, 0.05], [1, 0.6, 0.35], (4000, 12000)), 0)
+        place(out, 0.4 * click(rng, 0.08, [2400, 3900], [0.02, 0.012], [1, 0.5], (2000, 8000)), 0.05)
+        return finish(out, 0.36)
+    if name == "bounce":
+        # 튕김: 쇠 몸통이 바닥에 부딪는 둔한 '텅' (낮은 턱과 짧은 쇠 울림, 0.1초)
+        out = np.zeros(int(0.15 * RATE))
+        place(out, thunk(rng, 0.12, 190 * rng.uniform(0.92, 1.08), 0.025, 1.0), 0)
+        place(out, 0.35 * modes(rng, 0.08, [950, 2250], [0.018, 0.01], [1, 0.4]), 0.001)
+        return finish(out, 0.11)
+    raise ValueError(name)
+
+
+GRENADES = {"frag": 2, "flash": 1, "smoke": 1, "throw": 1, "pin": 1, "bounce": 2}
+
+
 # 손 소리 파일과 변주 수
 HANDS = {
     "draw_rifle": 1, "draw_pistol": 1, "draw_sniper": 1, "draw_knife": 1,
@@ -369,6 +460,9 @@ def all_sounds(raw):
     for i, (name, n) in enumerate(HANDS.items()):
         for k in range(n):
             out[f"{name}_{k + 1}" if n > 1 else name] = hand(name, 5000 + 37 * i + k)
+    for name, n in GRENADES.items():
+        for k in range(n):
+            out[f"grenade_{name}_{k + 1}" if n > 1 else f"grenade_{name}"] = grenade(raw, name, k)
     return out
 
 

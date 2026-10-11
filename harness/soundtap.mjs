@@ -30,16 +30,18 @@ const CY = VIEWPORT.height / 2;
 
 // ------------------------------------------------------------ 페이지가 열리기 전에 넣는 갈림길
 
-export function audioTap() {
-  const tap = (window.__tap = { chunks: [], stamps: [], presses: [], label: null, rate: 0, ready: false });
+// opts.dry: 공간 꼬리(ConvolverNode 의 출력)를 잇지 않는다. 총과 손의 소리 검사는 무기 자체의 소리를 견주려고 끄고 잰다
+// (2-17 부터 모든 소리에 같은 공간 꼬리가 붙어, 켠 채로는 권총과 소총의 길이가 꼬리로 같아졌다). 공간 꼬리는 soundworld.mjs 가 잰다
+export function audioTap(opts = {}) {
+  const tap = (window.__tap = { chunks: [], stamps: [], presses: [], label: null, rate: 0, ready: false, dry: !!opts.dry });
   const connect = AudioNode.prototype.connect;
   const buses = new WeakMap();
   // 128 표본마다 currentFrame 이 앞 토막에 이어지는지 본다. 끊기면(빠지거나 겹치면) 그때까지를 보내고 새 토막을 시작해,
   // 토막마다 시작 표본 번호가 정확하다 (4096 마다 시작만 적던 처음 판은 토막 안의 128 어긋남을 다음 토막의 ±128 로 잘못 셌다)
   const code = `class Tap extends AudioWorkletProcessor {
-    constructor() { super(); this.buf = new Float32Array(4096); this.n = 0; this.t = 0; this.next = -1; }
+    constructor() { super(); this.l = new Float32Array(4096); this.r = new Float32Array(4096); this.n = 0; this.t = 0; this.next = -1; }
     flush() {
-      if (this.n) this.port.postMessage({ t: this.t, d: this.buf.slice(0, this.n) });
+      if (this.n) this.port.postMessage({ t: this.t, l: this.l.slice(0, this.n), r: this.r.slice(0, this.n) });
       this.n = 0;
     }
     process(inputs) {
@@ -47,18 +49,19 @@ export function audioTap() {
       if (this.next >= 0 && currentFrame !== this.next) this.flush();
       this.next = currentFrame + 128;
       if (this.n === 0) this.t = currentFrame;
+      // 왼쪽 귀와 오른쪽 귀 (한 채널이면 같다)
       for (let j = 0; j < 128; j++) {
-        let v = 0;
-        for (let k = 0; k < ch.length; k++) v += ch[k][j];
-        this.buf[this.n + j] = ch.length ? v / ch.length : 0;
+        this.l[this.n + j] = ch.length ? ch[0][j] : 0;
+        this.r[this.n + j] = ch.length > 1 ? ch[1][j] : ch.length ? ch[0][j] : 0;
       }
       this.n += 128;
-      if (this.n === this.buf.length) this.flush();
+      if (this.n === this.l.length) this.flush();
       return true;
     }
   }
   registerProcessor("hodl-tap", Tap);`;
   AudioNode.prototype.connect = function (dest, ...rest) {
+    if (tap.dry && this instanceof ConvolverNode) return dest; // 공간 꼬리를 잇지 않는다
     if (!(dest instanceof AudioDestinationNode)) return connect.call(this, dest, ...rest);
     const ctx = dest.context;
     let bus = buses.get(ctx);
@@ -130,9 +133,10 @@ async function play(page) {
   await click("소총 남은 탄 비우기", 1500, "left", 2200); // 떨어지는 탄피 소리가 빈 방아쇠에 섞이지 않게 쉰다
   await click("소총 빈 방아쇠", 800);
   await press("소총 장전", "KeyR", 2700);
-  // 권총: 다섯 번 (꼬리가 겹치지 않게 0.6초마다), 남은 탄 비우고 빈 방아쇠, 장전
+  // 권총: 다섯 번 (1.0초마다: 앞 발의 탄피가 쏜 뒤 0.67, 1.2, 1.43초에 바닥에 닿아, 0.6초 간격이면 다음 발 처음 0.07초에
+  // 섞여 무게중심을 끌었다. 2026-10-12), 남은 탄 비우고 빈 방아쇠, 장전
   await press("권총 꺼내기 2", "Digit2", 900);
-  for (let n = 1; n <= 5; n++) await click(n === 1 ? "권총 한 발" : `권총 한 발 ${n}`, 600);
+  for (let n = 1; n <= 5; n++) await click(n === 1 ? "권총 한 발" : `권총 한 발 ${n}`, 1000);
   for (let n = 0; n < 7; n++) await click("권총 남은 탄 비우기", 220);
   await sleep(1500);
   await click("권총 빈 방아쇠", 800);
@@ -161,7 +165,7 @@ const KIND = (name) =>
 
 // ------------------------------------------------------------ 녹음 받기와 자르기
 
-async function pull(page) {
+export async function pull(page) {
   const meta = await page.evaluate(() => {
     const t = window.__tap;
     return { rate: t.rate, n: t.chunks.length, first: t.chunks[0]?.t, stamps: t.stamps, presses: t.presses, ready: t.ready };
@@ -172,14 +176,15 @@ async function pull(page) {
     const b64 = await page.evaluate(
       ([s, e]) => {
         const cs = window.__tap.chunks.slice(s, e);
-        const out = new Float32Array(cs.reduce((n, c) => n + c.d.length + 3, 0));
+        const out = new Float32Array(cs.reduce((n, c) => n + 2 * c.l.length + 3, 0));
         let o = 0;
         for (const c of cs) {
           out[o++] = Math.floor(c.t / 65536); // 토막의 표본 번호 (Float32 에 정수로 담으려고 둘로 나눈다)
           out[o++] = c.t % 65536;
-          out[o++] = c.d.length;
-          out.set(c.d, o);
-          o += c.d.length;
+          out[o++] = c.l.length;
+          out.set(c.l, o);
+          out.set(c.r, o + c.l.length);
+          o += 2 * c.l.length;
         }
         const u8 = new Uint8Array(out.buffer);
         let bin = "";
@@ -196,30 +201,44 @@ async function pull(page) {
   const chunks = [];
   for (let o = 0; o < f.length; ) {
     const len = f[o + 2];
-    chunks.push({ frame: f[o] * 65536 + f[o + 1], d: f.subarray(o + 3, o + 3 + len) });
-    o += 3 + len;
+    chunks.push({ frame: f[o] * 65536 + f[o + 1], l: f.subarray(o + 3, o + 3 + len), r: f.subarray(o + 3 + len, o + 3 + 2 * len), d: { length: len } });
+    o += 3 + 2 * len;
   }
   const f0 = chunks[0].frame;
   const t0 = f0 / meta.rate;
   const last = chunks.at(-1);
-  const x = new Float32Array(last.frame - f0 + last.d.length);
-  // 크롬이 알려 주는 currentFrame 이 한 단위(128)만 늦게 바뀌어 F, F, F+256 처럼 오는 때가 있다 (2026-10-12, 한 판에 1~4번).
-  // 소리 표본은 이어져 있으므로, 바로 다음 토막에서 되돌아오는 짝(-n 뒤 +n)은 이어 붙이고, 되돌아오지 않는 끊김만 센다
+  const xl = new Float32Array(last.frame - f0 + last.d.length);
+  const xr = new Float32Array(xl.length);
+  // 크롬이 알려 주는 currentFrame 이 한두 단위(128)씩 늦게 바뀌어 F, F, F+256 이나 F, F, F, F+384 처럼 오는 때가 있다
+  // (2026-10-12, 한 판에 1~4번). 소리 표본은 이어져 있으므로 이어 붙이고(놓는 자리는 이어진 자리), 어긋남이 8 토막 안에
+  // 0 으로 돌아오지 않는 끊김만 빠진(또는 겹친) 것으로 센다
   let gaps = 0;
   const gapAt = [];
   let cursor = 0;
   for (let c = 0; c < chunks.length; c++) {
     const at = chunks[c].frame - f0;
-    const want = c ? cursor : at;
-    let put = at;
-    if (at !== want) {
-      const back = chunks[c + 1] && chunks[c + 1].frame - f0 === want + chunks[c].d.length;
-      if (back) put = want;
-      else gaps++, gapAt.push({ s: +(at / meta.rate).toFixed(3), samples: at - want });
+    if (c && at !== cursor) {
+      let back = false;
+      let cur = cursor + chunks[c].d.length;
+      for (let k = c + 1; k < Math.min(chunks.length, c + 9); k++) {
+        if (chunks[k].frame - f0 === cur) {
+          back = true;
+          break;
+        }
+        cur += chunks[k].d.length;
+      }
+      if (!back) gaps++, gapAt.push({ s: +(at / meta.rate).toFixed(3), samples: at - cursor }), (cursor = at);
     }
-    if (put >= 0) x.set(chunks[c].d.subarray(0, Math.min(chunks[c].d.length, x.length - put)), put);
-    cursor = put + chunks[c].d.length;
+    if (cursor >= 0) {
+      const n = Math.min(chunks[c].d.length, xl.length - cursor);
+      xl.set(chunks[c].l.subarray(0, n), cursor);
+      xr.set(chunks[c].r.subarray(0, n), cursor);
+    }
+    cursor += chunks[c].d.length;
   }
+  // 총소리 검사는 두 귀의 평균을 잰다
+  const x = new Float32Array(xl.length);
+  for (let i = 0; i < x.length; i++) x[i] = (xl[i] + xr[i]) / 2;
   // 소리 시각 → 실제 시계: getOutputTimestamp 쌍에 직선을 맞춘다
   const st = meta.stamps;
   const mx = st.reduce((s, p) => s + p[0], 0) / st.length;
@@ -227,7 +246,7 @@ async function pull(page) {
   const slope = st.reduce((s, p) => s + (p[0] - mx) * (p[1] - my), 0) / st.reduce((s, p) => s + (p[0] - mx) ** 2, 0);
   const perfOf = (ctxT) => my + slope * (ctxT - mx);
   const ctxOf = (perf) => mx + (perf - my) / slope;
-  return { x, rate: meta.rate, t0, gaps, gapAt, presses: meta.presses, perfOf, ctxOf, slope };
+  return { x, xl, xr, rate: meta.rate, t0, gaps, gapAt, presses: meta.presses, perfOf, ctxOf, slope };
 }
 
 // 누른 것마다 녹음 토막으로 자른다: 누른 때부터 다음 누름(이름이 다른 것)까지, 많아야 4초
@@ -296,10 +315,11 @@ export function readSoundTargets() {
   const from = md.indexOf("#### 2-1 더함. 총과 손의 소리");
   if (from < 0) throw new Error("기획서에 소리 기준 표가 없다");
   const rows = md.slice(from, md.indexOf("**됐다 확인:**", from)).split("\n").filter((l) => l.startsWith("| ")).slice(1);
-  const num = (name) => {
+  // 값 칸에서 숫자 하나 (re 를 주면 그 꼴의 숫자, 예: '6dB 이상' 의 6. '10ms 크기' 같은 앞 숫자를 잘못 읽지 않게)
+  const num = (name, re = /(\d+(?:\.\d+)?)/) => {
     const row = rows.find((l) => l.split("|")[1].trim() === name);
     if (!row) throw new Error(`기획서 소리 표에 '${name}' 줄이 없다`);
-    return Number(/(\d+(?:\.\d+)?)/.exec(row.split("|")[2])[1]);
+    return Number(re.exec(row.split("|")[2])[1]);
   };
   return {
     dist: num("두 소리의 대역 지문 거리"),
@@ -310,6 +330,8 @@ export function readSoundTargets() {
     pistolCentroid: num("권총 무게중심"),
     pistolLength: num("권총 길이"),
     similarity: num("같은 총 연속 두 발 파형 상관"),
+    shotOverHand: num("총소리와 손 소리 크기", /(\d+(?:\.\d+)?)dB 이상/),
+    variantCentroid: num("같은 총 변주끼리 무게중심"),
     clips: num("클리핑"),
     latency: num("내 총소리 늦음"),
     budgetKB: num("소리 파일 전체"),
@@ -355,6 +377,23 @@ export function judge(r, T) {
     add(`저격총 길이가 소총의 ${T.sniperLength}배 이상`, S.length >= T.sniperLength * R.length, `${S.length}s, 소총 ${R.length}s (${(S.length / R.length).toFixed(2)}배)`);
     add(`권총 무게중심이 소총의 ${T.pistolCentroid}배 이상`, P.centroid >= T.pistolCentroid * R.centroid, `${P.centroid}Hz, 소총 ${R.centroid}Hz (${(P.centroid / R.centroid).toFixed(2)}배)`);
     add(`권총 길이가 소총의 ${T.pistolLength}배 아래`, P.length < T.pistolLength * R.length, `${P.length}s, 소총 ${R.length}s (${(P.length / R.length).toFixed(2)}배)`);
+  }
+  // 총소리 한 발이 같은 무기 손 소리보다 크다 (10ms 크기)
+  for (const [w, name] of [["소총", "소총"], ["권총", "권총"], ["저격총", "저격총"]]) {
+    const shot = g(`${w} 한 발`);
+    const hands = [`${name} 꺼내기`, `${name} 빈 방아쇠`, `${name} 장전`].map(g).filter(Boolean);
+    if (!shot || hands.length < 3) continue;
+    const loud = hands.reduce((a, b) => (b.loudDb > a.loudDb ? b : a));
+    add(`${w} 한 발의 10ms 크기가 손 소리 어느 것보다 ${T.shotOverHand}dB 이상 크다`, shot.loudDb - loud.loudDb >= T.shotOverHand, `한 발 ${shot.loudDb}, 가장 큰 손 소리 ${loud.loudDb} (${loud.name}) dBFS, 차이 ${(shot.loudDb - loud.loudDb).toFixed(2)}dB`);
+  }
+  // 같은 총 변주끼리 무게중심: 녹음한 발들과 소리 파일의 변주
+  for (const [w, id] of [["소총", "rifle"], ["권총", "pistol"], ["저격총", "sniper"]]) {
+    const shots = r.segs.filter((s) => !s.silent && new RegExp(`^${w} 한 발`).test(s.name)).map((s) => s.centroid);
+    const files = (r.variants?.[id] ?? []).map((v) => v.centroid);
+    const all = [...shots, ...files];
+    if (!all.length) continue;
+    const ratio = Math.max(...all) / Math.min(...all);
+    add(`${w} 변주끼리 무게중심 ${T.variantCentroid}배 안 (녹음 ${shots.length}발, 파일 ${files.length}개)`, ratio <= T.variantCentroid, `${ratio.toFixed(2)}배 (녹음 ${shots.join(", ")}Hz, 파일 ${files.join(", ") || "-"}Hz)`);
   }
   const sims = [];
   for (const [a, b] of [["소총 한 발", "소총 한 발 2"], ["저격총 한 발", "저격총 한 발 2"], ...[1, 2, 3, 4].map((n) => [n === 1 ? "권총 한 발" : `권총 한 발 ${n}`, `권총 한 발 ${n + 1}`])]) {
@@ -412,7 +451,7 @@ export async function record(clientDir, label, out) {
   const errors = [];
   try {
     const page = await browser.newPage({ viewport: VIEWPORT });
-    await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})()` });
+    await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})({ dry: true })` });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
     await page.goto(stat.url);
@@ -430,6 +469,15 @@ export async function record(clientDir, label, out) {
     // 크롬이 알려 주는 출력 장치 지연 (화면 없는 크롬의 가짜 출력 장치는 24ms). 늦음은 이것을 뺀, 소리가 브라우저를 떠나기까지
     const latencyInfo = await page.evaluate(() => ({ base: window.__tap.ctx.baseLatency, output: window.__tap.ctx.outputLatency }));
     const files = await filesOf(page, dist);
+    // 소리 파일의 총소리 변주마다 잰다 (ffmpeg 로 풀어 soundlib 로, 녹음과 같은 셈)
+    const variants = {};
+    for (const f of files.list) {
+      const m = /shot_(\w+?)_(\d+)-/.exec(f.file);
+      if (!m) continue;
+      const out = spawnSync("ffmpeg", ["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", String(48000), "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+      const x = new Float32Array(out.buffer, out.byteOffset, out.length / 4);
+      (variants[m[1]] ??= []).push({ k: +m[2], file: f.file, ...measure(x, 48000, "shot") });
+    }
     const dir = join(out, `${label}-소리`);
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(out, `${label}-녹음.wav`), wav(rec.x, rec.rate));
@@ -453,7 +501,7 @@ export async function record(clientDir, label, out) {
       const B = seg(b);
       if (A && B) similar[`${a}|${b}`] = similarity(rec.x.subarray(A.onset), rec.x.subarray(B.onset), rec.rate);
     }
-    return { label, gpu, rate: rec.rate, gaps: rec.gaps, gapAt: rec.gapAt, slope: rec.slope, latencyInfo, files, similar, info, errors, segs: segs.map(({ from, to, onset, ...r }) => r), dir };
+    return { label, gpu, rate: rec.rate, gaps: rec.gaps, gapAt: rec.gapAt, slope: rec.slope, latencyInfo, files, variants, similar, info, errors, segs: segs.map(({ from, to, onset, ...r }) => r), dir };
   } finally {
     await browser.close();
     stat.stop();

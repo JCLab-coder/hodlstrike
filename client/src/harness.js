@@ -24,7 +24,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo, textureList }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo, textureList, handleEvent }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -40,10 +40,17 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       if (tick >= until) holds.delete(name);
     }
   };
+  // 틱마다 섬광의 하얀 정도와 소리의 먹먹함, 공간 (harness/soundworld.mjs 가 둘이 같이 끝나는지 본다)
+  const audioTrace = [];
+  let tracing = false;
   control.afterTick = (events, tick) => {
     for (const ev of events) {
       log.push(compact(ev, tick));
       if (log.length > LOG_SIZE) log.shift();
+    }
+    if (tracing) {
+      const a = control.audio?.(tick) ?? {};
+      audioTrace.push({ tick, now: performance.now(), white: +flashWhite(game.blind, tick).toFixed(4), muffle: a.muffle ?? 0, space: a.space ?? null, mix: a.mix ?? null, spaceMs: a.spaceMs ?? null });
     }
   };
 
@@ -465,11 +472,33 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     },
 
     // 정한 자리에서 수류탄을 바로 터뜨린다 (장면 검사용, 던지지 않고). 일어난 일을 돌려준다.
-    detonate(type, [x, y, z]) {
+    // live 면 일어난 일을 게임의 그림과 소리(main.js 의 handleEvent)까지 보낸다 (소리 검사, harness/soundworld.mjs).
+    // 그때 플레이어가 맞은 일(playerHit, playerDown)과 과녁을 맞힌 표시(hit)는 소리로 보내지 않고 체력을 되돌린다 (터지는 소리만 재려고.
+    // 과녁 맞힘 표시 소리는 자리 없이 바로 나서 먼 폭발의 늦음과 무게중심을 흐렸다, 2026-10-12)
+    detonate(type, [x, y, z], { live = false } = {}) {
       const events = [];
       burst(game, { id: game.nextGrenadeId++, type, x, y, z }, game.tick, events);
       for (const ev of events) log.push(compact(ev, game.tick));
+      if (live) {
+        for (const ev of events) if (!["playerHit", "playerDown", "hit"].includes(ev.type)) handleEvent(ev, game.tick);
+        api.resetHealth();
+      }
       return events.map((ev) => compact(ev, game.tick));
+    },
+
+    // 일 하나를 게임의 그림과 소리(main.js 의 handleEvent)로 보낸다. 예: 군인 총소리 { type: "enemyShot", origin, dir, hit }.
+    // 보낸 때의 실제 시계(performance.now)를 돌려준다
+    live(ev) {
+      const t = performance.now();
+      handleEvent(ev, game.tick);
+      return t;
+    },
+
+    // 틱마다 하얀 정도, 먹먹함, 공간을 적기 시작하거나 멈추고 적은 것을 돌려준다
+    audioTrace(on = true) {
+      tracing = on;
+      if (on) audioTrace.length = 0;
+      return audioTrace.slice();
     },
 
     // 과녁에 방어구를 입히거나 벗긴다. ids 가 없으면 모두. vest, helmet 가운데 준 것만 바꾼다.

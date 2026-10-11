@@ -483,7 +483,16 @@ def build():
         for x, y in cells(building["rect"], step):
             roofs.add_piece(src["roof"], place(x, y, height), roof_map)
 
+    # 차양: 담에 붙은 얇은 쇠 지붕 판 (평면도의 canopies, 2-17 소리 검사의 '지붕 아래' 자리). 세트에 맞는 조각이 없어 직접 만든다
+    canopies = MeshBuilder("canopies")
+    for c in plan.get("canopies", []):
+        x0, y0, x1, y1 = c["rect"]
+        t = c["thickness"]
+        canopies.add_box((x1 - x0, y1 - y0, t), place((x0 + x1) / 2, (y0 + y1) / 2, c["z"] + t / 2), mats["metal"], local_uv=False)
+
     objects = [walls.finish(root), door_leaves.finish(root), floor.finish(root), roofs.finish(root)]
+    if plan.get("canopies"):
+        objects.append(canopies.finish(root))
 
     # 나무 상자: 세트에 없어서 직접 만든다. 한 면에 판자 텍스처 한 장.
     for crate in plan["crates"]:
