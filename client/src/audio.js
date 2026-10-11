@@ -1,15 +1,54 @@
-// 소리는 받지 않고 Web Audio 로 그 자리에서 만든다. 잡음과 낮은 사인파를 거르고 줄여 총소리, 철컥 소리를 낸다.
+// 소리. 총소리와 손 소리(꺼내기, 빈 방아쇠, 장전, 칼)는 파일(assets/sounds, tools/sounds.py 가 CC0 실총 녹음과 합성으로
+// 만든다)을 불러올 때 미리 풀어 두었다가 튼다. 나머지(맞은 소리, 탄피, 수류탄, 발소리 등)는 Web Audio 로 그 자리에서 만든다.
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 처음 클릭할 때 unlock() 을 부른다.
+// 목표와 까닭은 docs/기획서.md '2-1 더함. 총과 손의 소리', 재는 검사는 harness/soundtap.mjs.
 
 let ctx = null;
 let master = null;
 let noise = null;
 
+// 소리 파일: 이름 → 변주들의 AudioBuffer. 풀기는 OfflineAudioContext 로 (사용자가 누르기 전에도 된다)
+const FILES = import.meta.glob("../../assets/sounds/*.m4a", { query: "?url", import: "default", eager: true });
+const clips = {};
+export async function loadSounds() {
+  const dec = new OfflineAudioContext(1, 1, 48000);
+  await Promise.all(
+    Object.entries(FILES).map(async ([path, url]) => {
+      const file = path.split("/").at(-1).replace(/\.m4a$/, "");
+      const name = file.replace(/_\d+$/, ""); // shot_rifle_2 → shot_rifle (변주)
+      const buf = await dec.decodeAudioData(await (await fetch(url)).arrayBuffer());
+      (clips[name] ??= []).push(buf);
+    }),
+  );
+}
+
+// 파일 소리 하나를 튼다. 변주가 여럿이면 바로 앞과 다른 것을 고르고, 빠르기(높이)를 rate 만큼 흔든다
+const lastPick = {};
+function play(name, gain, rate = 0) {
+  const set = clips[name];
+  if (!ctx || !set) return false;
+  let k = Math.floor(Math.random() * set.length);
+  if (set.length > 1 && k === lastPick[name]) k = (k + 1) % set.length;
+  lastPick[name] = k;
+  const src = ctx.createBufferSource();
+  src.buffer = set[k];
+  src.playbackRate.value = 1 + (Math.random() * 2 - 1) * rate;
+  const g = ctx.createGain();
+  g.gain.value = gain * (1 + (Math.random() * 2 - 1) * 0.06);
+  src.connect(g).connect(master);
+  src.start();
+  return true;
+}
+
+// 무기마다 크기 (파일의 최고점은 모두 -1dBFS). 저격총이 가장 크고, 소총과 연사가 겹쳐도 찢어지지 않게 둔다
+const SHOT_GAIN = { rifle: 0.42, pistol: 0.36, sniper: 0.85 };
+const HAND_GAIN = 0.18; // 손 소리는 총소리보다 10dB 쯤 작게
+
 export function unlock() {
   if (!ctx) {
-    ctx = new AudioContext();
+    ctx = new AudioContext({ latencyHint: "interactive" });
     master = ctx.createGain();
-    master.gain.value = 0.5;
+    master.gain.value = 1;
     master.connect(ctx.destination);
     // 1초짜리 흰 잡음. 모든 소리가 이걸 잘라 쓴다.
     noise = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate);
@@ -71,7 +110,7 @@ function click(at, freq, gain = 0.5) {
   burst({ at, type: "bandpass", freq, q: 8, gain, attack: 0.001, decay: 0.025 });
 }
 
-// 총소리의 생김새. 같은 만들기 방식에 크기, 높이, 길이만 다르게 준다. (총마다 확실히 다른 소리는 1단계 뒤에 다시)
+// 파일이 없을 때(불러오기 전)의 총소리. 같은 만들기 방식에 크기, 높이, 길이만 다르다
 const SHOT_VOICE = {
   rifle: { crack: 2500, body: 3000, decay: 0.18, thump: 140, tail: 0.35, gain: 1 },
   pistol: { crack: 3400, body: 4200, decay: 0.1, thump: 190, tail: 0.22, gain: 0.75 },
@@ -81,6 +120,7 @@ const SHOT_VOICE = {
 export const sounds = {
   shot(weaponId = "rifle") {
     if (!ctx) return;
+    if (play(`shot_${weaponId}`, SHOT_GAIN[weaponId] ?? 0.4, 0.035)) return;
     const v = SHOT_VOICE[weaponId] ?? SHOT_VOICE.rifle;
     burst({ type: "highpass", freq: v.crack, gain: 0.6 * v.gain, attack: 0.001, decay: 0.03 }); // 날카로운 '탁'
     burst({ type: "lowpass", freq: v.body, sweepTo: 300, gain: 0.9 * v.gain, attack: 0.002, decay: v.decay }); // 몸통
@@ -90,14 +130,14 @@ export const sounds = {
   // 칼 휘두르기: 바람 가르는 '휙'. 무엇엔가 닿았으면(hitKind) 둔탁한 소리를 더한다.
   swing(hitKind) {
     if (!ctx) return;
-    burst({ type: "bandpass", freq: 900, sweepTo: 3500, q: 1.5, gain: 0.25, attack: 0.04, decay: 0.12 });
+    if (!play("swing_knife", HAND_GAIN * 1.2, 0.05)) burst({ type: "bandpass", freq: 900, sweepTo: 3500, q: 1.5, gain: 0.25, attack: 0.04, decay: 0.12 });
     if (hitKind === "world") click(0.05, 2400, 0.5);
     if (hitKind === "target") thump({ at: 0.05, from: 220, to: 90, gain: 0.5, decay: 0.08 });
   },
   // 칼 찌르기: 휘두르기보다 낮고 짧게 '훅' 내지르는 소리. 닿으면 더 무겁게
   stab(hitKind) {
     if (!ctx) return;
-    burst({ at: 0.08, type: "bandpass", freq: 500, sweepTo: 1600, q: 1.2, gain: 0.3, attack: 0.03, decay: 0.1 });
+    if (!play("stab_knife", HAND_GAIN * 1.3, 0.05)) burst({ at: 0.08, type: "bandpass", freq: 500, sweepTo: 1600, q: 1.2, gain: 0.3, attack: 0.03, decay: 0.1 });
     if (hitKind === "world") click(0.14, 1800, 0.6);
     if (hitKind === "target") thump({ at: 0.14, from: 160, to: 60, gain: 0.7, decay: 0.12 });
   },
@@ -189,9 +229,10 @@ export const sounds = {
     burst({ type: "lowpass", freq: 500 + Math.random() * 250, gain: 0.35, attack: 0.003, decay: 0.07 });
     click(0.01, 900 + Math.random() * 300, 0.12);
   },
-  // 무기 꺼내기: 짧은 쇳소리 둘
-  draw() {
+  // 무기 꺼내기: 무기마다 파일 (수류탄은 아직 짧은 쇳소리 둘, 2-17)
+  draw(weaponId) {
     if (!ctx) return;
+    if (play(`draw_${weaponId}`, HAND_GAIN)) return;
     click(0, 1500, 0.35);
     click(0.08, 2600, 0.3);
   },
@@ -200,37 +241,43 @@ export const sounds = {
     if (!ctx) return;
     click(0, on ? 3000 : 2200, 0.25);
   },
-  dry() {
+  dry(weaponId) {
     if (!ctx) return;
+    if (play(`dry_${weaponId}`, HAND_GAIN)) return;
     click(0, 3200, 0.4);
   },
   // 손 동작 소리: 손 동작이 그 진행도에 닿는 틱에 낸다 (view/viewmodel.js, 진행도는 blender/arms_actions.py)
   // 탄창 빼기: 걸쇠 '딸깍'과 미끄러지는 소리
-  magOut() {
+  magOut(weaponId) {
     if (!ctx) return;
+    if (play(`magout_${weaponId}`, HAND_GAIN)) return;
     click(0, 1800);
     burst({ at: 0.02, type: "bandpass", freq: 2500, sweepTo: 1200, q: 3, gain: 0.15, attack: 0.01, decay: 0.12 });
   },
   // 탄창 끼우기: 두 번의 '철컥'
-  magIn() {
+  magIn(weaponId) {
     if (!ctx) return;
+    if (play(`magin_${weaponId}`, HAND_GAIN)) return;
     click(0, 1400, 0.6);
     click(0.05, 2200, 0.5);
   },
   // 노리쇠(장전 손잡이, 슬라이드)를 당겼다 놓기
-  bolt() {
+  bolt(weaponId) {
     if (!ctx) return;
+    if (play(`bolt_${weaponId}`, HAND_GAIN)) return;
     burst({ type: "bandpass", freq: 1600, sweepTo: 3000, q: 4, gain: 0.25, attack: 0.01, decay: 0.08 });
     click(0.1, 2600, 0.6);
   },
   // 손으로 돌리는 노리쇠 열기와 닫기 (저격총)
-  boltOpen() {
+  boltOpen(weaponId = "sniper") {
     if (!ctx) return;
+    if (play(`boltopen_${weaponId}`, HAND_GAIN)) return;
     click(0, 1300, 0.5);
     burst({ at: 0.03, type: "bandpass", freq: 1400, sweepTo: 2600, q: 4, gain: 0.2, attack: 0.01, decay: 0.07 });
   },
-  boltClose() {
+  boltClose(weaponId = "sniper") {
     if (!ctx) return;
+    if (play(`boltclose_${weaponId}`, HAND_GAIN)) return;
     burst({ type: "bandpass", freq: 2600, sweepTo: 1500, q: 4, gain: 0.2, attack: 0.01, decay: 0.06 });
     click(0.06, 2100, 0.6);
   },

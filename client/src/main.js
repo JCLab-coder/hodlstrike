@@ -35,8 +35,8 @@ import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
 import { createInput } from "./input.js";
-import { sounds, unlock as unlockAudio } from "./audio.js";
-import { aimAngles, createGame, eyePosition, stepGame } from "./sim/game.js";
+import { loadSounds, sounds, unlock as unlockAudio } from "./audio.js";
+import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "./sim/game.js";
 import { flashWhite } from "./sim/grenade.js";
 import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
@@ -174,6 +174,17 @@ const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
   if (locked) unlockAudio();
 });
+// 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
+// 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
+// 판정과 탄은 그대로 그 틱에 sim 이 정한다
+let predictedShot = null;
+input.onFire = () => {
+  if (control.paused || !game.weapon) return;
+  if (wouldShootNow(game, input)) {
+    sounds.shot(game.weapon.id);
+    predictedShot = { tick: game.tick, weapon: game.weapon.id };
+  }
+};
 
 let effects = null;
 let viewmodels = null;
@@ -335,7 +346,8 @@ function handleEvent(ev, tick) {
     case "shot":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       effects.onShot(ev, tick);
-      sounds.shot(ev.weapon);
+      // 누른 순간 이미 낸 첫 발이면 다시 내지 않는다
+      if (!(predictedShot && predictedShot.tick === tick && predictedShot.weapon === ev.weapon)) sounds.shot(ev.weapon);
       hitWorld(ev.hit, tick);
       hitPerson(ev.hit, ev.dir, tick);
       break;
@@ -346,7 +358,7 @@ function handleEvent(ev, tick) {
       hitPerson(ev.hit, ev.dir, tick);
       break;
     case "draw":
-      sounds.draw();
+      sounds.draw(ev.weapon);
       // 무기 칸 안내 (view/slothint.js)
       hud.slotHint.textContent = slotHint(ev.weapon);
       slotHintUntil = tick + ticks(SLOT_HINT_SECONDS);
@@ -386,7 +398,7 @@ function handleEvent(ev, tick) {
       break;
     case "dry":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
-      sounds.dry();
+      sounds.dry(game.weapon.id);
       break;
     case "hit":
       if (ev.part === "head") {
@@ -509,7 +521,8 @@ function runTick() {
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
   const cues = soundCues(vm, game.weapon, tick, viewmodels.anim.sounds);
-  for (const cue of cues) sounds[cue]?.();
+  for (const cue of cues) sounds[cue]?.(game.weapon.id);
+  if (predictedShot && tick >= predictedShot.tick) predictedShot = null;
   // 쏘는 순간 꾸밈 (화면에만): 탄피를 내보내고, 연사가 끝났으면 총구 연기, 탄피를 한 틱 날리고 부딪친 소리
   const eye = eyePosition(player);
   const aim = aimAngles(game);
@@ -600,7 +613,7 @@ function placeView(alpha) {
   updateHud(tickNow);
 }
 
-loadAssets()
+Promise.all([loadAssets(), loadSounds()])
   .then(() => {
     status.textContent = "화면을 클릭하면 시작합니다";
     requestAnimationFrame(frame);

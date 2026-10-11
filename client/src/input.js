@@ -80,6 +80,7 @@ export function createInput(canvas, startYaw, onLockChange) {
     if (state.locked && e.button === 0) {
       state.fire = true;
       state.fireQueued = true; // 한 틱보다 짧은 클릭도 놓치지 않게 다음 틱까지 남겨 둔다
+      state.onFire?.(); // main.js: 첫 발 소리를 누른 순간에 (게임 판정은 그대로 다음 틱)
     }
     if (state.locked && e.button === 2) state.aimQueued = true;
   });

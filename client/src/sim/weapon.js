@@ -78,6 +78,21 @@ export function settlePosture(w, stance, tick = 0) {
   }
 }
 
+// 다음 틱(tick)에 방아쇠를 새로 당기면 총알이 나가는지 (아래 stepWeapon 과 같은 조건, 무기 상태를 읽기만 한다).
+// main.js 가 누른 순간 첫 발 소리를 먼저 내는 데 쓴다 (소리는 화면처럼 sim 을 읽기만 한다, docs/기획서.md '총과 손의 소리').
+// 장전 키를 누르고 있으면 장전이 먼저 시작해 나가지 않는다
+export function wouldShoot(w, tick, reloadHeld = false) {
+  const def = weaponDef(w.id);
+  if (def.kind !== "gun") return false;
+  if (def.semiAuto && w.triggerHeld) return false;
+  if (tick < w.drawEndTick) return false;
+  const refilled = w.reloadEndTick !== null && tick >= w.reloadEndTick;
+  if (w.reloadEndTick !== null && !refilled) return false;
+  const ammo = refilled ? def.magSize : w.ammo;
+  if (reloadHeld && ammo < def.magSize) return false;
+  return tick >= w.nextFireTick && ammo > 0;
+}
+
 // 한 틱 진행. input: { fire, reload, aim }. aim 은 이번 틱에 오른쪽 버튼을 눌렀는지 (확대 켜고 끄기).
 // stance 는 쏘는 사람의 자세 (sim/player.js 의 posture).
 // 이번 틱에 일어난 일 목록을 돌려준다.

@@ -25,7 +25,9 @@
     "recoil": "node recoil.mjs",
     "firstuse": "node firstuse.mjs",
     "scope": "node scope.mjs",
-    "speed": "node speed.mjs"
+    "speed": "node speed.mjs",
+    "sounds": "node soundtap.mjs",
+    "soundformat": "node soundformat.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

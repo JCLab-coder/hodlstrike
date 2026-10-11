@@ -35,6 +35,7 @@ const JOBS = [
   ["처음 꺼내고 쓸 때 멈추지 않음", "node", ["firstuse.mjs"], ".", "live"],
   ["저격총 확대 (실제 오른쪽 클릭)", "node", ["scope.mjs"], ".", "live"],
   ["무기 무게 (실제 키로 달리기)", "node", ["speed.mjs"], ".", "live"],
+  ["총과 손의 소리 (배포 빌드 녹음)", "node", ["soundtap.mjs"], ".", "live"],
 ];
 
 const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));

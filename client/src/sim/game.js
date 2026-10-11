@@ -13,7 +13,7 @@ import { createRecoil, kick, recover } from "./recoil.js";
 import { bodyHeight, createPlayer, eyeHeight, posture, stepPlayer } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
-import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon } from "./weapon.js";
+import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon, wouldShoot } from "./weapon.js";
 
 export function createGame(plan, seed = 1) {
   const spawn = plan.spawns[0];
@@ -140,6 +140,13 @@ export function stepGame(g, input) {
 }
 
 // 실제로 보는 곳이자 쏘는 곳: 마우스로 정한 시점 + 반동 어긋남. 위아래는 고개를 드는 한계 안으로.
+// 다음 틱에 방아쇠를 새로 당기면 총알이 나가는지 (stepGame 을 돌리지 않고 읽기만 한다). 쓰러져 있거나, 같은 틱에 무기를
+// 바꾸는 입력(숫자키, 휠)이 있으면 나가지 않는다고 본다 (그때는 틱에 나간 발의 소리를 그대로 낸다)
+export function wouldShootNow(g, input) {
+  if (g.health.dead || input.slotQueued != null || input.wheelQueued) return false;
+  return wouldShoot(g.weapon, g.tick, !!input.reload);
+}
+
 export function aimAngles(g) {
   const pitch = g.player.pitch + g.recoil.pitch;
   return { yaw: g.player.yaw + g.recoil.yaw, pitch: Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, pitch)) };

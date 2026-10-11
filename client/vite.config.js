@@ -5,4 +5,8 @@ export default defineConfig({
   server: {
     fs: { allow: [".."] },
   },
+  // 소리 파일은 작아도 JS 안에 글자로 넣지 않는다 (따로 받아 풀고, 하네스가 파일마다 크기와 앞 무음을 잰다)
+  build: {
+    assetsInlineLimit: (file) => (file.endsWith(".m4a") ? false : undefined),
+  },
 });
