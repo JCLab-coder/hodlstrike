@@ -32,6 +32,7 @@ const JOBS = [
   ["배포 빌드를 사람처럼 (영상)", "node", ["playlive.mjs", "--modes", "display,60,jitter"], ".", "live"],
   ["조준선 틈 (배포 빌드와 개발 빌드)", "node", ["crosshair.mjs"], ".", "live"],
   ["반동 (배포 빌드와 개발 빌드)", "node", ["recoil.mjs"], ".", "live"],
+  ["처음 꺼내고 쓸 때 멈추지 않음", "node", ["firstuse.mjs"], ".", "live"],
 ];
 
 const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));

@@ -237,19 +237,40 @@ async function loadAssets() {
     viewCamera,
   });
   grenadeViews = createGrenadeViews(scene, thrown);
-  warmUpShaders();
+  warmUpShaders([...fxTex, ...grenadeViews.textures], grenadeViews.warmModels());
+  await warmUpHud();
+}
+
+// 숨겨 둔 화면 글자와 표시(헤드샷, 장전 중, 쓰러짐, 맞은 방향)를 시작 안내가 덮고 있는 동안 한 번 그려 둔다. 처음 머리를 맞혀
+// '헤드샷' 이 처음 나타나는 장에서 그 굵기(800)의 한글 글꼴을 처음 읽고 그리느라 화면이 멈췄다 (2026-10-11, harness/firstuse.mjs:
+// CPU 를 6배 느리게 하면 처음 연사 0.53초에 133ms, 그 장의 스크립트는 17ms 뿐이고 나머지는 배치와 그리기)
+async function warmUpHud() {
+  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow].filter((e) => e?.hidden);
+  for (const e of els) e.hidden = false;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (const e of els) e.hidden = true;
 }
 
 // 셰이더를 미리 만든다: 처음 쓰는 효과(핏자국, 불꽃 등)를 게임 중에 처음 그리면 그 장에서 셰이더를 만드느라 멈춘다
 // (2026-10-10 이 맥의 실제 크롬에서 첫 연사에 한 장 176ms. harness/perf.mjs 가 연사하는 동안 셰이더 프로그램이 19 → 21 로
-// 느는 것으로 찾았다). 숨겨 둔 것도 잠깐 보이게 하고 두 장면을 미리 만든 뒤 처음대로 둔다. 그리지는 않는다.
-function warmUpShaders() {
+// 느는 것으로 찾았다). 숨겨 둔 것도 잠깐 보이게 하고 두 장면을 미리 만든 뒤 처음대로 둔다.
+// 텍스처도 모두 올린다: renderer.compile 은 텍스처를 올리지 않아, 총구 불꽃 그림 넷(쏠 때마다 하나를 고른다), 연기, 연막,
+// 들지 않은 무기의 텍스처가 처음 그려지는 장에서 올라갔다 (2026-10-11 harness/firstuse.mjs). fxTex 는 장면에 아직 붙지 않은
+// 효과 그림까지 담은 목록이다. 그리고 시작 안내가 덮고 있는 동안 숨긴 것까지 모두 보이게 한 두 장면을 한 번 그려 둔다.
+function warmUpShaders(fxTex = [], extra = []) {
+  for (const o of extra) scene.add(o);
   const hidden = [];
+  // 시야 밖이라 건너뛰는 물체(들지 않은 무기의 부품 등)도 그리게 한다. 건너뛰면 무기를 처음 꺼낼 때 모양 버퍼가 올라갔다
+  const culled = [];
   for (const root of [scene, viewScene]) {
     root.traverse((o) => {
       if (!o.visible) {
         hidden.push(o);
         o.visible = true;
+      }
+      if (o.frustumCulled) {
+        culled.push(o);
+        o.frustumCulled = false;
       }
     });
   }
@@ -263,8 +284,29 @@ function warmUpShaders() {
   });
   renderer.compile(scene, camera);
   renderer.compile(viewScene, viewCamera);
+  const seen = new Set();
+  const upload = (t) => {
+    if (!t?.isTexture || seen.has(t)) return;
+    seen.add(t);
+    renderer.initTexture(t);
+  };
+  for (const root of [scene, viewScene])
+    root.traverse((o) => {
+      for (const m of [o.material].flat().filter(Boolean)) {
+        for (const v of Object.values(m)) upload(v);
+        for (const u of Object.values(m.uniforms ?? {})) upload(u?.value);
+      }
+    });
+  fxTex.forEach(upload);
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.clearDepth();
+  renderer.render(viewScene, viewCamera);
+  renderer.clear();
   for (const o of emptied) o.count = 0;
   for (const o of hidden) o.visible = false;
+  for (const o of culled) o.frustumCulled = true;
+  for (const o of extra) scene.remove(o);
 }
 
 // 탄이 벽, 바닥, 상자, 문에 맞았다: 구멍과 튀는 것(view/impacts.js), 재질마다 맞은 소리 (멀수록 작게)
@@ -491,6 +533,23 @@ function frame(nowMs) {
   requestAnimationFrame(frame);
 }
 
+// 장면의 텍스처와 그래픽 카드에 올렸는지 (하네스가 처음 쓸 때 올라가는 텍스처를 찾는다, harness/firstuse.mjs)
+function listTextures(r, scenes) {
+  const out = new Map();
+  const slots = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "alphaMap", "emissiveMap", "bumpMap"];
+  for (const sc of scenes)
+    sc.traverse((o) => {
+      for (const m of [o.material].flat().filter(Boolean))
+        for (const k of slots) {
+          const t = m[k];
+          if (!t || out.has(t.uuid)) continue;
+          const src = t.image?.currentSrc || t.image?.src || "";
+          out.set(t.uuid, { name: t.name || src.split("/").pop().split("?")[0] || t.image?.constructor?.name || "?", owner: o.name || o.type, material: m.name || m.type, slot: k, uploaded: !!r.properties.get(t).__webglTexture, visible: o.visible });
+        }
+    });
+  return [...out.values()];
+}
+
 // 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
 // 하네스도 이것을 불러 그리지 않고 화면 한 장마다의 자리를 잰다 (harness/kick.mjs).
 function placeView(alpha) {
@@ -529,7 +588,7 @@ loadAssets()
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
       );
     }
   })

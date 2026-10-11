@@ -24,13 +24,14 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo, textureList }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
   const frameLog = []; // recordFrames 가 적는 화면 한 장마다의 손과 총
+  const firstLog = []; // watchFirsts 가 적는 화면 한 장마다 처음 생기는 것
   let maskSaved = null; // maskWorld 가 숨기기 전의 것
 
   control.beforeTick = (tick) => {
@@ -262,6 +263,27 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 실제 시계로 그리는 화면 한 장마다 그린 손과 총의 자리를 적는다 (harness/livefire.mjs). on 이 거짓이면 끄고 적은 것을 돌려준다.
     // 장마다: 실제 시각(ms), 틱, 두 틱 사이 alpha, 무기, 탄, 동작 이름과 진행도, 섞는 몫, 앞 동작, 손 파일 동작들의 무게 합,
     // 손과 총의 점(1인칭 카메라 좌표와 화면 자리), 총의 방향. 무게 합이 1 보다 작으면 모자란 몫을 뼈대의 쉬는 자세가 채운다.
+    // 장마다 처음 생기는 것을 가볍게 적는다 (harness/firstuse.mjs): 쓴 셰이더 프로그램, 텍스처, 모양 버퍼, 그리기 호출, 총구 불꽃,
+    // 탄피, 연기, 구멍, 핏자국, 튀는 것의 수, 소리와 일의 수. 그리기 직전에 적으므로 한 장의 값은 그 앞 장까지 그린 결과다
+    // 장면의 텍스처마다 이름, 쓰는 물체와 재질, 그래픽 카드에 올렸는지 (main.js 의 listTextures)
+    textures() {
+      return textureList();
+    },
+
+    watchFirsts(on = true) {
+      if (!on) {
+        control.onFrame = null;
+        return { frames: firstLog.splice(0), sounds: soundLog.slice(), events: log.map((e) => ({ tick: e.tick, type: e.type, weapon: e.weapon })) };
+      }
+      firstLog.length = 0;
+      control.onFrame = (now) => {
+        const r = renderInfo();
+        const fx = shotfx();
+        firstLog.push({ now: +now.toFixed(2), tick: game.tick, programs: r.programs, textures: r.textures, geometries: r.geometries, calls: r.calls, flash: !!fx.flash, shells: fx.shells, puffs: fx.puffs, holes: fx.holes, stains: fx.stains, particles: fx.particles, sounds: soundLog.length, events: log.length });
+      };
+      return true;
+    },
+
     recordFrames(on = true) {
       if (!on) {
         control.onFrame = null;

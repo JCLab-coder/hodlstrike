@@ -22,7 +22,8 @@
     "playlive": "node playlive.mjs",
     "finish": "node finish.mjs",
     "crosshair": "node crosshair.mjs",
-    "recoil": "node recoil.mjs"
+    "recoil": "node recoil.mjs",
+    "firstuse": "node firstuse.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

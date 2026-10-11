@@ -56,6 +56,10 @@ export function createGrenadeViews(scene, models) {
   }
 
   return {
+    // 쓰기 전에는 장면에 붙지 않는 그림과 날아가는 수류탄 모양 (불러올 때 미리 올리고 그린다, main.js 의 warmUpShaders)
+    textures: [smokeTex, fireTex, whiteTex],
+    warmModels: () => Object.keys(models).map(cloneModel),
+
     // sim 이 낸 'burst' 일: 폭발이면 불덩이, 섬광이면 흰 번쩍임
     onBurst(ev, tick) {
       if (ev.weapon === "smoke") return;

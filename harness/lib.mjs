@@ -37,10 +37,11 @@ function ping(url) {
 
 // 개발 서버를 띄운다. HARNESS_URL 을 주면 이미 떠 있는 서버를 쓴다.
 // 스크립트마다 다른 포트를 써서 둘이 함께 돌아도 부딪히지 않게 한다.
-export async function startServer(port) {
+// clientDir 를 주면 그 폴더의 client 로 띄운다 (고치기 전 판을 같은 검사로 돌릴 때)
+export async function startServer(port, clientDir = CLIENT) {
   if (process.env.HARNESS_URL) return { url: process.env.HARNESS_URL, stop() {} };
-  const proc = spawn(process.execPath, [VITE, "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
-    cwd: CLIENT,
+  const proc = spawn(process.execPath, [join(clientDir, "node_modules", "vite", "bin", "vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: clientDir,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
