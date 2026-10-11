@@ -2,7 +2,7 @@
 // 차례로 돌리고 걸린 시간과 결과를 표로 낸다. 하나라도 실패하면 종료 코드 1. 모두 30분쯤 걸리고, 마지막 perf 는 이 맥의
 // 실제 크롬 창을 하나 띄운다 (그래픽 카드로 프레임을 잰다).
 //   cd harness && npm run finish
-//   cd harness && npm run finish -- --skip perf     # 창을 띄울 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+//   cd harness && npm run finish -- --skip perf,live   # 창을 띄울 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
 
 import { spawnSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -27,6 +27,9 @@ const JOBS = [
   ["탄착군", "node", ["spray.mjs"]],
   ["한 판 플레이", "node", ["playthrough.mjs"]],
   ["실제 크롬 프레임과 첫 로딩", "node", ["perf.mjs"], ".", "perf"],
+  // 화면 없는 실제 크롬(그래픽 카드)과 실제 시계로 (docs/하네스.md 19, 20장). 화면 있는 창으로 보려면 따로 --headed 를 주고 돌린다
+  ["실제 시계로 그린 화면의 손과 총", "node", ["livefire.mjs"], ".", "live"],
+  ["배포 빌드를 사람처럼 (영상)", "node", ["playlive.mjs", "--modes", "display,60,jitter"], ".", "live"],
 ];
 
 const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));

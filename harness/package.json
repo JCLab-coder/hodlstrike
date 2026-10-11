@@ -19,6 +19,8 @@
     "soldiers": "node soldiers.mjs",
     "motion": "node soldiermotion.mjs",
     "perf": "node perf.mjs",
+    "livefire": "node livefire.mjs",
+    "playlive": "node playlive.mjs",
     "finish": "node finish.mjs"
   },
   "devDependencies": {

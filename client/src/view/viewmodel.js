@@ -132,18 +132,26 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
       }
     });
     const mixer = new THREE.AnimationMixer(hands);
+    // 동작마다 틀(AnimationAction)을 둘씩 둔다: actions 는 지금 동작, prevActions 는 섞어 넘어가는 앞 동작.
+    // 연사로 쏘기를 처음부터 다시 틀 때처럼 앞 동작과 지금 동작이 같은 이름이면, 틀 하나에 무게를 두 번 쓰게 되어 뒤의 것만 남고
+    // 무게 합이 1 보다 작아진다. 모자란 몫은 three.js 가 뼈대의 쉬는 자세로 채워 총이 카메라 앞으로 튀어나오고 왼손이 들렸다
+    // (2026-10-11, harness/livefire.mjs). 같은 클립을 복제해 따로 튼다.
     const actions = {};
-    for (const clip of arms.animations) {
-      const [name, wid] = clip.name.split("_");
-      if (wid !== id) continue;
-      const action = mixer.clipAction(clip);
+    const prevActions = {};
+    const prepare = (action) => {
       action.play();
       action.timeScale = 0;
       action.setEffectiveWeight(0);
-      actions[name] = action;
+      return action;
+    };
+    for (const clip of arms.animations) {
+      const [name, wid] = clip.name.split("_");
+      if (wid !== id) continue;
+      actions[name] = prepare(mixer.clipAction(clip));
+      prevActions[name] = prepare(mixer.clipAction(clip.clone()));
     }
     if (!actions.hold) throw new Error(`손 파일에 hold_${id} 자세가 없다`);
-    views[id] = { view, hands, item, bones, fixM, fixInv, parts, mixer, actions, root: item.getObjectByName(rootNames[id]), shown: null };
+    views[id] = { view, hands, item, bones, fixM, fixInv, parts, mixer, actions, prevActions, root: item.getObjectByName(rootNames[id]), shown: null };
     viewScene.add(view);
   }
 
@@ -154,14 +162,14 @@ export function createViewmodels(viewScene, arms, guns, rootNames) {
   const scl = new THREE.Vector3();
 
   function pose(v, a) {
-    for (const act of Object.values(v.actions)) act.setEffectiveWeight(0);
-    const put = (name, progress, weight) => {
-      const act = v.actions[name] ?? v.actions.hold;
+    for (const act of [...Object.values(v.actions), ...Object.values(v.prevActions)]) act.setEffectiveWeight(0);
+    const put = (set, name, progress, weight) => {
+      const act = set[name] ?? set.hold;
       act.setEffectiveWeight(weight);
       act.time = progress * act.getClip().duration;
     };
-    put(a.cur.name, a.cur.progress, a.weight);
-    if (a.prev) put(a.prev.name, a.prev.progress, 1 - a.weight);
+    put(v.actions, a.cur.name, a.cur.progress, a.weight);
+    if (a.prev) put(v.prevActions, a.prev.name, a.prev.progress, 1 - a.weight);
     v.mixer.update(0);
     v.view.updateMatrixWorld(true);
     // 무기: w_root 의 (view 기준) 행렬에서 축 맞춤을 빼고, 크기는 숨김 표시로만 쓴다

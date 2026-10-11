@@ -75,6 +75,52 @@ export async function launch() {
   return { browser, page, consoleErrors };
 }
 
+// 실제 시계로 사람처럼 쓰는 검사(livefire, playlive)의 크롬. 기본은 화면 없는 크롬이다 (그래픽 카드로 그리고 초당 60장쯤 그린다).
+// --headed 를 주면 화면 있는 창으로 띄운다 (따로 부르는 선택, 하네스.md 20장).
+export const HEADED = process.argv.includes("--headed");
+export function launchLive(headed = HEADED) {
+  return chromium.launch({
+    channel: "chrome",
+    headless: !headed,
+    args: ["--ignore-gpu-blocklist", ...(headed ? [`--window-size=${VIEWPORT.width},${VIEWPORT.height + 120}`] : [])],
+  });
+}
+
+// 페이지가 그래픽 카드로 그리는지. 소프트웨어 렌더러면 실제 그리기가 아니므로 검사를 멈춘다.
+export async function liveGpu(page) {
+  const name = await page.evaluate(() => {
+    const gl = document.createElement("canvas").getContext("webgl2");
+    const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+    return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : "?";
+  });
+  if (/swiftshader|llvmpipe|software|\?/i.test(name)) throw new Error(`그래픽 카드로 그리지 않는다: ${name}`);
+  return name;
+}
+
+// 화면 없는 크롬은 requestPointerLock 을 WrongDocumentError 로 거절한다 (입력을 받는 창이 없다). 게임 코드는 그대로 두고,
+// 페이지가 열리기 전에 이 함수를 넣어 Pointer Lock API 자리를 하네스가 대신한다. 잠그라 하면 잠긴 것으로 하고 pointerlockchange 를
+// 보내며, Esc 를 누르거나 exitPointerLock 을 부르면 푼다. 마우스 움직임은 크롬 안으로 넣는 진짜 mousemove 의 movementX 를 게임이
+// 그대로 읽는다. 못 재는 것은 하네스.md 20장 '화면 없는 크롬으로 못 재는 것'.
+export function pointerLockStandIn() {
+  let locked = null;
+  const tell = (type) => queueMicrotask(() => document.dispatchEvent(new Event(type)));
+  Object.defineProperty(Document.prototype, "pointerLockElement", { configurable: true, get: () => locked });
+  Element.prototype.requestPointerLock = function () {
+    if (locked !== this) {
+      locked = this;
+      tell("pointerlockchange");
+    }
+    return Promise.resolve();
+  };
+  Document.prototype.exitPointerLock = function () {
+    if (locked) {
+      locked = null;
+      tell("pointerlockchange");
+    }
+  };
+  document.addEventListener("keydown", (e) => e.code === "Escape" && document.exitPointerLock(), true);
+}
+
 // 하네스 통로를 열고 게임 시계를 멈춘다
 export async function openHarness(page, url) {
   await page.goto(`${url}?harness=1`);
