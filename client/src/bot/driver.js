@@ -10,6 +10,7 @@ const SLOTS = { 1: "Digit1", 2: "Digit2", 3: "Digit3", 4: "Digit4" };
 export function createDriver(sink) {
   const held = {};
   let firing = false;
+  let alting = false;
   return {
     apply(intent) {
       for (const [name, code] of Object.entries(CODES)) {
@@ -27,6 +28,11 @@ export function createDriver(sink) {
       if (intent.fire !== firing) {
         sink.button(0, intent.fire);
         firing = intent.fire;
+      }
+      // 오른쪽 단추 (칼 찌르기, 조준경)
+      if (!!intent.alt !== alting) {
+        sink.button(2, !!intent.alt);
+        alting = !!intent.alt;
       }
     },
     held: () => ({ ...held, fire: firing }),

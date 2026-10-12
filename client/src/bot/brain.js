@@ -1,5 +1,7 @@
 // 플레이 프로그램의 판단: 매 틱 본 것(observe.js)으로 무엇을 누를지 정한다 (키와 마우스, driver.js 가 이벤트로 낸다).
-// 목표: goto(어디로 가라), tour(맵의 구역을 모두 돌아라), wander(아무 데나 돌아다녀라), hunt(돌아다니며 보이는 적을 쏴라).
+// 목표: goto(어디로 가라), tour(맵의 구역을 모두 돌아라), wander(아무 데나 돌아다녀라), hunt(돌아다니며 보이는 적을 쏴라),
+// hunt:head(머리를 겨눠 쏴라), knife(칼을 들고 보이는 적에게 다가가 베고 찌른다). 뒤의 둘은 소리 장면을 녹음하려고 더했다
+// (harness/soundscene.mjs).
 // 같은 시드, 같은 본 것이면 늘 같은 판단 (난수는 씨앗을 정한 mulberry32). 6장 봇은 보기와 하기 통로는 그대로 두고 이 판단만
 // 바꿔 얹는다. 목표와 까닭은 docs/기획서.md '2-1 더함. 클로드 한 판'.
 
@@ -19,6 +21,9 @@ export const BRAIN = {
   giveUp: 3, // 같은 목표에서 이만큼 막히면 다른 목표로
   throwFrom: 8, // hunt: 처음 본 적이 이보다 멀면 먼저 세열 수류탄을 한 번 던진다 (기록 그림에 수류탄 자리가 남는다)
   throwWithinDeg: 2, // 던질 때 시점이 이 안이면 던진다
+  knifeFrom: 1.0, // knife: 적의 몸까지 수평 거리가 이보다 멀면 다가간다 (칼끝 1.6m, 찌르기 1.4m 는 눈에서)
+  knifeTurnDeg: 20, // knife: 이보다 덜 돌았으면 다가가면서 돈다
+  knifeEvery: 50, // knife: 이만큼의 틱마다 한 번, 베기와 찌르기를 번갈아 (찌르기 1.0초 간격보다 조금 덜)
 };
 
 const TICKS = 60;
@@ -39,7 +44,8 @@ function mulberry32(seed) {
 export function parseGoal(text) {
   const [kind, arg] = String(text).split(":");
   if (kind === "goto") return { kind, to: arg.split(",").map(Number) };
-  if (["tour", "wander", "hunt"].includes(kind)) return { kind };
+  if (kind === "hunt" && arg === "head") return { kind, head: true };
+  if (["tour", "wander", "hunt", "knife"].includes(kind) && !arg) return { kind };
   throw new Error(`모르는 목표: ${text}`);
 }
 
@@ -47,7 +53,7 @@ export function createBrain({ plan, goal, seed = 1 }) {
   const nav = markReach(createNav(plan), plan.spawns[0].at);
   const g = typeof goal === "string" ? parseGoal(goal) : goal;
   const rng = mulberry32(seed);
-  const b = { nav, rng, goal: g, thrown: false, throwing: false, queue: [], target: null, path: null, pi: 0, anchor: null, stuckCount: 0, unstick: 0, sidestep: 0, burst: 0, kills: new Set(), total: plan.targets.length, done: false, engaged: null, visits: [] };
+  const b = { nav, rng, goal: g, melee: 0, stabNext: false, thrown: false, throwing: false, queue: [], target: null, path: null, pi: 0, anchor: null, stuckCount: 0, unstick: 0, sidestep: 0, burst: 0, kills: new Set(), total: plan.targets.length, done: false, engaged: null, visits: [] };
   b.queue = goalQueue(b, plan);
   return b;
 }
@@ -68,14 +74,14 @@ function areaQueue(b, plan) {
 
 function goalQueue(b, plan) {
   if (b.goal.kind === "goto") return [{ name: "goto", at: b.goal.to }];
-  if (b.goal.kind === "tour" || b.goal.kind === "hunt") return areaQueue(b, plan);
+  if (["tour", "hunt", "knife"].includes(b.goal.kind)) return areaQueue(b, plan);
   return [];
 }
 
 function nextTarget(b) {
   if (!b.queue.length) {
     if (b.goal.kind === "wander") b.queue.push({ name: "wander", at: randomReachable(b.nav, b.rng) });
-    else if (b.goal.kind === "hunt" && !b.done) b.queue = areaQueue(b, b.nav.plan); // 다 못 쓰러뜨렸으면 다시 돈다
+    else if ((b.goal.kind === "hunt" || b.goal.kind === "knife") && !b.done) b.queue = areaQueue(b, b.nav.plan); // 다 못 쓰러뜨렸으면 다시 돈다
     else {
       b.done = true;
       return null;
@@ -94,28 +100,42 @@ function lookToward(cur, want, share, maxDeg) {
 
 const angleTo = (eye, p) => ({ yaw: Math.atan2(-(p[0] - eye[0]), p[1] - eye[1]), pitch: Math.atan2(p[2] - eye[2], Math.hypot(p[0] - eye[0], p[1] - eye[1])) });
 
-// 한 틱의 판단. 돌려주는 것: { keys: { forward, back, left, right, walk, jump, crouch, reload }, dx, dy, fire, slot, aimAt }
+// 한 틱의 판단. 돌려주는 것: { keys: { forward, back, left, right, walk, jump, crouch, reload }, dx, dy, fire, alt, slot, aimAt }
 export function think(b, obs) {
   const keys = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, reload: false };
-  const out = { keys, dx: 0, dy: 0, fire: false, slot: null, aimAt: null };
+  const out = { keys, dx: 0, dy: 0, fire: false, alt: false, slot: null, aimAt: null };
   if (obs.self.dead) {
     b.path = null;
     b.anchor = null;
     return out;
   }
   const w = obs.weapon;
-  if (w.kind !== "gun") out.slot = 1; // 총을 든다
+  const knife = b.goal.kind === "knife";
+  if (knife ? w.id !== "knife" : w.kind !== "gun") out.slot = knife ? 3 : 1; // 총을 든다 (knife 는 칼)
   if (w.kind === "gun" && w.ammo === 0 && !w.reloading) keys.reload = true;
 
-  // 1) 보이는 적: 가장 가까운 것을 겨눠 쏜다 (멈춰서)
-  if ((b.goal.kind === "hunt" || b.goal.kind === "tour") && obs.enemies.length) {
+  // 1) 보이는 적: 가장 가까운 것을 겨눠 쏜다 (멈춰서). knife 는 다가가 베고 찌른다
+  if ((b.goal.kind === "hunt" || b.goal.kind === "tour" || knife) && obs.enemies.length) {
     const e = obs.enemies.reduce((a, c) => (c.dist < a.dist ? c : a));
     b.engaged = e.id;
-    const want = angleTo(obs.self.eye, e.point);
+    const want = angleTo(obs.self.eye, b.goal.head && e.head ? e.head : e.point);
     const cur = { yaw: obs.self.aimYaw, pitch: obs.self.aimPitch };
     Object.assign(out, lookToward(cur, want, BRAIN.aimShare, BRAIN.aimTurnDeg));
     const err = Math.hypot(wrap(want.yaw - cur.yaw), want.pitch - cur.pitch);
     out.aimAt = e.id;
+    if (knife) {
+      const flat = Math.hypot(e.point[0] - obs.self.eye[0], e.point[1] - obs.self.eye[1]);
+      if (flat > BRAIN.knifeFrom) keys.forward = Math.abs(wrap(want.yaw - cur.yaw)) < deg(BRAIN.knifeTurnDeg);
+      else if (w.id === "knife" && w.ready && err < deg(BRAIN.knifeTurnDeg)) {
+        b.melee = (b.melee + 1) % BRAIN.knifeEvery;
+        if (b.melee === 1) {
+          b.stabNext = !b.stabNext;
+          out[b.stabNext ? "alt" : "fire"] = true;
+        }
+      }
+      b.anchor = null;
+      return out;
+    }
     if (b.goal.kind === "hunt" && !b.thrown && e.dist >= BRAIN.throwFrom) b.throwing = true;
     if (b.throwing) {
       // 4번 칸(첫 것은 세열 수류탄)을 들고, 겨눈 쪽으로 한 번 던진다 (던지는 각은 sim 이 조준보다 위로 올린다)

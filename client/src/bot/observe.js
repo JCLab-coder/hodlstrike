@@ -38,7 +38,7 @@ export function observe(g) {
     if (cos < Math.cos((SIGHT.halfDeg * Math.PI) / 180)) continue;
     if (!lineClear(g.boxes, eye, point)) continue;
     if (smokeBlocks(g.smokes, g.tick, eye, point)) continue;
-    enemies.push({ id: t.id, point, dist });
+    enemies.push({ id: t.id, point, head: aimPoint(t, "head", 0, eye), dist });
   }
   const w = g.weapon;
   return {

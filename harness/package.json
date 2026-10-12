@@ -30,7 +30,8 @@
     "speed": "node speed.mjs",
     "sounds": "node soundtap.mjs",
     "soundformat": "node soundformat.mjs",
-    "soundworld": "node soundworld.mjs"
+    "soundworld": "node soundworld.mjs",
+    "soundscene": "node soundscene.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

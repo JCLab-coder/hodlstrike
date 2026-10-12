@@ -40,6 +40,8 @@ export function createSession({ game, plan, goal, seed, sink }) {
             log.kills = [...brain.kills];
             if (brain.goal.kind === "hunt" && brain.kills.size >= brain.total) brain.done = true;
           }
+        } else if (ev.type === "swing" || ev.type === "stab") {
+          log.events.push({ tick, type: ev.type, hit: ev.hit?.kind ?? null });
         } else if (["burst", "throw", "playerHit", "playerDown", "playerRespawn"].includes(ev.type)) {
           log.events.push({ tick, type: ev.type, at: ev.at?.map(r4) ?? null, weapon: ev.weapon ?? null });
         }

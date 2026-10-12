@@ -18,7 +18,7 @@ import { join, resolve } from "node:path";
 
 import { build, serveStatic } from "./playlive.mjs";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
-import { measure, onsetOf, similarity, differ, wav } from "./soundlib.mjs";
+import { lineShare, measure, onsetOf, similarity, differ, wav } from "./soundlib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -90,12 +90,19 @@ export function audioTap(opts = {}) {
     connect.call(this, bus, ...rest);
     return dest;
   };
-  // 시작된 소리 원천 (무엇이 소리를 냈는지 가리려고): 버퍼(길이, 채널 수)와 발진기, 그때의 이름
+  // 시작된 소리 원천 (무엇이 소리를 냈는지 가리려고): 버퍼(길이, 채널 수)와 발진기, 그때의 이름.
+  // made: 그 자리에서 만든 소리 (발진기, 또는 파일을 풀어 얻지 않은 버퍼. 풀어 얻은 버퍼는 decodeAudioData 에서 적어 둔다)
   tap.starts = [];
+  const decoded = new WeakSet();
+  const decode = BaseAudioContext.prototype.decodeAudioData;
+  BaseAudioContext.prototype.decodeAudioData = function (...a) {
+    return decode.apply(this, a).then((b) => (decoded.add(b), b));
+  };
   for (const C of [AudioBufferSourceNode, OscillatorNode]) {
     const start = C.prototype.start;
     C.prototype.start = function (...a) {
-      tap.starts.push({ label: tap.label, kind: this.buffer ? `버퍼 ${this.buffer.duration.toFixed(3)}s` : `발진기 ${this.type}`, t: performance.now() });
+      const made = this instanceof OscillatorNode || !decoded.has(this.buffer);
+      tap.starts.push({ label: tap.label, kind: this.buffer ? `버퍼 ${this.buffer.duration.toFixed(3)}s` : `발진기 ${this.type}`, freq: this.frequency?.value, made, t: performance.now() });
       return start.apply(this, a);
     };
   }
@@ -150,7 +157,9 @@ async function play(page) {
   for (let n = 0; n < 3; n++) await click("저격총 남은 탄 비우기", 1650);
   await sleep(600);
   await click("저격총 빈 방아쇠", 900);
-  await press("저격총 장전", "KeyR", 3500);
+  // 장전의 마지막 소리(노리쇠 닫기)가 누른 뒤 3.55초쯤에 난다. 녹음으로 바꾼 무거운 노리쇠 소리는 0.4초 울려, 3.5초 뒤에 칼을
+  // 꺼내면 그 소리가 칼 꺼내기 토막에 섞였다 (2026-10-12)
+  await press("저격총 장전", "KeyR", 4200);
   // 칼: 꺼내기, 휘두르기, 찌르기
   await press("칼 꺼내기", "Digit3", 1000);
   await click("칼 휘두르기", 900);
@@ -271,6 +280,9 @@ function analyse(rec, seg) {
   const latency = rec.perfOf(rec.t0 + on / rate) - seg.pressT;
   const clip = x.subarray(on, seg.to);
   const r = { ...seg, onset: on, latencyMs: +latency.toFixed(1), ...measure(clip, rate, seg.kind === "shot" ? "shot" : "span") };
+  const ls = lineShare(clip.subarray(0, Math.round(r.length * rate)), rate);
+  r.lineShare = ls.share;
+  r.lines = ls.lines;
   if (seg.kind === "burst") {
     // 연사: 첫 발부터 0.1초마다 그 둘레 ±25ms 에서 시작한 곳을 찾아 발마다 처음 0.1초 파형
     const shots = [];
@@ -336,6 +348,7 @@ export function readSoundTargets() {
     latency: num("내 총소리 늦음"),
     budgetKB: num("소리 파일 전체"),
     leadMs: num("풀었을 때 앞 무음"),
+    lineShare: num("줄 음 몫") / 100,
   };
 }
 
@@ -410,6 +423,18 @@ export function judge(r, T) {
   const shots = r.segs.filter((s) => !s.silent && (s.kind === "shot" || s.kind === "burst") && /한 발|연사/.test(s.name));
   const late = shots.reduce((a, b) => (b.latencyMs > a.latencyMs ? b : a), { latencyMs: 0 });
   add(`내 총소리 늦음 ${T.latency}ms 안 (한 발, 연사 첫 발 ${shots.length}개)`, shots.length >= 10 && late.latencyMs <= T.latency, `가장 늦은 ${late.latencyMs}ms (${late.name}), 가운데값 ${shots.map((s) => s.latencyMs).sort((a, b) => a - b)[Math.floor(shots.length / 2)]}ms`);
+  // 줄 음 몫 (soundlib.mjs 의 lineShare): 녹음한 손 소리(꺼내기, 빈 방아쇠, 장전), 그리고 배포 빌드의 소리 파일 모두
+  const hands = r.segs.filter((s) => !s.silent && /꺼내기|빈 방아쇠|장전/.test(s.name) && !/다시 꺼내기/.test(s.name) && s.lineShare !== undefined);
+  const handOver = hands.filter((s) => s.lineShare >= T.lineShare);
+  add(`녹음한 손 소리 줄 음 몫 ${T.lineShare * 100}% 아래 (${hands.length}개)`, hands.length >= 11 && !handOver.length, handOver.length ? handOver.map((s) => `${s.name} ${(s.lineShare * 100).toFixed(1)}% (${s.lines.join(", ")}Hz)`).join(", ") : `가장 큰 ${Math.max(...hands.map((s) => s.lineShare * 100)).toFixed(1)}%`);
+  const lined = r.files.list.filter((f) => f.lineShare !== undefined);
+  const base = (f) => f.file.split("/").at(-1).replace(/-[\w-]+\.\w+$/, "");
+  const handFiles = lined.filter((f) => /^(draw|dry|magout|magin|bolt|boltopen|boltclose)_/.test(base(f)));
+  for (const [label, set] of [["손 소리 파일 (꺼내기, 탄창 빼기와 끼우기, 노리쇠, 빈 방아쇠)", handFiles], ["소리 파일 모두", lined]]) {
+    const over = set.filter((f) => f.lineShare >= T.lineShare);
+    const top = set.reduce((a, b) => (b.lineShare > a.lineShare ? b : a), { lineShare: 0, file: "-" });
+    add(`${label} 줄 음 몫 ${T.lineShare * 100}% 아래 (${set.length}개)`, set.length > 0 && !over.length, over.length ? `${over.length}개: ${over.map((f) => `${base(f)} ${(f.lineShare * 100).toFixed(1)}% (${f.lines.join(", ")}Hz)`).join(", ")}` : `가장 큰 ${(top.lineShare * 100).toFixed(1)}% (${base(top)})`);
+  }
   add(`소리 파일 전체 ${T.budgetKB}KB 안`, r.files.totalKB <= T.budgetKB, `${r.files.totalKB}KB (${r.files.list.length}개)`);
   if (r.files.list.length) {
     const lead = r.files.list.reduce((a, b) => (b.leadMs > a.leadMs ? b : a));
@@ -471,6 +496,12 @@ export async function record(clientDir, label, out) {
     const files = await filesOf(page, dist);
     // 소리 파일의 총소리 변주마다 잰다 (ffmpeg 로 풀어 soundlib 로, 녹음과 같은 셈)
     const variants = {};
+    for (const f of files.list) {
+      const pcm = spawnSync("ffmpeg", ["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+      const ls = lineShare(new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4), 48000);
+      f.lineShare = ls.share;
+      f.lines = ls.lines;
+    }
     for (const f of files.list) {
       const m = /shot_(\w+?)_(\d+)-/.exec(f.file);
       if (!m) continue;
