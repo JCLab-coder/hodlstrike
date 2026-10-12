@@ -76,6 +76,10 @@
     { "id": "crate_08", "at": [18.4, 12.2], "size": 1.2, "yaw": 0 }
   ],
   "crateNote": "size 는 한 변 길이. 0.8m 상자는 점프로 올라설 수 있는 높이, 1.2m 상자는 몸을 숨기는 높이로 쓴다. z 가 없으면 바닥(0)에 놓는다. material 이 없으면 나무 상자, metal 이면 쇠 상자다.",
+  "canopies": [
+    { "id": "canopy_north", "rect": [0, 17.2, 3.2, 20], "z": 2.6, "thickness": 0.12, "material": "metal", "note": "북쪽 길 서쪽 끝의 쇠 차양 (북쪽 담과 서쪽 담에 붙어 있다). 2-17 소리 검사의 지붕 아래 자리로 시험 맵에만 더했다" }
+  ],
+  "canopyNote": "차양: rect 는 [서, 남, 동, 북], z 는 판 아래 높이, thickness 는 판 두께 (m). 충돌 상자(client/src/sim/collision.js)와 맵 그림(blender/build_map_block.py)이 같은 값을 읽는다.",
 
   "spawns": [
     { "id": "spawn_player", "name": "시작 위치", "at": [2.0, 1.5], "yaw": 0 }

@@ -21,7 +21,16 @@
     "perf": "node perf.mjs",
     "livefire": "node livefire.mjs",
     "playlive": "node playlive.mjs",
-    "finish": "node finish.mjs"
+    "autoplay": "node autoplay.mjs",
+    "finish": "node finish.mjs",
+    "crosshair": "node crosshair.mjs",
+    "recoil": "node recoil.mjs",
+    "firstuse": "node firstuse.mjs",
+    "scope": "node scope.mjs",
+    "speed": "node speed.mjs",
+    "sounds": "node soundtap.mjs",
+    "soundformat": "node soundformat.mjs",
+    "soundworld": "node soundworld.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

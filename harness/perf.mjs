@@ -1,12 +1,14 @@
-// 이 맥의 실제 크롬을 그래픽 카드로 켜서(화면 있는 창) 프레임과 첫 로딩을 잰다. 화면 없는 크롬(SwiftShader, 소프트웨어
-// 렌더러)은 그리는 양만 재고 프레임은 재지 못한다. 편을 마무리할 때 돌린다 (창이 하나 뜬다. 그동안 다른 창을 덮지 않는다).
+// 이 맥의 실제 크롬을 그래픽 카드로 켜서 프레임과 첫 로딩을 잰다. 기본은 화면 없는 크롬이다 (그래픽 카드로 그린다, 소프트웨어
+// 렌더러면 실패). 화면 없는 크롬은 모니터 주기가 아니라 크롬이 정하는 주기(60Hz 쯤)로 그린다. 못 재는 것은 docs/하네스.md 18장.
+// 편을 마무리할 때 돌린다.
 //   cd harness && npm run perf          # harness-output/perf-<시각>/
+//   cd harness && npm run perf -- --headed   # 화면 있는 창으로 (모니터 주기, 따로 부르는 선택)
 //
 // 1) 첫 로딩: 배포 빌드(vite build)를 이 스크립트가 띄운 정적 서버로 열어, 캐시 없는 새 창에서 '화면을 클릭하면 시작합니다'
 //    가 뜰 때까지의 시간과 받은 용량을 세 번 잰다. 서버가 같은 맥이라 내려받는 시간은 거의 없다 (풀고, 올리고, 그리는 시간).
 // 2) 프레임: 개발 서버의 하네스로 장면을 만든다. 군인 다섯을 담 앞에 한 줄로 세우고(체력을 크게 둬 쓰러지지 않게) 담에
 //    구멍 150개를 낸 뒤, 시계를 실제 시간으로 풀고 가운데 군인에게 소총 30발을 연사한다. 그동안 화면 한 장마다 걸린 시간을
-//    requestAnimationFrame 으로 잰다. 연사 전 3초(서 있는 장면)도 잰다. 화면 주사율이 위 끝이다.
+//    requestAnimationFrame 으로 잰다. 연사 전 3초(서 있는 장면)도 잰다. 크롬이 그리는 주기(화면 없으면 60Hz 쯤, --headed 면 모니터 주사율)가 위 끝이다.
 // 기준: docs/화풍.md 3.2 의 '프레임이 50 아래로 떨어지지 않는다', 첫 로딩은 2.2 의 전체 10MB 와 기획서 2-2 의 '첫 화면 5초'
 // (20Mbps 로 받는 시간에 같은 맥에서 잰 시간을 더한다).
 
@@ -16,9 +18,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
-import { chromium } from "playwright-core";
-
-import { CLIENT, VIEWPORT, VITE, makeOutDir, startServer, table } from "./lib.mjs";
+import { CLIENT, HEADED, VIEWPORT, VITE, launchLive, makeOutDir, startServer, table } from "./lib.mjs";
 
 const out = makeOutDir("perf");
 const MIN_FPS = 50;
@@ -58,7 +58,7 @@ function serveStatic(dir, port) {
 
 // ------------------------------------------------------------ 시작
 
-const browser = await chromium.launch({ channel: "chrome", headless: false, args: ["--ignore-gpu-blocklist", `--window-size=${VIEWPORT.width},${VIEWPORT.height + 120}`] });
+const browser = await launchLive();
 const consoleErrors = [];
 const watch = (page) => {
   page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
@@ -90,7 +90,8 @@ try {
   );
   await probe.close();
   rows.push(["그래픽 카드", `${gpu.renderer} (${gpu.vendor})`]);
-  rows.push(["빈 페이지의 화면 주사율", `${refresh.toFixed(1)}Hz`]);
+  rows.push(["크롬", HEADED ? "화면 있는 창 (--headed)" : "화면 없음"]);
+  rows.push(["빈 페이지의 그리는 주기", `${refresh.toFixed(1)}Hz${HEADED ? " (모니터 주사율)" : " (화면 없는 크롬이 정하는 주기)"}`]);
   checks.push(["그래픽 카드로 그린다 (소프트웨어 렌더러가 아니다)", gpu.renderer && !/swiftshader|llvmpipe|software/i.test(gpu.renderer), gpu.renderer]);
 
   // 1) 첫 로딩 (배포 빌드)

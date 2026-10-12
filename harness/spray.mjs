@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { WEAPONS } from "../client/src/weapons.js";
 import { ROOT, f2, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
-const PORT = 5197;
+const PORT = 5186;
 const OUT = makeOutDir("spray");
 const DOCS = join(ROOT, "docs", "탄착군");
 const RIFLE = WEAPONS.rifle;
@@ -45,6 +45,8 @@ async function run(browser, url, compensate, name) {
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
   page.on("pageerror", (e) => errors.push(e.message));
   await openHarness(page, url);
+  // 반동을 끌어내리는지 보는 판이라 한 발마다 화면 튐(보이기만, harness/recoil.mjs 가 잰다)은 끈다
+  await page.evaluate(() => window.__harness.setViewPunch?.(false));
   const offsets = Array.from({ length: SHOTS + 1 }, (_, n) => (compensate ? patternSumDeg(n) : { yaw: 0, pitch: 0 }));
   // from 발에서 to 발까지 누른 채 쏜다
   const fire = (from, to) =>

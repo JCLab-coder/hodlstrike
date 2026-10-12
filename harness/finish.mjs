@@ -1,10 +1,18 @@
 // 편 마무리 검사: 편을 마무리할 때 돈다 (커밋 전 검사는 이것의 빠른 일부만 돈다, docs/하네스.md 17).
-// 차례로 돌리고 걸린 시간과 결과를 표로 낸다. 하나라도 실패하면 종료 코드 1. 모두 30분쯤 걸리고, 마지막 perf 는 이 맥의
-// 실제 크롬 창을 하나 띄운다 (그래픽 카드로 프레임을 잰다).
+// 하나라도 실패하면 종료 코드 1. perf, livefire, playlive 같은 실제 크롬 검사는 이 맥의 크롬을 화면 없이 그래픽 카드로 띄운다
+// (화면 있는 창은 각 스크립트에 --headed 를 주고 따로 돌린다).
+//
+// 나눠 돌리기 (2026-10-12, docs/하네스.md 17장 '나눠 돌리기'): 검사끼리 서로 기대지 않으므로
+//   - together: 게임 시계를 하네스가 한 틱씩 넘기거나 사진만 찍는 검사. 다른 일과 겹쳐도 숫자가 바뀌지 않아 동시에 셋까지 돌린다.
+//   - alone: 실제 시계로 프레임, 늦음, 걸린 시간을 재는 검사. 다른 무거운 일과 겹치면 흔들리므로 together 가 다 끝난 뒤 하나씩.
+// 포트는 검사마다 달라 겹치지 않는다. --serial 이면 예전처럼 차례로 하나씩 (견주기용).
 //   cd harness && npm run finish
-//   cd harness && npm run finish -- --skip perf,live   # 창을 띄울 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+//   cd harness && npm run finish -- --serial
+//   cd harness && npm run finish -- --jobs 2           # together 를 동시에 몇 개까지
+//   cd harness && npm run finish -- --skip perf,live   # 그래픽 카드를 쓸 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
+//   cd harness && npm run finish -- --only perf        # 그 열쇠의 항목만 (나머지는 '건너뜀')
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,29 +38,92 @@ const JOBS = [
   // 화면 없는 실제 크롬(그래픽 카드)과 실제 시계로 (docs/하네스.md 19, 20장). 화면 있는 창으로 보려면 따로 --headed 를 주고 돌린다
   ["실제 시계로 그린 화면의 손과 총", "node", ["livefire.mjs"], ".", "live"],
   ["배포 빌드를 사람처럼 (영상)", "node", ["playlive.mjs", "--modes", "display,60,jitter"], ".", "live"],
+  ["조준선 틈 (배포 빌드와 개발 빌드)", "node", ["crosshair.mjs"], ".", "live"],
+  ["반동 (배포 빌드와 개발 빌드)", "node", ["recoil.mjs"], ".", "live"],
+  ["처음 꺼내고 쓸 때 멈추지 않음", "node", ["firstuse.mjs"], ".", "live"],
+  ["저격총 확대 (실제 오른쪽 클릭)", "node", ["scope.mjs"], ".", "live"],
+  ["무기 무게 (실제 키로 달리기)", "node", ["speed.mjs"], ".", "live"],
+  ["총과 손의 소리 (배포 빌드 녹음)", "node", ["soundtap.mjs"], ".", "live"],
+  ["폭발과 공간의 소리 (두 귀 녹음)", "node", ["soundworld.mjs"], ".", "live"],
+  // 클로드 한 판: 목표만 주고 플레이 프로그램이 배포 빌드를 실제 시계로 논다. 같은 판을 Node 에서 다시 돌려 견주고,
+  // Node 에서 수백 판 돌며 끼임을 찾고, 내려다본 기록 그림을 그린다 (docs/하네스.md 29장)
+  ["클로드 한 판", "node", ["autoplay.mjs"], ".", "live"],
 ];
 
-const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));
-const out = makeOutDir("finish");
-const rows = [];
-let failed = 0;
-for (const [name, cmd, args, cwd = ".", key] of JOBS) {
-  if (key && skip.has(key)) {
-    rows.push([name, "건너뜀", "-", "--skip"]);
-    continue;
-  }
-  const t0 = Date.now();
-  const r = spawnSync(cmd, args, { cwd: join(import.meta.dirname, cwd), encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const sec = Math.round((Date.now() - t0) / 1000);
-  const log = (r.stdout ?? "") + (r.stderr ?? "");
-  const file = `${String(rows.length + 1).padStart(2, "0")}-${args[0].replace(/\.mjs$/, "")}.log`;
-  writeFileSync(join(out, file), log);
-  const ok = r.status === 0;
-  if (!ok) failed++;
-  rows.push([name, ok ? "통과" : "실패", `${sec}초`, file]);
-  console.log(`${ok ? "통과" : "실패"} ${name} (${sec}초)`);
+// 실제 시계로 재는 검사 (혼자 돈다)
+const ALONE = new Set(["perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "autoplay.mjs"]);
+const SERIAL = process.argv.includes("--serial");
+// 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
+// 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지
+const JOBS_AT_ONCE = process.argv.includes("--jobs") ? Number(process.argv[process.argv.indexOf("--jobs") + 1]) : 2;
+
+// 나눠 돌릴 때 실사용 검증은 단계 묶음 다섯으로 쪼갠다 (묶음마다 포트가 다르다). 혼자 돌면 660초 쯤으로 같이 돌리는 일의 절반이라
+// 그 하나가 끝을 정했다. 괄호는 혼자 돌린 걸린 시간 (2026-10-12): 긴 것부터 꺼낸다
+const VERIFY_PARTS = [
+  ["실사용 검증: 맞은 자리", "impacts", 5184, 280],
+  ["실사용 검증: 흔들림은 화면에만", "sway", 5182, 230],
+  ["실사용 검증: 주 단계", "main", 5181, 150],
+  ["실사용 검증: 쏠 때 튐, 쏘는 순간 꾸밈", "kick,shotfx", 5183, 140],
+  ["실사용 검증: 군인, 배포 빌드", "soldiers,build", 5185, 90],
+];
+const EST = { "verify.mjs": 700, "actions.mjs": 160, "soldiermotion.mjs": 140, "shotfx.mjs": 90, "viewmodels.mjs": 60, "holes.mjs": 50, "kick.mjs": 40, "impacts.mjs": 40, "soldiers.mjs": 40, "spray.mjs": 35, "playthrough.mjs": 25, "sway.mjs": 10, "mapplan.mjs": 10, "art.mjs": 2 };
+
+if (!SERIAL) {
+  const k = JOBS.findIndex((j) => j[2][0] === "verify.mjs");
+  JOBS.splice(k, 1, ...VERIFY_PARTS.map(([name, part, port]) => [name, "node", ["verify.mjs", "--part", part], ".", undefined, { VERIFY_PORT: String(port) }]));
 }
-console.log("\n" + table(["검사", "결과", "걸린 시간", "출력"], rows));
-console.log(`출력: ${out}`);
-writeFileSync(join(out, "결과.json"), JSON.stringify(rows, null, 2));
+const est = (j) => (j[2][0] === "verify.mjs" ? VERIFY_PARTS.find((v) => v[1] === j[2][2])?.[3] ?? EST["verify.mjs"] : EST[j[2][0]] ?? 30);
+
+const skip = new Set(process.argv.flatMap((a, i) => (a === "--skip" ? process.argv[i + 1].split(",") : [])));
+const only = process.argv.includes("--only") ? new Set(process.argv[process.argv.indexOf("--only") + 1].split(",")) : null;
+const out = makeOutDir("finish");
+const rows = new Array(JOBS.length);
+let failed = 0;
+const t00 = Date.now();
+
+function runJob(k) {
+  const [name, cmd, args, cwd = ".", key, env = {}] = JOBS[k];
+  if ((key && skip.has(key)) || (only && !only.has(key))) {
+    rows[k] = [name, "건너뜀", "-", only ? "--only" : "--skip", "-"];
+    return Promise.resolve();
+  }
+  return new Promise((ok) => {
+    const t0 = Date.now();
+    const p = spawn(cmd, args, { cwd: join(import.meta.dirname, cwd), env: { ...process.env, ...env } });
+    let log = "";
+    p.stdout.on("data", (d) => (log += d));
+    p.stderr.on("data", (d) => (log += d));
+    p.on("close", (code) => {
+      const sec = Math.round((Date.now() - t0) / 1000);
+      const part = args.includes("--part") ? `-${args[args.indexOf("--part") + 1].replace(/,/g, "+")}` : "";
+      const file = `${String(k + 1).padStart(2, "0")}-${args[0].replace(/\.mjs$/, "")}${part}.log`;
+      writeFileSync(join(out, file), log);
+      const pass = code === 0;
+      if (!pass) failed++;
+      const group = SERIAL ? "차례" : ALONE.has(args[0]) ? "혼자" : "같이";
+      rows[k] = [name, pass ? "통과" : "실패", `${sec}초`, file, group];
+      console.log(`${pass ? "통과" : "실패"} ${name} (${sec}초, ${group})`);
+      ok();
+    });
+  });
+}
+
+// 동시에 n 개까지 차례대로 꺼내 돌린다
+async function pool(ks, n) {
+  const queue = [...ks];
+  await Promise.all(Array.from({ length: Math.min(n, queue.length) }, async () => {
+    while (queue.length) await runJob(queue.shift());
+  }));
+}
+
+const all = JOBS.map((_, k) => k);
+if (SERIAL) await pool(all, 1);
+else {
+  await pool(all.filter((k) => !ALONE.has(JOBS[k][2][0])).sort((a, b) => est(JOBS[b]) - est(JOBS[a])), JOBS_AT_ONCE);
+  await pool(all.filter((k) => ALONE.has(JOBS[k][2][0])), 1);
+}
+const total = Math.round((Date.now() - t00) / 1000);
+console.log("\n" + table(["검사", "결과", "걸린 시간", "출력", "돌린 방식"], rows));
+console.log(`모두 ${total}초 (${SERIAL ? "차례로" : `나눠서, 같이 돌리는 묶음은 동시에 ${JOBS_AT_ONCE}개까지`}). 출력: ${out}`);
+writeFileSync(join(out, "결과.json"), JSON.stringify({ mode: SERIAL ? "serial" : "split", jobsAtOnce: JOBS_AT_ONCE, totalSeconds: total, rows }, null, 2));
 process.exit(failed ? 1 : 0);

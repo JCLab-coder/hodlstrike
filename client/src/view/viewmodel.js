@@ -4,7 +4,7 @@
 //
 // 동작 길이 (모두 틱, 게임 시계):
 //   draw 꺼내기 = drawTicks, reload/reloadEmpty 장전 = reloadTicks, fire 쏘기 = fireIntervalTicks,
-//   swing 칼 = fireIntervalTicks, throw 던지기 = fireIntervalTicks, dry 빈 탄창 당김 = VIEWMODEL.dryTicks
+//   swing 칼 = fireIntervalTicks, stab 칼 찌르기 = stab.intervalTicks, throw 던지기 = fireIntervalTicks, dry 빈 탄창 당김 = VIEWMODEL.dryTicks
 // 겹칠 때 (규칙):
 //   - 꺼내기와 장전 중에는 쏘지 못한다(sim/weapon.js). 그래서 그 동작이 끝까지 이어진다.
 //   - 무기를 바꾸면 하던 동작을 끊고 새 무기의 꺼내기를 처음부터 튼다 (앞 무기는 내려놓아 보이지 않는다).
@@ -27,7 +27,7 @@ export function createViewmodelState() {
 }
 
 // sim 이 낸 일 가운데 손 동작을 시작하는 것을 적어 둔다 (무기마다 마지막 하나)
-const ACTION_OF_EVENT = { shot: "fire", dry: "dry", swing: "swing", throw: "throw" };
+const ACTION_OF_EVENT = { shot: "fire", dry: "dry", swing: "swing", stab: "stab", throw: "throw" };
 export function noteViewmodelEvent(vm, ev, tick, weaponId) {
   const name = ACTION_OF_EVENT[ev.type];
   if (name) vm.last[ev.weapon ?? weaponId] = { name, tick };
@@ -42,6 +42,8 @@ export function actionTicks(def, name) {
       return def.reloadTicks;
     case "dry":
       return VIEWMODEL.dryTicks;
+    case "stab":
+      return def.stab.intervalTicks;
     case "fire":
     case "swing":
     case "throw":

@@ -1,0 +1,43 @@
+// 공간 고르기와 섞기 (view/acoustics.js). 실행: npm test
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+import { buildColliders } from "../src/sim/collision.js";
+import { SPACE, createMixer, measureSpace, stepMixer } from "../src/view/acoustics.js";
+
+const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
+const boxes = buildColliders(plan);
+const at = (x, y) => measureSpace(boxes, [x, y, 1.6]).space;
+
+test("시험 맵의 자리마다 공간: 마당은 트임, 큰 골목과 샛골목과 북쪽 길은 골목, 차양 아래는 지붕 아래", () => {
+  assert.equal(at(5, 3), "open", "마당");
+  assert.equal(at(2, 1.5), "open", "시작 자리");
+  assert.equal(at(8, 12), "alley", "큰 골목 (폭 4m)");
+  assert.equal(at(12, 9), "alley", "샛골목 (폭 2m)");
+  assert.equal(at(10, 18), "alley", "북쪽 길 (폭 4m)");
+  assert.equal(at(18, 13), "alley", "동쪽 골목");
+  assert.equal(at(1.5, 18.5), "roof", "차양 아래");
+  assert.equal(at(5, 18.5), "alley", "차양 밖 북쪽 길");
+});
+
+test("맵에 공간을 적지 않는다: 같은 자리도 상자가 바뀌면 공간이 바뀐다", () => {
+  const roofless = buildColliders({ ...plan, canopies: [] });
+  assert.equal(measureSpace(roofless, [1.5, 18.5, 1.6]).space, "alley");
+  const r = measureSpace(boxes, [8, 12, 1.6]);
+  assert.ok(Math.abs(r.width - 4) < 0.2, `큰 골목 폭 ${r.width}`);
+});
+
+test("공간이 바뀌면 mixSeconds 동안 곧게 섞고, 섞는 도중에 또 바뀌면 그 몫에서 다시 섞는다", () => {
+  const mx = createMixer("open");
+  assert.deepEqual(stepMixer(mx, "open", 0), { alley: 0, open: 1, roof: 0 });
+  stepMixer(mx, "alley", 1);
+  const half = stepMixer(mx, "alley", 1 + SPACE.mixSeconds / 2);
+  assert.ok(Math.abs(half.alley - 0.5) < 1e-9 && Math.abs(half.open - 0.5) < 1e-9);
+  assert.equal(stepMixer(mx, "alley", 1 + SPACE.mixSeconds).alley, 1);
+  stepMixer(mx, "roof", 2);
+  const mid = stepMixer(mx, "roof", 2 + SPACE.mixSeconds / 2);
+  assert.ok(Math.abs(mid.roof - 0.5) < 1e-9 && Math.abs(mid.alley - 0.5) < 1e-9);
+  const sum = Object.values(mid).reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - 1) < 1e-9);
+});

@@ -1,7 +1,7 @@
 """쏘는 순간 꾸밈 v1: 탄피 셋(소총, 권총, 저격총)과 총구 불꽃 그림 넷, 총구 연기 그림 하나.
 
 모두 이 파일의 치수와 식으로 새로 그린다 (받은 재료 없음). 기준은 docs/화풍.md 의 기준표:
-탄피 `shell_*.glb` 삼각형 100, 텍스처 64, 0.05MB. 효과 그림 `fx/*.png` 한 변 128, 0.1MB.
+탄피 `shell_*.glb` 삼각형 100, 텍스처 64, 0.05MB. 효과 그림 `fx/*.png` 한 변 128, 0.1MB (총알 구멍 `fx/hole_*.png` 은 512, 0.4MB).
 
 실행 (어느 쪽이든 같은 결과가 나온다):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/effects_v1.py
@@ -18,7 +18,8 @@
   assets/fx/muzzle_0.png ~ muzzle_3.png (128x128): 총구 불꽃을 정면에서 본 모양. 갈래 수(4~6)와 길이, 굵기가 다르다.
     게임은 더하기 섞기로 그려 검은 곳은 보이지 않는다.
   assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
-  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (128x128): 재질마다 총알 구멍. 가운데는 작게 어둡고, 돌은 들쭉날쭉
+  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (512x512, 2x2 로 촘촘히 계산해 평균): 재질마다 총알 구멍.
+    2026-10-11 128 에서 512 로: 저격총 2단계(12°)로 1m 앞 구멍을 보면 텍셀 하나가 화면 2.9px 로 커져 가장자리가 계단처럼 깨졌다. 가운데는 작게 어둡고, 돌은 들쭉날쭉
     깨진 회색 테와 금에 옅은 가루 테, 나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 뻗은 긁힘에 그을음.
   assets/fx/blood_splat.png (128x128): 핏자국. 짙은 붉은 덩어리에 들쭉날쭉한 가장자리, 한쪽으로 튄 방울과 줄기.
     게임은 사람을 맞힌 뒤쪽 벽이나 바닥에 돌려 붙인다.
@@ -184,6 +185,28 @@ def smoke_pixels(seed, size=64):
     return out
 
 
+HOLE_SIZE = 512  # 총알 구멍 그림 한 변 (docs/기획서.md '2-1 더함. 저격총 확대', docs/화풍.md 기준표)
+
+
+def supersample(pixels, size):
+    """size 의 RGBA 그림을 2x2 씩 평균해 반으로 (가장자리 계단을 부드럽게). 색은 알파를 곱해 섞고 다시 나눈다"""
+    half = size // 2
+    out = []
+    for y in range(half):
+        for x in range(half):
+            r = g = b = a = 0.0
+            for dy in (0, 1):
+                for dx in (0, 1):
+                    i = ((2 * y + dy) * size + 2 * x + dx) * 4
+                    al = pixels[i + 3]
+                    r += pixels[i] * al
+                    g += pixels[i + 1] * al
+                    b += pixels[i + 2] * al
+                    a += al
+            out.extend([r / a, g / a, b / a, a / 4] if a > 0 else [0.0, 0.0, 0.0, 0.0])
+    return out
+
+
 def hole_pixels(kind, seed, size=128):
     """총알 구멍 (128px). 가운데는 작게 어둡고(반지름 0.2 남짓), 둘레는 재질마다: 돌은 들쭉날쭉 깨진 회색 테와 금,
     나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 바깥으로 뻗은 긁힘. 바깥은 투명.
@@ -210,7 +233,12 @@ def hole_pixels(kind, seed, size=128):
             dx, dy = (x - c) / c, (y - c) / c
             r = math.hypot(dx, dy)
             a = math.atan2(dy, dx)
-            j = jag[int((a + math.pi) / (2 * math.pi) * 24) % 24]
+            # 둘레 24 칸의 들쭉날쭉함을 칸 사이에서 부드럽게 잇는다 (칸마다 뚝 끊으면 확대했을 때 톱니와 쐐기로 깨져 보였다, 2026-10-11)
+            fpos = (a + math.pi) / (2 * math.pi) * 24
+            k0 = int(fpos) % 24
+            ft = fpos - int(fpos)
+            ft = ft * ft * (3 - 2 * ft)
+            j = jag[k0] * (1 - ft) + jag[(k0 + 1) % 24] * ft
             rr = r / j
             px = ((0, 0, 0), 0.0)
             if kind == "stone":
@@ -245,8 +273,8 @@ def hole_pixels(kind, seed, size=128):
                         px = over(px, (0.97, 0.97, 0.95), 0.95 * (1 - (r - 0.3) / (cl - 0.3)) ** 0.5)
                 if r < 0.56:  # 밝게 긁혀 눌린 은빛 테
                     px = over(px, (0.95, 0.95, 0.93) if (r < 0.5 or rnd.random() < 0.5) else (0.72, 0.72, 0.7), 1.0)
-                if r < 0.24:  # 작은 어두운 구멍
-                    px = over(px, (0.01, 0.01, 0.01) if r < 0.2 else (0.15, 0.15, 0.15), 1.0)
+                if r < 0.27:  # 작은 어두운 구멍 (2026-10-11 512px 로 키우며 반지름 0.2 → 0.23: 10m 에서 1px 남짓이라 놓쳤다)
+                    px = over(px, (0.01, 0.01, 0.01) if r < 0.23 else (0.15, 0.15, 0.15), 1.0)
             (cr, cg, cb), al = px
             out.extend([cr, cg, cb, al])
     return out
@@ -296,7 +324,7 @@ def build_images():
     path = save_png("smoke_puff", 64, smoke_pixels(77), ("assets", "fx"))
     report["smoke_puff"] = {"bytes": os.path.getsize(path)}
     for i, kind in enumerate(["stone", "wood", "metal"]):
-        path = save_png(f"hole_{kind}", 128, hole_pixels(kind, 300 + i), ("assets", "fx"))
+        path = save_png(f"hole_{kind}", HOLE_SIZE, supersample(hole_pixels(kind, 300 + i, HOLE_SIZE * 2), HOLE_SIZE * 2), ("assets", "fx"))
         report[f"hole_{kind}"] = {"bytes": os.path.getsize(path)}
     path = save_png("blood_splat", 128, blood_pixels(555), ("assets", "fx"))
     report["blood_splat"] = {"bytes": os.path.getsize(path)}
@@ -344,10 +372,10 @@ def render_check(mat):
         img = bpy.data.images[f"fx1_{name}"]
         n = img.size[0]
         px = list(img.pixels)
-        scale = size // n
         for y in range(size):
             for x in range(size):
-                sx, sy = x // scale, y // scale
+                # 그림 크기(64, 128, 512)와 상관없이 한 칸 128 에 맞춰 고른다
+                sx, sy = x * n // size, y * n // size
                 j = (sy * n + sx) * 4
                 r, g, b, a = px[j:j + 4]
                 if name == "smoke_puff":

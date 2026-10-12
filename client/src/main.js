@@ -34,9 +34,10 @@ import bloodUrl from "../../assets/fx/blood_splat.png?url";
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
-import { createInput } from "./input.js";
-import { sounds, unlock as unlockAudio } from "./audio.js";
-import { aimAngles, createGame, eyePosition, stepGame } from "./sim/game.js";
+import { afterTickInput, createInput, takeTickInput } from "./input.js";
+import { loadSounds, setListener, setMuffle, setSpace, sounds, unlock as unlockAudio } from "./audio.js";
+import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
+import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "./sim/game.js";
 import { flashWhite } from "./sim/grenade.js";
 import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
@@ -45,6 +46,8 @@ import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
 import { createSway, stepSway, swayAt } from "./view/sway.js";
 import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js";
+import { crosshairState, drawCrosshair } from "./view/crosshair.js";
+import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
 import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
@@ -53,6 +56,7 @@ import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVeloc
 const SUN_ELEVATION = 50;
 const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
+const SLOT_HINT_SECONDS = 1.5; // 무기 칸 안내가 떠 있는 시간 (docs/기획서.md '2-1 더함. 저격총 확대')
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
 // 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
@@ -79,6 +83,7 @@ const hud = {
   hits: document.querySelector("#hits"),
   reloading: document.querySelector("#reloading"),
   headshot: document.querySelector("#headshot"),
+  slotHint: document.querySelector("#slot-hint"),
   weapon: document.querySelector("#weapon"),
   scope: document.querySelector("#scope"),
   blind: document.querySelector("#blind"),
@@ -90,6 +95,7 @@ const hud = {
   downTime: document.querySelector("#down-time"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
+let slotHintUntil = -Infinity; // 무기 칸 안내를 이 틱까지 보인다
 
 // ------------------------------------------------------------ 그리기 준비
 
@@ -169,6 +175,22 @@ const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
   if (locked) unlockAudio();
 });
+// 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
+// 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
+// 판정과 탄은 그대로 그 틱에 sim 이 정한다
+// 플레이 프로그램: 주소에 ?play=목표(&seed=씨앗) 가 있을 때만 (배포 빌드에서도). bot/autoplay.js, harness/autoplay.mjs
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get("play")) import("./bot/autoplay.js").then(({ startAutoplay }) => (control.autoplay = startAutoplay({ game, input, plan, goal: q.get("play"), seed: Number(q.get("seed") ?? 1) })));
+}
+let predictedShot = null;
+input.onFire = () => {
+  if (control.paused || !game.weapon) return;
+  if (wouldShootNow(game, input)) {
+    sounds.shot(game.weapon.id);
+    predictedShot = { tick: game.tick, weapon: game.weapon.id };
+  }
+};
 
 let effects = null;
 let viewmodels = null;
@@ -236,19 +258,43 @@ async function loadAssets() {
     viewCamera,
   });
   grenadeViews = createGrenadeViews(scene, thrown);
-  warmUpShaders();
+  warmUpShaders([...fxTex, ...grenadeViews.textures], grenadeViews.warmModels());
+  await warmUpHud();
+}
+
+// 숨겨 둔 화면 글자와 표시(헤드샷, 장전 중, 쓰러짐, 맞은 방향)를 시작 안내가 덮고 있는 동안 한 번 그려 둔다. 처음 머리를 맞혀
+// '헤드샷' 이 처음 나타나는 장에서 그 굵기(800)의 한글 글꼴을 처음 읽고 그리느라 화면이 멈췄다 (2026-10-11, harness/firstuse.mjs:
+// CPU 를 6배 느리게 하면 처음 연사 0.53초에 133ms, 그 장의 스크립트는 17ms 뿐이고 나머지는 배치와 그리기)
+async function warmUpHud() {
+  // 무기 칸 안내와 조준경 그림도 (2026-10-11 2-15 에서 생김). 안내는 모든 무기의 이름과 하는 일이 든 글로 그려 둔다
+  hud.slotHint.textContent = [...new Set(WEAPON_ORDER.map((id) => slotHint(id)))].join(" ");
+  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow, hud.slotHint, hud.scope].filter((e) => e?.hidden);
+  for (const e of els) e.hidden = false;
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  for (const e of els) e.hidden = true;
+  hud.slotHint.textContent = "";
 }
 
 // 셰이더를 미리 만든다: 처음 쓰는 효과(핏자국, 불꽃 등)를 게임 중에 처음 그리면 그 장에서 셰이더를 만드느라 멈춘다
 // (2026-10-10 이 맥의 실제 크롬에서 첫 연사에 한 장 176ms. harness/perf.mjs 가 연사하는 동안 셰이더 프로그램이 19 → 21 로
-// 느는 것으로 찾았다). 숨겨 둔 것도 잠깐 보이게 하고 두 장면을 미리 만든 뒤 처음대로 둔다. 그리지는 않는다.
-function warmUpShaders() {
+// 느는 것으로 찾았다). 숨겨 둔 것도 잠깐 보이게 하고 두 장면을 미리 만든 뒤 처음대로 둔다.
+// 텍스처도 모두 올린다: renderer.compile 은 텍스처를 올리지 않아, 총구 불꽃 그림 넷(쏠 때마다 하나를 고른다), 연기, 연막,
+// 들지 않은 무기의 텍스처가 처음 그려지는 장에서 올라갔다 (2026-10-11 harness/firstuse.mjs). fxTex 는 장면에 아직 붙지 않은
+// 효과 그림까지 담은 목록이다. 그리고 시작 안내가 덮고 있는 동안 숨긴 것까지 모두 보이게 한 두 장면을 한 번 그려 둔다.
+function warmUpShaders(fxTex = [], extra = []) {
+  for (const o of extra) scene.add(o);
   const hidden = [];
+  // 시야 밖이라 건너뛰는 물체(들지 않은 무기의 부품 등)도 그리게 한다. 건너뛰면 무기를 처음 꺼낼 때 모양 버퍼가 올라갔다
+  const culled = [];
   for (const root of [scene, viewScene]) {
     root.traverse((o) => {
       if (!o.visible) {
         hidden.push(o);
         o.visible = true;
+      }
+      if (o.frustumCulled) {
+        culled.push(o);
+        o.frustumCulled = false;
       }
     });
   }
@@ -262,8 +308,29 @@ function warmUpShaders() {
   });
   renderer.compile(scene, camera);
   renderer.compile(viewScene, viewCamera);
+  const seen = new Set();
+  const upload = (t) => {
+    if (!t?.isTexture || seen.has(t)) return;
+    seen.add(t);
+    renderer.initTexture(t);
+  };
+  for (const root of [scene, viewScene])
+    root.traverse((o) => {
+      for (const m of [o.material].flat().filter(Boolean)) {
+        for (const v of Object.values(m)) upload(v);
+        for (const u of Object.values(m.uniforms ?? {})) upload(u?.value);
+      }
+    });
+  fxTex.forEach(upload);
+  renderer.clear();
+  renderer.render(scene, camera);
+  renderer.clearDepth();
+  renderer.render(viewScene, viewCamera);
+  renderer.clear();
   for (const o of emptied) o.count = 0;
   for (const o of hidden) o.visible = false;
+  for (const o of culled) o.frustumCulled = true;
+  for (const o of extra) scene.remove(o);
 }
 
 // 탄이 벽, 바닥, 상자, 문에 맞았다: 구멍과 튀는 것(view/impacts.js), 재질마다 맞은 소리 (멀수록 작게)
@@ -271,7 +338,36 @@ function hitWorld(hit, tick) {
   if (!hit || hit.kind !== "world") return;
   const r = addImpact(impacts, hit, tick, game.boxes);
   const eye = eyePosition(player);
-  sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]));
+  // 맞은 자리에서 난 소리 (거리만큼 늦고 작고 고음이 준다, 2-17)
+  sounds.impact(r.material, Math.hypot(hit.point[0] - eye[0], hit.point[1] - eye[1], hit.point[2] - eye[2]), hit.point);
+}
+
+// ------------------------------------------------------------ 귀 (공간, 먹먹함, 2-17)
+
+// 폭발이 이 거리 안에서 터지면 귀가 울리고 다른 소리가 먹먹하다: DEAF.hold 초 동안 다 먹먹하다가 DEAF.back 초에 걸쳐 돌아온다
+const DEAF = { meters: 6, hold: 1.6, back: 0.4 };
+let deafTick = null;
+// 틱의 먹먹함 0 ~ 1: 가까운 폭발과 섬광의 하얀 정도 가운데 큰 쪽. 섬광은 하얀 정도 그대로라 하얀 화면과 같은 틱에 끝난다
+function muffleAt(tick) {
+  let a = 0;
+  if (deafTick !== null) {
+    const age = (tick - deafTick) * TICK_SECONDS;
+    a = age < 0 ? 0 : age <= DEAF.hold ? 1 : Math.max(0, 1 - (age - DEAF.hold) / DEAF.back);
+  }
+  return Math.max(a, flashWhite(game.blind, tick));
+}
+const mixer = createMixer("open");
+let spaceMs = 0;
+control.audio = (tick) => ({ muffle: +muffleAt(tick).toFixed(4), space: mixer.space, mix: { ...mixer.mix }, spaceMs });
+// 화면 한 장마다: 듣는 자리와 방향, 공간 재기와 섞기, 먹먹함
+function updateEars(tickNow) {
+  const eye = eyePosition(player);
+  setListener(eye, player.yaw, player.pitch);
+  const t0 = performance.now();
+  const sp = measureSpace(game.boxes, eye);
+  spaceMs = +(performance.now() - t0).toFixed(3);
+  setSpace(stepMixer(mixer, sp.space, performance.now() / 1000));
+  setMuffle(muffleAt(tickNow));
 }
 
 // 탄이나 칼이 사람(군인 과녁)에 맞았다: 피가 탄이 날아간 쪽으로 튀고 뒤쪽 벽이나 바닥에 핏자국 (view/impacts.js)
@@ -285,32 +381,43 @@ function handleEvent(ev, tick) {
     case "shot":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       effects.onShot(ev, tick);
-      sounds.shot(ev.weapon);
+      // 누른 순간 이미 낸 첫 발이면 다시 내지 않는다
+      if (!(predictedShot && predictedShot.tick === tick && predictedShot.weapon === ev.weapon)) sounds.shot(ev.weapon);
       hitWorld(ev.hit, tick);
       hitPerson(ev.hit, ev.dir, tick);
       break;
     case "swing":
+    case "stab":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
-      sounds.swing(ev.hit?.kind ?? null);
+      sounds[ev.type](ev.hit?.kind ?? null);
       hitPerson(ev.hit, ev.dir, tick);
       break;
     case "draw":
-      sounds.draw();
+      sounds.draw(ev.weapon);
+      // 무기 칸 안내 (view/slothint.js)
+      hud.slotHint.textContent = slotHint(ev.weapon);
+      slotHintUntil = tick + ticks(SLOT_HINT_SECONDS);
       break;
     case "throw":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.throw();
       break;
     case "bounce":
-      sounds.bounce(ev.speed);
+      sounds.bounce(ev.speed, ev.at);
       break;
-    case "burst":
+    case "burst": {
       grenadeViews.onBurst(ev, tick);
-      sounds.burst(ev.weapon);
+      // 가까운 폭발(DEAF.meters 안)이나 이번 틱에 하얘진 섬광이면 귀가 먹먹하다 (그 소리 자체는 먹먹하지 않고 귀가 운다)
+      const eye = eyePosition(player);
+      const near = ev.weapon === "frag" && Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]) <= DEAF.meters;
+      if (near) deafTick = tick;
+      const blinded = ev.weapon === "flash" && game.blind?.tick === tick && flashWhite(game.blind, tick) > 0;
+      sounds.burst(ev.weapon, ev.at, near || blinded);
       break;
+    }
     case "enemyShot":
       hitWorld(ev.hit, tick);
-      sounds.enemyShot();
+      sounds.enemyShot(ev.origin, ev.weapon);
       break;
     case "playerHit":
       sounds.hurt(ev.part === "head");
@@ -319,9 +426,7 @@ function handleEvent(ev, tick) {
       sounds.down();
       break;
     case "playerRespawn":
-      // 마우스 시점도 시작 자리의 방향으로
-      input.yaw = player.yaw;
-      input.pitch = 0;
+      // 마우스 시점도 시작 자리의 방향으로 (input.js 의 afterTickInput, runTick 에서)
       Object.assign(prev, { x: player.x, y: player.y, z: player.z });
       break;
     case "footstep":
@@ -332,7 +437,7 @@ function handleEvent(ev, tick) {
       break;
     case "dry":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
-      sounds.dry();
+      sounds.dry(game.weapon.id);
       break;
     case "hit":
       if (ev.part === "head") {
@@ -358,6 +463,14 @@ function updateHud(tick) {
   hud.ammo.classList.toggle("low", magSize !== null && w.ammo <= magSize / 5);
   hud.mag.textContent = magSize === null ? "" : `/ ${magSize}`;
   hud.scope.hidden = !w.scoped;
+  // 확대한 채 움직이면 조준경 그림이 다음 발의 흔들림(sim 의 swayX, swayY)만큼 옮겨진다. 탄의 가운데 방향도 같다.
+  // 조준경 십자선 가운데 틈은 다음 발의 퍼짐 (조준선과 같은 셈, 조준경 시야각으로). 확대 중에는 초록 조준선을 숨겨 표시가 하나다
+  if (w.scoped) {
+    const k = (canvas.clientHeight / 2) / Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    hud.scope.style.transform = `translate(${(Math.tan(w.swayX) * k).toFixed(1)}px, ${(-Math.tan(w.swayY) * k).toFixed(1)}px)`;
+    hud.scope.style.setProperty("--gap", `${crosshairState(game, camera.fov, canvas.clientHeight).gap}px`);
+  }
+  hud.slotHint.hidden = tick >= slotHintUntil;
   // 체력과 방탄복
   const h = game.health;
   hud.hp.textContent = Math.ceil(h.hp);
@@ -382,7 +495,8 @@ function updateHud(tick) {
   const white = flashWhite(game.blind, tick);
   hud.blind.style.opacity = white;
   hud.blind.hidden = white <= 0;
-  crosshair.hidden = w.scoped || game.health.dead;
+  // 조준선 틈 = 다음 발의 퍼짐 (view/crosshair.js). 조준경 안에서도 움직여 퍼지면 벌어진다
+  drawCrosshair(crosshair, crosshairState(game, camera.fov, canvas.clientHeight), game.health.dead || w.scoped);
   hud.hits.textContent = game.stats.hits;
   hud.reloading.hidden = w.reloadEndTick === null;
   const age = lastHeadshotTick === null ? Infinity : tick - lastHeadshotTick;
@@ -393,7 +507,7 @@ function updateHud(tick) {
 // 조준경으로 확대하면 세로 시야각을 좁히고, 마우스 감도도 화면에서 같은 거리만큼 움직이게 줄인다
 function updateZoom() {
   const w = game.weapon;
-  const fov = w.scoped ? weaponDef(w.id).scope.fov : VIEW.fov;
+  const fov = w.zoom > 0 ? weaponDef(w.id).scope.levels[w.zoom - 1] : VIEW.fov;
   if (camera.fov !== fov) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
@@ -429,24 +543,16 @@ function runTick() {
   const tick = game.tick;
   const recoilBefore = { ...game.recoil };
   control.beforeTick?.(tick);
-  const events = stepGame(game, {
-    ...input,
-    fire: input.fire || input.fireQueued,
-    aim: input.aimQueued,
-    slot: input.slotQueued,
-    wheel: Math.sign(input.wheelQueued),
-    cycleGrenade: input.cycleGrenadeQueued,
-  });
-  // 한 번 누른 것은 한 틱에만 넘긴다
-  input.fireQueued = false;
-  input.aimQueued = false;
-  input.slotQueued = null;
-  input.wheelQueued = 0;
-  input.cycleGrenadeQueued = false;
+  // 플레이 프로그램(주소 ?play=, bot/autoplay.js)은 sim 을 돌리기 바로 전에 보고 키와 마우스 이벤트를 넣는다
+  control.autoplay?.beforeTick(tick);
+  // 한 번 누른 것은 한 틱에만 넘긴다 (input.js 의 takeTickInput)
+  const events = stepGame(game, takeTickInput(input));
+  afterTickInput(input, events, player);
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
   const cues = soundCues(vm, game.weapon, tick, viewmodels.anim.sounds);
-  for (const cue of cues) sounds[cue]?.();
+  for (const cue of cues) sounds[cue]?.(game.weapon.id);
+  if (predictedShot && tick >= predictedShot.tick) predictedShot = null;
   // 쏘는 순간 꾸밈 (화면에만): 탄피를 내보내고, 연사가 끝났으면 총구 연기, 탄피를 한 틱 날리고 부딪친 소리
   const eye = eyePosition(player);
   const aim = aimAngles(game);
@@ -461,10 +567,11 @@ function runTick() {
   for (const hit of stepShotFx(shotFx, game.boxes, tick)) sounds.shell(hit.kind, hit.speed);
   stepImpacts(impacts, tick);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
-  noteViewKick(viewKick, recoilBefore, game.recoil, tick);
+  noteViewKick(viewKick, recoilBefore, game.recoil, tick, weaponDef(game.weapon.id).viewPunch);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
   stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);
+  control.autoplay?.afterTick(events, tick);
 }
 
 function frame(nowMs) {
@@ -477,6 +584,7 @@ function frame(nowMs) {
     alpha = advanceClock(clock, nowMs, runTick);
   }
   placeView(alpha);
+  updateEars(game.tick - 1 + alpha);
   // 하네스가 실제 시계로 그린 화면 한 장마다 손과 총의 자리를 적는다 (harness/livefire.mjs). 배포 빌드에서는 걸리는 것이 없다.
   control.onFrame?.(nowMs, alpha);
 
@@ -487,6 +595,23 @@ function frame(nowMs) {
   // 쓰러져 있는 동안은 손에 든 무기를 그리지 않는다
   if (!game.health.dead) renderer.render(viewScene, viewCamera);
   requestAnimationFrame(frame);
+}
+
+// 장면의 텍스처와 그래픽 카드에 올렸는지 (하네스가 처음 쓸 때 올라가는 텍스처를 찾는다, harness/firstuse.mjs)
+function listTextures(r, scenes) {
+  const out = new Map();
+  const slots = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "alphaMap", "emissiveMap", "bumpMap"];
+  for (const sc of scenes)
+    sc.traverse((o) => {
+      for (const m of [o.material].flat().filter(Boolean))
+        for (const k of slots) {
+          const t = m[k];
+          if (!t || out.has(t.uuid)) continue;
+          const src = t.image?.currentSrc || t.image?.src || "";
+          out.set(t.uuid, { name: t.name || src.split("/").pop().split("?")[0] || t.image?.constructor?.name || "?", owner: o.name || o.type, material: m.name || m.type, slot: k, uploaded: !!r.properties.get(t).__webglTexture, visible: o.visible });
+        }
+    });
+  return [...out.values()];
 }
 
 // 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
@@ -503,7 +628,7 @@ function placeView(alpha) {
   camera.position.set(x, z + eye, -y);
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
   // 쏜 발의 반동은 화면에만 VIEW.kickTicks 에 나눠 그린다 (view/viewkick.js). 조준과 판정은 sim 의 반동 그대로다.
-  const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow);
+  const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow, !control.viewPunchOff);
   const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha + kickOff.yaw;
   const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha + kickOff.pitch;
   camera.rotation.set(Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, input.pitch + rp)), input.yaw + ry, 0);
@@ -520,14 +645,14 @@ function placeView(alpha) {
   updateHud(tickNow);
 }
 
-loadAssets()
+Promise.all([loadAssets(), loadSounds()])
   .then(() => {
     status.textContent = "화면을 클릭하면 시작합니다";
     requestAnimationFrame(frame);
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }) }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
       );
     }
   })

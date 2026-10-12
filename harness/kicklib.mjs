@@ -57,6 +57,9 @@ export async function measure(page, scene, sub, sway, viewKick = true) {
       h.resetHealth();
       h.setSway(sway);
       h.setViewKick(viewKick);
+      // 한 발마다 화면 튐(2026-10-11, 저자가 정한 0.4~1.8°)은 한 틱에 가장 크게 튀는 것이 목적이라 여기서 끈다. 여기는
+      // 나눠 그린 시점 반동만 잰다. 화면 튐의 크기와 길이, 탄에 영향 없음은 harness/recoil.mjs 가 잰다
+      h.setViewPunch?.(false);
       h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 }); // 마당에서 북쪽을 본다
       if (scene.prepare) {
         h.selectSlot(scene.prepare);
@@ -102,6 +105,7 @@ export async function photo(page, scene, tick, path) {
       h.resetHealth();
       h.setSway(true);
       h.setViewKick(true);
+      h.setViewPunch?.(true);
       h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 });
       if (scene.prepare) {
         h.selectSlot(scene.prepare);

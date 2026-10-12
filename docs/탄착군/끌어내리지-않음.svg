@@ -28,46 +28,46 @@
 <text x="4" y="117" font-size="10" fill="#9a8a6a">120cm</text>
 <text x="4" y="37" font-size="10" fill="#9a8a6a">160cm</text>
 <path d="M184 360H216M200 376V344" stroke="#2a7d2a" stroke-width="2"/>
-<polyline fill="none" stroke="#b05a3c" stroke-opacity="0.35" stroke-width="1" points="199.9,360.1 194.5,337.0 203.7,308.7 194.3,280.8 190.7,239.2 191.9,211.4 205.6,180.9 200.1,159.4 195.6,146.9 201.2,131.1 226.0,126.4 255.7,125.1 238.4,134.2 236.9,107.8 213.3,131.4 208.7,123.2 188.4,126.6 179.9,132.7 161.8,71.9 153.8,80.1 147.1,84.4 190.9,69.1 182.4,93.4 207.4,79.6 203.8,104.0 242.2,51.8 252.2,99.1 233.9,54.2 255.8,84.7 203.8,101.5"/>
+<polyline fill="none" stroke="#b05a3c" stroke-opacity="0.35" stroke-width="1" points="199.9,360.1 192.8,329.8 205.6,312.3 190.8,298.1 184.1,254.2 185.7,223.0 210.2,176.4 200.2,135.0 191.7,103.2 175.3,45.2 196.2,11.9 240.8,12.4 195.9,31.7 236.5,-17.0 238.7,19.6 241.1,6.4 219.2,10.8 214.1,19.5 195.5,-66.6 191.2,-54.5 143.3,-51.1 167.0,-75.6 148.1,-41.7 176.4,-62.0 164.5,-27.9 211.8,-103.2 219.1,-36.2 228.7,-101.2 295.2,-58.6 227.5,-33.3"/>
 <circle cx="199.9" cy="360.1" r="4" fill="rgb(240,150,90)" stroke="#2b1d12" stroke-width="0.8"/>
 <text x="205.9" y="364.1" font-size="11" fill="#2b1d12">1</text>
-<circle cx="194.5" cy="337.0" r="4" fill="rgb(234,146,88)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="203.7" cy="308.7" r="4" fill="rgb(228,142,86)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="194.3" cy="280.8" r="4" fill="rgb(222,138,84)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="190.7" cy="239.2" r="4" fill="rgb(217,133,82)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="196.7" y="243.2" font-size="11" fill="#2b1d12">5</text>
-<circle cx="191.9" cy="211.4" r="4" fill="rgb(211,129,80)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="205.6" cy="180.9" r="4" fill="rgb(205,125,78)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="200.1" cy="159.4" r="4" fill="rgb(199,121,76)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="195.6" cy="146.9" r="4" fill="rgb(193,117,73)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="201.2" cy="131.1" r="4" fill="rgb(187,113,71)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="207.2" y="135.1" font-size="11" fill="#2b1d12">10</text>
-<circle cx="226.0" cy="126.4" r="4" fill="rgb(181,109,69)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="255.7" cy="125.1" r="4" fill="rgb(176,104,67)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="238.4" cy="134.2" r="4" fill="rgb(170,100,65)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="236.9" cy="107.8" r="4" fill="rgb(164,96,63)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="213.3" cy="131.4" r="4" fill="rgb(158,92,61)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="219.3" y="135.4" font-size="11" fill="#2b1d12">15</text>
-<circle cx="208.7" cy="123.2" r="4" fill="rgb(152,88,59)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="188.4" cy="126.6" r="4" fill="rgb(146,84,57)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="179.9" cy="132.7" r="4" fill="rgb(140,80,55)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="161.8" cy="71.9" r="4" fill="rgb(134,76,53)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="153.8" cy="80.1" r="4" fill="rgb(129,71,51)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="159.8" y="84.1" font-size="11" fill="#2b1d12">20</text>
-<circle cx="147.1" cy="84.4" r="4" fill="rgb(123,67,49)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="190.9" cy="69.1" r="4" fill="rgb(117,63,47)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="182.4" cy="93.4" r="4" fill="rgb(111,59,44)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="207.4" cy="79.6" r="4" fill="rgb(105,55,42)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="203.8" cy="104.0" r="4" fill="rgb(99,51,40)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="209.8" y="108.0" font-size="11" fill="#2b1d12">25</text>
-<circle cx="242.2" cy="51.8" r="4" fill="rgb(93,47,38)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="252.2" cy="99.1" r="4" fill="rgb(88,42,36)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="233.9" cy="54.2" r="4" fill="rgb(82,38,34)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="255.8" cy="84.7" r="4" fill="rgb(76,34,32)" stroke="#2b1d12" stroke-width="0.8"/>
-<circle cx="203.8" cy="101.5" r="4" fill="rgb(70,30,30)" stroke="#2b1d12" stroke-width="0.8"/>
-<text x="209.8" y="105.5" font-size="11" fill="#2b1d12">30</text>
+<circle cx="192.8" cy="329.8" r="4" fill="rgb(234,146,88)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="205.6" cy="312.3" r="4" fill="rgb(228,142,86)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="190.8" cy="298.1" r="4" fill="rgb(222,138,84)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="184.1" cy="254.2" r="4" fill="rgb(217,133,82)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="190.1" y="258.2" font-size="11" fill="#2b1d12">5</text>
+<circle cx="185.7" cy="223.0" r="4" fill="rgb(211,129,80)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="210.2" cy="176.4" r="4" fill="rgb(205,125,78)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="200.2" cy="135.0" r="4" fill="rgb(199,121,76)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="191.7" cy="103.2" r="4" fill="rgb(193,117,73)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="175.3" cy="45.2" r="4" fill="rgb(187,113,71)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="181.3" y="49.2" font-size="11" fill="#2b1d12">10</text>
+<circle cx="196.2" cy="11.9" r="4" fill="rgb(181,109,69)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="240.8" cy="12.4" r="4" fill="rgb(176,104,67)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="195.9" cy="31.7" r="4" fill="rgb(170,100,65)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="236.5" cy="-17.0" r="4" fill="rgb(164,96,63)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="238.7" cy="19.6" r="4" fill="rgb(158,92,61)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="244.7" y="23.6" font-size="11" fill="#2b1d12">15</text>
+<circle cx="241.1" cy="6.4" r="4" fill="rgb(152,88,59)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="219.2" cy="10.8" r="4" fill="rgb(146,84,57)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="214.1" cy="19.5" r="4" fill="rgb(140,80,55)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="195.5" cy="-66.6" r="4" fill="rgb(134,76,53)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="191.2" cy="-54.5" r="4" fill="rgb(129,71,51)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="197.2" y="-50.5" font-size="11" fill="#2b1d12">20</text>
+<circle cx="143.3" cy="-51.1" r="4" fill="rgb(123,67,49)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="167.0" cy="-75.6" r="4" fill="rgb(117,63,47)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="148.1" cy="-41.7" r="4" fill="rgb(111,59,44)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="176.4" cy="-62.0" r="4" fill="rgb(105,55,42)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="164.5" cy="-27.9" r="4" fill="rgb(99,51,40)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="170.5" y="-23.9" font-size="11" fill="#2b1d12">25</text>
+<circle cx="211.8" cy="-103.2" r="4" fill="rgb(93,47,38)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="219.1" cy="-36.2" r="4" fill="rgb(88,42,36)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="228.7" cy="-101.2" r="4" fill="rgb(82,38,34)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="295.2" cy="-58.6" r="4" fill="rgb(76,34,32)" stroke="#2b1d12" stroke-width="0.8"/>
+<circle cx="227.5" cy="-33.3" r="4" fill="rgb(70,30,30)" stroke="#2b1d12" stroke-width="0.8"/>
+<text x="233.5" y="-29.3" font-size="11" fill="#2b1d12">30</text>
 <text x="8" y="464" font-size="15" font-weight="bold" fill="#2b1d12">탄착군: 끌어내리지 않음</text>
 <text x="8" y="484" font-size="12" fill="#4a3c2a">소총 참매, 10m 앞 벽, 30발을 누른 채 연사</text>
-<text x="8" y="502" font-size="12" fill="#4a3c2a">묶음 지름 2.16m, 가장 높은 탄 1.54m</text>
-<text x="8" y="520" font-size="12" fill="#4a3c2a">좌우 -0.26m ~ 0.28m, 격자 20cm</text>
+<text x="8" y="502" font-size="12" fill="#4a3c2a">묶음 지름 3.06m, 가장 높은 탄 2.32m</text>
+<text x="8" y="520" font-size="12" fill="#4a3c2a">좌우 -0.28m ~ 0.48m, 격자 20cm</text>
 </svg>

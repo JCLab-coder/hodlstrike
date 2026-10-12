@@ -377,7 +377,13 @@ async function attack(targetId, weaponId) {
     shots.push({ weapon: weaponId, yaw, pitch, hit: shot?.hit ?? null, hitTarget: hit ? hit.part : null, damage: hit?.damage ?? 0, killed: hit?.killed ?? false });
   }
   if (def.scope) await H_(() => {
-    if (window.__harness.state().weapon.scoped) window.__harness.aim();
+    // 확대를 끈다. 쏘느라 잠깐 풀려 있어도 다음 발 준비가 끝나면 다시 확대되므로, 오른쪽 버튼으로 맨눈이 될 때까지 돈다
+    for (let i = 0; i < 3; i++) {
+      const w = window.__harness.state().weapon;
+      if (!w.scoped && !w.rezoom) break;
+      window.__harness.aim();
+      window.__harness.step(1);
+    }
     window.__harness.step(1);
   });
   const s = await state();

@@ -34,7 +34,7 @@ test("재질은 평면도에서: 종류마다 기본값, 항목의 material 이 
   assert.equal(boxAt([...open.at, 1.0]), undefined, "열린 문은 지나간다");
   // materials 표가 없는 평면도는 기본값
   const bare = buildColliders({ ...plan, materials: undefined, crates: [{ id: "c", at: [1, 1], size: 1 }] });
-  assert.equal(bare.at(-1).material, "wood");
+  assert.equal(bare.find((b) => b.cx === 1 && b.cy === 1).material, "wood");
   assert.equal(bare.floorMaterial, "stone");
 });
 

@@ -78,6 +78,11 @@ export function buildColliders(plan) {
       material: crate.material ?? mat.crate,
     });
   }
+  // 차양: 담에 붙은 얇은 지붕 판 (시험 맵의 '지붕 아래' 자리, 2-17)
+  for (const c of plan.canopies ?? []) {
+    const [x0, y0, x1, y1] = c.rect;
+    boxes.push({ cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, hx: (x1 - x0) / 2, hy: (y1 - y0) / 2, yaw: 0, zMin: c.z, zMax: c.z + c.thickness, material: c.material ?? mat.wall });
+  }
   boxes.floorMaterial = mat.floor;
   return boxes;
 }

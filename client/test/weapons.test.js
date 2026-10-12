@@ -43,7 +43,7 @@ test("무기마다 수치표의 칸을 모두 가진다", () => {
       assert.ok(w.range <= 3, at("근접 무기 range 는 3m 이하"));
     }
     if (w.scope !== null) {
-      assert.ok(isNum(w.scope.fov) && w.scope.fov > 0 && w.scope.fov < 75, at("scope.fov"));
+      assert.ok(Array.isArray(w.scope.levels) && w.scope.levels.length >= 1 && w.scope.levels.every((f, i) => isNum(f) && f > 0 && f < 75 && (i === 0 || f < w.scope.levels[i - 1])), at("scope.levels 는 점점 좁아지는 시야각"));
       assert.ok(isNum(w.scope.unscopedSpread) && w.scope.unscopedSpread > w.spread.max, at("scope.unscopedSpread 는 확대한 퍼짐보다 크다"));
     }
     const s = w.spread;

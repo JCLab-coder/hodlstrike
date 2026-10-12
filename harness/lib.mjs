@@ -16,11 +16,19 @@ export const plan = JSON.parse(readFileSync(join(ROOT, "maps", "map_block.json")
 export const f2 = (v) => (typeof v === "number" ? v.toFixed(2) : String(v));
 
 // harness-output/<이름>-<시각>/ 을 만들어 돌려준다
+// 같은 초에 둘이 만들면(편 마무리가 나눠 돌린 검증 묶음) 뒤에 -2, -3 을 붙인다. 겹쳐 서로의 결과.json 을 덮었다 (2026-10-12)
 export function makeOutDir(name) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-  const dir = join(ROOT, "harness-output", `${name}-${stamp}`);
-  mkdirSync(dir, { recursive: true });
-  return dir;
+  for (let k = 1; ; k++) {
+    const dir = join(ROOT, "harness-output", `${name}-${stamp}${k > 1 ? `-${k}` : ""}`);
+    try {
+      mkdirSync(dir); // 이미 있으면 던진다
+      return dir;
+    } catch (e) {
+      if (e.code === "ENOENT") mkdirSync(join(ROOT, "harness-output"), { recursive: true });
+      else if (e.code !== "EEXIST") throw e;
+    }
+  }
 }
 
 // 주소가 200 으로 답하는지 (오류는 모두 '아직' 으로 친다)
@@ -37,10 +45,11 @@ function ping(url) {
 
 // 개발 서버를 띄운다. HARNESS_URL 을 주면 이미 떠 있는 서버를 쓴다.
 // 스크립트마다 다른 포트를 써서 둘이 함께 돌아도 부딪히지 않게 한다.
-export async function startServer(port) {
+// clientDir 를 주면 그 폴더의 client 로 띄운다 (고치기 전 판을 같은 검사로 돌릴 때)
+export async function startServer(port, clientDir = CLIENT) {
   if (process.env.HARNESS_URL) return { url: process.env.HARNESS_URL, stop() {} };
-  const proc = spawn(process.execPath, [VITE, "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
-    cwd: CLIENT,
+  const proc = spawn(process.execPath, [join(clientDir, "node_modules", "vite", "bin", "vite.js"), "--port", String(port), "--strictPort", "--host", "127.0.0.1"], {
+    cwd: clientDir,
     stdio: ["ignore", "pipe", "pipe"],
   });
   let output = "";
@@ -60,12 +69,21 @@ export async function startServer(port) {
 
 // 화면 없는 크롬과 게임 페이지. 그래픽 카드 없이 WebGL 을 그리도록 소프트웨어 렌더러(SwiftShader)를 켠다.
 // 콘솔 오류는 consoleErrors 에 모인다.
+// 페이지 열기와 재료 불러오기 기다림은 120초 (게임 판정과 상관없다). 편 마무리에서 사진과 게임 시계 검사를 동시에 셋 돌리면
+// 소프트웨어 렌더러가 나뉘어, 처음 여는 페이지가 30초를 넘겼다 (2026-10-12, docs/하네스.md 17장 '나눠 돌리기')
+export const LOAD_TIMEOUT = 120_000;
 export async function launch() {
   const browser = await chromium.launch({
     channel: "chrome",
     headless: true,
     args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
   });
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...a) => {
+    const p = await newPage(...a);
+    p.setDefaultNavigationTimeout(LOAD_TIMEOUT);
+    return p;
+  };
   const page = await browser.newPage({ viewport: VIEWPORT });
   const consoleErrors = [];
   page.on("console", (m) => {
@@ -124,7 +142,7 @@ export function pointerLockStandIn() {
 // 하네스 통로를 열고 게임 시계를 멈춘다
 export async function openHarness(page, url) {
   await page.goto(`${url}?harness=1`);
-  await page.waitForFunction(() => window.__harness, null, { timeout: 30_000 });
+  await page.waitForFunction(() => window.__harness, null, { timeout: LOAD_TIMEOUT });
   await page.evaluate(() => window.__harness.pause());
 }
 

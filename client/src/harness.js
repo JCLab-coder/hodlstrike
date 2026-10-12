@@ -24,13 +24,14 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo, textureList, handleEvent }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
   const holds = new Map();
   const log = [];
   const frameLog = []; // recordFrames 가 적는 화면 한 장마다의 손과 총
+  const firstLog = []; // watchFirsts 가 적는 화면 한 장마다 처음 생기는 것
   let maskSaved = null; // maskWorld 가 숨기기 전의 것
 
   control.beforeTick = (tick) => {
@@ -39,10 +40,17 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       if (tick >= until) holds.delete(name);
     }
   };
+  // 틱마다 섬광의 하얀 정도와 소리의 먹먹함, 공간 (harness/soundworld.mjs 가 둘이 같이 끝나는지 본다)
+  const audioTrace = [];
+  let tracing = false;
   control.afterTick = (events, tick) => {
     for (const ev of events) {
       log.push(compact(ev, tick));
       if (log.length > LOG_SIZE) log.shift();
+    }
+    if (tracing) {
+      const a = control.audio?.(tick) ?? {};
+      audioTrace.push({ tick, now: performance.now(), white: +flashWhite(game.blind, tick).toFixed(4), muffle: a.muffle ?? 0, space: a.space ?? null, mix: a.mix ?? null, spaceMs: a.spaceMs ?? null });
     }
   };
 
@@ -97,6 +105,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           drawing: game.tick < w.drawEndTick,
           drawEndTick: w.drawEndTick,
           scoped: w.scoped,
+          zoom: w.zoom, // 확대 단계 0, 1, 2
+          rezoom: w.rezoom, // 쏘느라 풀린 단계 (다음 발 준비가 끝나면 돌아간다)
+          spread: w.spread, // 쏠수록 쌓인 퍼짐 (라디안)
+          postureAdd: w.postureAdd, // 자세 퍼짐 (라디안, 자세의 add 로 다가가는 중)
         },
         // 무기마다 남은 탄
         inventory: Object.fromEntries(Object.entries(game.inventory).map(([id, x]) => [id, x.ammo])),
@@ -224,7 +236,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       input.wheelQueued += Math.sign(dir);
     },
 
-    // 오른쪽 버튼을 한 번 누른다 (조준경 켜고 끄기)
+    // 오른쪽 버튼을 한 번 누른다 (조준경 켜고 끄기, 칼이면 찌르기)
     aim() {
       input.aimQueued = true;
     },
@@ -260,6 +272,27 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 실제 시계로 그리는 화면 한 장마다 그린 손과 총의 자리를 적는다 (harness/livefire.mjs). on 이 거짓이면 끄고 적은 것을 돌려준다.
     // 장마다: 실제 시각(ms), 틱, 두 틱 사이 alpha, 무기, 탄, 동작 이름과 진행도, 섞는 몫, 앞 동작, 손 파일 동작들의 무게 합,
     // 손과 총의 점(1인칭 카메라 좌표와 화면 자리), 총의 방향. 무게 합이 1 보다 작으면 모자란 몫을 뼈대의 쉬는 자세가 채운다.
+    // 장마다 처음 생기는 것을 가볍게 적는다 (harness/firstuse.mjs): 쓴 셰이더 프로그램, 텍스처, 모양 버퍼, 그리기 호출, 총구 불꽃,
+    // 탄피, 연기, 구멍, 핏자국, 튀는 것의 수, 소리와 일의 수. 그리기 직전에 적으므로 한 장의 값은 그 앞 장까지 그린 결과다
+    // 장면의 텍스처마다 이름, 쓰는 물체와 재질, 그래픽 카드에 올렸는지 (main.js 의 listTextures)
+    textures() {
+      return textureList();
+    },
+
+    watchFirsts(on = true) {
+      if (!on) {
+        control.onFrame = null;
+        return { frames: firstLog.splice(0), sounds: soundLog.slice(), events: log.map((e) => ({ tick: e.tick, type: e.type, weapon: e.weapon })) };
+      }
+      firstLog.length = 0;
+      control.onFrame = (now) => {
+        const r = renderInfo();
+        const fx = shotfx();
+        firstLog.push({ now: +now.toFixed(2), tick: game.tick, programs: r.programs, textures: r.textures, geometries: r.geometries, calls: r.calls, flash: !!fx.flash, shells: fx.shells, puffs: fx.puffs, holes: fx.holes, stains: fx.stains, particles: fx.particles, sounds: soundLog.length, events: log.length });
+      };
+      return true;
+    },
+
     recordFrames(on = true) {
       if (!on) {
         control.onFrame = null;
@@ -279,6 +312,12 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     },
 
     // 다음 화면이 그려질 때까지 기다린다. 화면 사진을 찍기 전에 부른다.
+    // 그려진 조준선 (view/crosshair.js 가 DOM 에 적은 것): 모양, 틈(px), 숨김, 그때 카메라의 세로 시야각과 화면 높이
+    crosshair() {
+      const el = document.querySelector("#crosshair");
+      return { mode: el.dataset.mode ?? null, gap: parseFloat(el.style.getPropertyValue("--gap")), hidden: el.hidden, fov: camera.fov, height: document.querySelector("#game").clientHeight };
+    },
+
     frame() {
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     },
@@ -286,6 +325,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // ---------------------------------------------------- 4) 장면 준비
 
     // 시점 반동을 화면에 나눠 그릴지 (view/viewkick.js). 끄면 예전처럼 한 틱 사이에 다 그린다. 견줘 재려고 둔다
+    // 한 발마다 화면 튐을 켜고 끈다 (켜고 끈 두 판의 카메라 각도 차이로 튐을 잰다, harness/recoil.mjs)
+    setViewPunch(on) {
+      control.viewPunchOff = !on;
+    },
+
     setViewKick(on) {
       control.viewKickOff = !on;
     },
@@ -428,11 +472,33 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     },
 
     // 정한 자리에서 수류탄을 바로 터뜨린다 (장면 검사용, 던지지 않고). 일어난 일을 돌려준다.
-    detonate(type, [x, y, z]) {
+    // live 면 일어난 일을 게임의 그림과 소리(main.js 의 handleEvent)까지 보낸다 (소리 검사, harness/soundworld.mjs).
+    // 그때 플레이어가 맞은 일(playerHit, playerDown)과 과녁을 맞힌 표시(hit)는 소리로 보내지 않고 체력을 되돌린다 (터지는 소리만 재려고.
+    // 과녁 맞힘 표시 소리는 자리 없이 바로 나서 먼 폭발의 늦음과 무게중심을 흐렸다, 2026-10-12)
+    detonate(type, [x, y, z], { live = false } = {}) {
       const events = [];
       burst(game, { id: game.nextGrenadeId++, type, x, y, z }, game.tick, events);
       for (const ev of events) log.push(compact(ev, game.tick));
+      if (live) {
+        for (const ev of events) if (!["playerHit", "playerDown", "hit"].includes(ev.type)) handleEvent(ev, game.tick);
+        api.resetHealth();
+      }
       return events.map((ev) => compact(ev, game.tick));
+    },
+
+    // 일 하나를 게임의 그림과 소리(main.js 의 handleEvent)로 보낸다. 예: 군인 총소리 { type: "enemyShot", origin, dir, hit }.
+    // 보낸 때의 실제 시계(performance.now)를 돌려준다
+    live(ev) {
+      const t = performance.now();
+      handleEvent(ev, game.tick);
+      return t;
+    },
+
+    // 틱마다 하얀 정도, 먹먹함, 공간을 적기 시작하거나 멈추고 적은 것을 돌려준다
+    audioTrace(on = true) {
+      tracing = on;
+      if (on) audioTrace.length = 0;
+      return audioTrace.slice();
     },
 
     // 과녁에 방어구를 입히거나 벗긴다. ids 가 없으면 모두. vest, helmet 가운데 준 것만 바꾼다.
@@ -500,7 +566,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 
   function kickNow() {
     if (control.viewKickOff || !control.viewKick) return { yaw: 0, pitch: 0 };
-    const k = viewKickOffset(control.viewKick, game.tick);
+    const k = viewKickOffset(control.viewKick, game.tick, !control.viewPunchOff);
     return { yaw: deg(k.yaw), pitch: deg(k.pitch) };
   }
 
@@ -511,7 +577,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 // 일을 기록하기 좋게 줄인다. 반직선 방향 같은 큰 값은 뺀다.
 function compact(ev, tick) {
   const out = { tick, type: ev.type };
-  if (ev.type === "shot" || ev.type === "swing") {
+  if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab") {
     out.weapon = ev.weapon;
     out.aim = { yaw: deg(ev.aim.yaw), pitch: deg(ev.aim.pitch) };
     out.dir = ev.dir; // 퍼짐까지 들어간 실제 탄 방향 (평면도 좌표 단위 벡터)
@@ -527,7 +593,7 @@ function compact(ev, tick) {
   if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part, material: ev.hit.material } : null });
   if (ev.type === "playerHit") Object.assign(out, { part: ev.part, raw: ev.raw, damage: ev.damage, absorbed: ev.absorbed, armor: ev.armor, hp: ev.hp, from: ev.from, killed: ev.killed, dist: ev.dist });
   if (ev.type === "footstep") out.at = ev.at;
-  if (ev.type === "scope") out.scoped = ev.scoped;
+  if (ev.type === "scope") Object.assign(out, { scoped: ev.scoped, zoom: ev.zoom, bolt: !!ev.bolt, back: !!ev.back });
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;
     Object.assign(out, { targetId, part, dist, raw, damage, absorbed, armor, killed, hp });

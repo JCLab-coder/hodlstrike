@@ -54,7 +54,8 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
   const holeMeshes = {};
   for (const [material, map] of Object.entries(fx.holes)) {
     // 밉맵을 쓰지 않는다: 멀리서 구멍이 몇 픽셀로 줄 때 밉맵은 밝은 테와 어두운 가운데를 섞어 회색으로 만든다
-    // (쇠 구멍이 10m 에서 어두운 가운데 1.6px). 원래 그림에서 바로 골라 가운데가 또렷하게 남는다 (harness/holes.mjs)
+    // (쇠 구멍이 10m 에서 어두운 가운데 1.6px). 원래 그림에서 바로 골라 가운데가 또렷하게 남는다 (harness/holes.mjs).
+    // 2026-10-11 그림을 512px 로 키우며 밉맵을 켜 보니 6m, 10m 에서 나무와 쇠 구멍의 어두운 가운데가 0px 이 되어 다시 껐다
     map.generateMipmaps = false;
     map.minFilter = THREE.LinearFilter;
     map.needsUpdate = true;

@@ -174,21 +174,49 @@ test("권총 탄창이 비면 빈 소리가 나고, 재장전하면 권총 탄�
 
 // ------------------------------------------------------------ 저격총
 
-test("저격총: 오른쪽 버튼으로 확대를 켜고 끈다. 꺼내는 동안과 재장전 중에는 확대하지 못하고, 재장전하면 풀린다", () => {
+test("저격총: 오른쪽 버튼으로 맨눈, 1단계, 2단계, 맨눈을 돈다. 꺼내는 동안과 재장전 중에는 확대하지 못하고, 재장전하면 풀린다", () => {
   const g = setup();
   once(g, { slot: 1 });
   assert.equal(g.weapon.id, "sniper");
   assert.deepEqual(of(once(g, { aim: true }), "scope"), [], "꺼내는 중");
   hold(g, SNIPER.drawTicks);
-  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => e.scoped), [true]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[true, 1]]);
   assert.equal(g.weapon.scoped, true);
-  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => e.scoped), [false]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[true, 2]]);
+  assert.deepEqual(of(once(g, { aim: true }), "scope").map((e) => [e.scoped, e.zoom]), [[false, 0]]);
   once(g, { aim: true });
   once(g, { fire: true });
   hold(g, SNIPER.fireIntervalTicks);
+  assert.equal(g.weapon.zoom, 1, "쏘고 다음 발 준비가 끝나면 같은 단계로");
   const ev = once(g, { reload: true });
   assert.deepEqual(of(ev, "scope").map((e) => e.scoped), [false]);
   assert.deepEqual(of(once(g, { aim: true }), "scope"), [], "재장전 중");
+});
+
+test("저격총: 확대한 채 쏘면 쏜 틱에 풀리고, 다음 발 준비가 끝나는 틱에 같은 단계로 다시 확대한다. 그사이 오른쪽 버튼은 맨눈에서 한 단계", () => {
+  const g = setup();
+  once(g, { slot: 1 });
+  hold(g, SNIPER.drawTicks);
+  once(g, { aim: true });
+  once(g, { aim: true });
+  assert.equal(g.weapon.zoom, 2);
+  const shotTick = g.tick;
+  const ev = once(g, { fire: true });
+  assert.deepEqual(of(ev, "scope").map((e) => [e.zoom, e.bolt]), [[0, true]], "쏜 틱에 풀림");
+  assert.equal(of(ev, "shot").length, 1);
+  let back = null;
+  while (g.tick < shotTick + SNIPER.fireIntervalTicks + 2) {
+    const t = g.tick;
+    if (of(once(g, {}), "scope").length) back = t;
+  }
+  assert.equal(back, shotTick + SNIPER.fireIntervalTicks, "다음 발 준비가 끝나는 틱");
+  assert.equal(g.weapon.zoom, 2, "같은 단계");
+  // 다시 쏘고 풀린 동안 오른쪽 버튼: 다시 확대를 그만두고 1단계
+  once(g, { fire: true });
+  once(g, { aim: true });
+  assert.equal(g.weapon.zoom, 1);
+  hold(g, SNIPER.fireIntervalTicks);
+  assert.equal(g.weapon.zoom, 1);
 });
 
 test("다른 무기는 오른쪽 버튼에 반응하지 않고, 저격총을 내리면 확대가 풀린다", () => {
@@ -314,4 +342,50 @@ test("칼은 누르고 있으면 휘두르는 간격마다 휘두른다", () => 
   equip(g, { slot: 3 });
   const ev = hold(g, 3 * KNIFE.fireIntervalTicks, { fire: true });
   assert.equal(of(ev, "swing").length, 3);
+});
+
+// ------------------------------------------------------------ 칼 찌르기 (오른쪽 버튼, 기획서 '2-1 더함. 무기 무게와 칼 찌르기')
+
+const STAB = { ...KNIFE, damage: 65 }; // 기획서의 찌르기 피해
+
+test("칼을 든 채 오른쪽 버튼이면 찌른다. 몸통에 65, 거리 감소 없이", () => {
+  const g = setup(T03[0] - 1.2, T03[1]);
+  equip(g, { slot: 3 });
+  const ev = once(g, { ...aimAt(g, see(g, "body")), aim: true });
+  assert.deepEqual(of(ev, "swing"), []);
+  const stab = of(ev, "stab")[0];
+  assert.ok(stab, "찌르기가 나가야 한다");
+  assert.equal(stab.hit.kind, "target");
+  const hit = of(ev, "hit")[0];
+  assert.equal(hit.part, "body");
+  assert.equal(hit.damage, expectedRaw(STAB, "body", hit.dist));
+  assert.equal(hit.damage, 65);
+});
+
+test("찌르기는 1.4m 보다 먼 과녁에 닿지 않는다 (휘두르기는 닿는 거리)", () => {
+  // 눈에서 몸통 앞면까지 1.4m 와 휘두르기 거리(range) 사이
+  const g = setup(T03[0] - 1.75, T03[1]);
+  equip(g, { slot: 3 });
+  const aim = aimAt(g, see(g, "body"));
+  const ev = once(g, { ...aim, aim: true });
+  assert.equal(of(ev, "stab")[0].hit, null);
+  assert.deepEqual(of(ev, "hit"), []);
+  hold(g, 60);
+  const sw = once(g, { ...aim, fire: true });
+  assert.equal(of(sw, "swing")[0].hit?.kind, "target", "같은 자리에서 휘두르기는 닿는다");
+  const d = of(sw, "hit")[0].dist;
+  assert.ok(d > 1.4 && d <= KNIFE.range, `휘두르기가 닿은 거리 ${d}`);
+});
+
+test("찌르고 1.0초 (60틱) 동안은 찌르기도 휘두르기도 나가지 않는다", () => {
+  const g = setup();
+  equip(g, { slot: 3 });
+  const first = once(g, { aim: true });
+  assert.equal(of(first, "stab").length, 1);
+  const wait = hold(g, 59, { fire: true, aim: true });
+  assert.deepEqual([...of(wait, "stab"), ...of(wait, "swing")], []);
+  const next = once(g, { aim: true });
+  assert.equal(of(next, "stab").length, 1, "60틱째에는 다시 찌른다");
+  const ev = hold(g, 3 * 60, { aim: true });
+  assert.equal(of(ev, "stab").length, 3);
 });

@@ -28,7 +28,20 @@ export const MOVE = {
   crouchSpeed: 1.6, // 앉아서 움직일 때 (m/s)
 };
 
+// 확대한 채 움직일 때 조준경 흔들림 (sim/weapon.js 의 settlePosture). 흔들림 = 자세 퍼짐 × share 를 두 주기의 사인으로.
+// 탄이 나가는 가운데 방향도 같이 흔들린다 (sim/game.js). 목표와 까닭은 docs/기획서.md '2-1 더함. 저격총 확대'
+export const SCOPE_SWAY = { share: 0.7, periodX: 1.1, periodY: 0.7 };
+
 // 플레이어의 체력과 방어구. 맞는 판정 상자는 과녁과 같은 부위(TARGET.parts)를 지금 몸 높이에 맞춰 늘이거나 줄인다.
+// 맞았을 때 (sim/game.js 의 damagePlayer). 서버도 같은 sim 을 돌려 같은 값이 된다. 목표와 까닭은 docs/기획서.md '2-1 더함. 반동이 무겁다'.
+export const HURT = {
+  flinchPer10Deg: 0.6, // 피해 10마다 시점이 위로 튀는 각도 (도)
+  flinchMaxDeg: 2.4, // 많아야
+  flinchYawShare: 0.5, // 좌우로는 위로 튄 것의 이만큼 (왼쪽이나 오른쪽, hurtRng 로 고른다)
+  slowSeconds: 0.4, // 맞은 뒤 이 동안
+  slowScale: 0.65, // 걷는 빠르기 배율
+};
+
 export const HEALTH = {
   hp: 100,
   vest: true, // 방탄복을 입고 시작한다 (몸통, 팔. 막는 비율은 쏜 무기의 관통력)
@@ -149,6 +162,15 @@ export const SOLDIER = {
   flashTicks: 3, // 되쏘는 군인의 총구 불꽃이 보이는 시간
 };
 
+// 조준선 (view/crosshair.js). 틈은 퍼짐에서 오고, 조준선만 쓰는 숫자는 이것뿐이다.
+export const CROSSHAIR = {
+  minGapPx: 3, // 퍼짐이 아주 작아도 갈래가 가운데에 붙지 않게 (서서 쏜 소총 첫 발 0.11° 는 화면에서 1px 이 안 된다)
+  // 잘 보이게 (docs/기획서.md '조준선이 잘 보이는 기준'): 갈래 길이는 화면 높이에 비례, 가운데 선은 720px 마다 2px.
+  // 빛깔과 1px 검은 테두리는 style.css 의 #crosshair
+  armOfHeight: 0.017, // 720px 화면에서 12px
+  thickPer720: 2,
+};
+
 export const VIEW = {
   fov: 75, // 세상을 보는 세로 시야각 (도). 조준과 판정은 이 카메라로 한다
   viewmodelFov: 40, // 1인칭 손과 총만 그리는 카메라의 세로 시야각 (도). 그 시절 게임처럼 좁게 해 총을 눈에서 떨어뜨려도 크고 덜 일그러진다. blender/arms_v1.py, harness/fit_view.py 와 같은 값
@@ -157,6 +179,7 @@ export const VIEW = {
   // 쏜 발의 시점 반동을 화면에만 이만큼의 틱에 나눠 그린다 (client/src/view/viewkick.js). 조준과 판정은 sim 의 반동 그대로.
   // 반동이 있는 무기의 가장 짧은 연사 간격(소총 6틱) 이하여야 다음 탄이 나갈 때 조준점이 탄 방향과 같다.
   kickTicks: 6,
+  punchTicks: 3, // 한 발마다 화면 튐이 돌아오는 틱 (0.05초, view/viewkick.js)
 };
 
 // 1인칭 손 동작 (client/src/view/viewmodel.js, 동작 모양은 blender/arms_actions.py). 시간은 틱.

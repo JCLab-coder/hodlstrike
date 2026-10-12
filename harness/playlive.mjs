@@ -3,7 +3,7 @@
 //  - `vite build` 로 만든 배포 빌드(하네스 통로가 없다)를 정적 서버로 띄워, 실제 크롬(그래픽 카드로 그린다)과 실제 시계로 돌린다.
 //    기본은 화면 없는 크롬이고 마우스와 키는 크롬 안으로 넣는다. 화면 없는 크롬은 마우스 잠금을 거절하므로 하네스가 Pointer Lock
 //    API 자리를 대신한다 (lib.mjs 의 pointerLockStandIn, 못 재는 것은 docs/하네스.md 20장). --headed 면 화면 있는 창으로 띄운다.
-//  - 화면을 클릭해 마우스를 잠그고, 마우스를 누른 채 연사하고, R 로 장전하고, 숫자키와 휠로 무기를 바꾸고, 칼을 휘두르고,
+//  - 화면을 클릭해 마우스를 잠그고, 마우스를 누른 채 연사하고, R 로 장전하고, 숫자키와 휠로 무기를 바꾸고, 칼을 휘두르고 오른쪽 버튼으로 찌르고,
 //    수류탄을 던진다. 마우스도 조금씩 움직인다.
 //  - 그동안 크롬이 그린 화면을 한 장도 빼지 않고 받아(DevTools 의 화면 전송) 영상(화면.webm)으로 묶는다.
 //  - 숫자: 화면 픽셀만으로 장마다 '튐 지수' 를 잰다. 배포 빌드에는 게임 속을 읽는 통로가 없으므로 사람 눈과 같은 것만 본다.
@@ -41,7 +41,7 @@ const MODES = opt("--modes", "display").split(",");
 
 // ------------------------------------------------------------ 배포 빌드와 정적 서버
 
-function build(clientDir, outDir) {
+export function build(clientDir, outDir) {
   const vite = join(clientDir, "node_modules", "vite", "bin", "vite.js");
   return new Promise((ok, fail) => {
     const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir });
@@ -51,8 +51,8 @@ function build(clientDir, outDir) {
     p.on("exit", (code) => (code === 0 ? ok() : fail(new Error(`빌드 실패:\n${log}`))));
   });
 }
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml" };
-function serveStatic(dir, port) {
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml", ".m4a": "audio/mp4" };
+export function serveStatic(dir, port) {
   const server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^(\.\.[/\\])+/, "");
     let file = join(dir, path);
@@ -163,6 +163,14 @@ async function play(page, mark, expect) {
   h = await hud();
   expect("칼로 바꿈 (탄 없음)", h.ammo === "-", h);
   await holdFire(1800);
+  await sleep(400);
+  mark("칼 찌르기 둘 (오른쪽 버튼)");
+  for (let n = 0; n < 2; n++) {
+    await m.down({ button: "right" });
+    await sleep(60);
+    await m.up({ button: "right" });
+    await sleep(1150);
+  }
   mark("수류탄 던지기 둘 (4)");
   await k.press("Digit4");
   await sleep(1000);
@@ -238,7 +246,7 @@ function makeVideo(frameDir, times, out) {
   if (r.status !== 0) throw new Error(`ffmpeg 영상: ${r.stderr}`);
 }
 
-async function sheet(browser, files, labels, out, cols = 6, width = 320) {
+export async function sheet(browser, files, labels, out, cols = 6, width = 320) {
   const page = await browser.newPage({ viewport: { width: cols * (width + 4), height: 400 } });
   const html = `<body style="margin:0;background:#222;color:#eee;font:12px sans-serif;display:grid;grid-template-columns:repeat(${cols},${width}px);gap:4px">` +
     files.map((f, i) => `<div><img width=${width} src="data:image/jpeg;base64,${readFileSync(f).toString("base64")}"><div>${labels[i]}</div></div>`).join("") + "</body>";

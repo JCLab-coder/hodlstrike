@@ -1,6 +1,6 @@
 // 실제 시계로 그린 화면의 손과 총 (편 마무리에서 돈다). 이 맥의 실제 크롬을 화면 없이(그래픽 카드로 그린다, --headed 면 화면 있는
 // 창으로) 띄우고, 게임 시계를
-// 하네스가 넘기지 않고 실제 시간으로 흐르게 둔 채, 무기마다 꺼내고 쏘고 장전하고 휘두르고 던진다. 그동안 게임이 그린 화면 한 장마다
+// 하네스가 넘기지 않고 실제 시간으로 흐르게 둔 채, 무기마다 꺼내고 쏘고 장전하고 휘두르고 찌르고 던진다. 그동안 게임이 그린 화면 한 장마다
 // 손과 총의 자리, 그때 쓰인 동작 이름과 진행도, 섞는 몫, 손 동작 무게의 합을 적는다 (client/src/harness.js 의 recordFrames).
 //
 // 왜 따로 있나 (2026-10-11): 2편의 쏠 때 움직임 검사(kicklib.mjs)와 손 동작 검사(actions.mjs)는 하네스가 게임 시계를 한 틱씩
@@ -45,7 +45,7 @@ export const LIMITS = {
     rifle: { draw: 12, reload: 3, reloadEmpty: 4 },
     pistol: { draw: 11, reload: 7 },
     sniper: { draw: 6, reload: 3 },
-    knife: { draw: 3, swing: 6.5 },
+    knife: { draw: 3, swing: 6.5, stab: 5.5 }, // 찌르기는 넣을 때(2026-10-11, 2-15) 같은 방식으로: 120Hz 가장 빠른 3.66m/s 의 1.5배
     frag: { draw: 51, throw: 23 },
   },
 };
@@ -132,13 +132,19 @@ async function scenario() {
   }
   h.hold("reload", 2);
   await sleep(3300);
-  // 칼: 꺼내기, 휘두르기
+  // 칼: 꺼내기, 휘두르기, 찌르기 (오른쪽 버튼)
   mark("칼");
   await to(3, "knife");
   await sleep(600);
   h.hold("fire", 600);
   await sleep(1800);
   h.hold("fire", 0);
+  await sleep(400);
+  mark("칼 찌르기");
+  for (let k = 0; k < 2; k++) {
+    h.aim();
+    await sleep(1150);
+  }
   // 수류탄: 꺼내기, 던지기 둘
   mark("수류탄");
   await to(4, "frag");
