@@ -439,17 +439,21 @@ function handleEvent(ev, tick) {
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
       sounds.dry(game.weapon.id);
       break;
-    case "hit":
+    case "hit": {
+      // 맞은 소리는 맞은 군인의 자리에서 (머리는 1.65m, 몸은 1.1m 높이쯤)
+      const t = game.targets.find((x) => x.id === ev.targetId);
+      const at = t ? [t.x, t.y, ev.part === "head" ? 1.65 : 1.1] : null;
       if (ev.part === "head") {
-        sounds.headshot(ev.killed);
+        sounds.headshot(ev.killed, at);
         lastHeadshotTick = tick;
       } else {
-        sounds.hit(ev.killed);
+        sounds.hit(ev.killed, at);
       }
       crosshair.classList.remove("hit");
       void crosshair.offsetWidth; // 애니메이션을 처음부터 다시
       crosshair.classList.add("hit");
       break;
+    }
   }
 }
 

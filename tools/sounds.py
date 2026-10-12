@@ -1,15 +1,19 @@
-"""총과 손의 소리를 만든다 (docs/기획서.md '2-1 더함. 총과 손의 소리', docs/출처.md '소리').
+"""게임 안 소리를 만든다 (docs/기획서.md '2-1 더함. 총과 손의 소리', '2-1 더함. 폭발과 공간의 소리', docs/출처.md '소리').
 
-총소리 앞의 찢는 소리와 몸통은 CC0 실총 녹음(The Free Firearm Sound Library)에서 한 발씩 잘라 쓰고, 낮은 울림, 꼬리,
-기계음(노리쇠, 방아쇠, 탄창, 칼)은 여기서 합성해 섞는다. 같은 씨앗이면 늘 같은 파일이 나온다.
+모든 소리는 CC0 녹음을 잘라 다듬은 것이다. 총소리, 손 소리(꺼내기, 빈 방아쇠, 탄창, 노리쇠), 조준경은 The Free Firearm Sound
+Library(총소리는 Prepared 판, 손 소리는 원본 판 Raw Master Tracks)에서, 칼, 맞는 소리, 쓰러짐, 발소리, 탄 맞는 소리, 탄피,
+수류탄은 Freesound 의 CC0 녹음에서 자른다. 합성(띠로 거른 잡음의 꼬리)은 녹음을 받치는 데만 쓰고, 사인파나 삼각파 같은 순음은
+쓰지 않는다 (2026-10-12 고침: 손 소리가 무기마다 정한 주파수 셋의 사인파로 '팅팅' 울렸다). 같은 씨앗이면 늘 같은 파일이 나온다.
 
-받은 원본은 저장소 밖에 둔다 (기본 ~/bookwork/sounds-raw). 이 스크립트는 원본을 읽기만 하고 인터넷에 접속하지 않는다.
+받은 원본은 저장소 밖에 둔다 (기본 ~/bookwork/sounds-raw: ffsl/, ffsl-raw/, freesound/). 이 스크립트는 원본을 읽기만 하고
+인터넷에 접속하지 않는다.
 
     python3 tools/sounds.py                                   # assets/sounds/*.m4a (형식은 --format, 기본은 하네스로 고른 것)
     python3 tools/sounds.py --wav /tmp/x                      # 다듬은 소리를 WAV 로만 (형식 고르기 검사용)
 
-다듬기: 모노 48kHz, 40Hz 아래를 거름(마이크 바람 같은 울렁임), 앞 무음 1ms 이하(가장 큰 크기의 10% 를 처음 넘는 곳이 1ms 안),
-꼬리를 소리마다 정한 길이에서 자르고 20ms 페이드, 최고점 -1dBFS. 총은 무기마다 변주 셋(다른 발 녹음과 다른 씨앗의 합성).
+다듬기: 모노 48kHz, 녹음 토막은 100Hz 아래(전기 험, 손 떨림)를 거르고, 앞 무음 1ms 이하(가장 큰 크기의 10% 를 처음 넘는 곳이
+1ms 안), 꼬리를 소리마다 정한 길이에서 자르고 20ms 페이드, 최고점 -1dBFS. 무기마다 무게가 다르게 들리게 손 소리의 빠르기(높이)와
+띠를 다르게 한다: 저격총은 낮고 느리게, 권총은 높고 빠르게.
 """
 
 import argparse
@@ -28,6 +32,8 @@ LEAD = 0.001
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 FFSL = "ffsl/x/Prepared SFX Library"
+FFRAW = "ffsl-raw/Master Tracks"  # 원본 판: 총마다 손 소리 (탄창, 노리쇠, 빈 방아쇠, 안전장치)
+FREE = "freesound"  # Freesound CC0, 파일 이름은 소리 번호 (docs/출처.md)
 
 # 녹음에서 쓰는 발: (원본 파일, 발이 시작하는 곳(초), 원래 이름, 주소). 시작은 대략이고 스크립트가 그 둘레 50ms 에서 다시 찾는다
 FFSL_URL = "https://opengameart.org/content/the-free-firearm-sound-library"
@@ -73,36 +79,6 @@ def place(dst, src, at):
     return dst
 
 
-def modes(rng, sec, freqs, decays, gains, jitter=0.02):
-    """쇠붙이가 부딪친 울림: 서로 배수가 아닌 여러 주파수의 줄어드는 사인파 (무기마다 다른 주파수)"""
-    t = t_axis(sec)
-    out = np.zeros_like(t)
-    for f, d, g in zip(freqs, decays, gains):
-        f = f * (1 + rng.uniform(-jitter, jitter))
-        out += g * np.sin(2 * np.pi * f * t + rng.uniform(0, 2 * np.pi)) * np.exp(-t / d)
-    return out
-
-
-def click(rng, sec, freqs, decays, gains, tick_hz, tick_gain=0.6):
-    """기계음 하나: 맞부딪는 순간의 짧은 잡음(대역 tick_hz)과 쇠 울림"""
-    n = noise(rng, 0.004) * np.hanning(int(0.004 * RATE))
-    lo, hi = tick_hz
-    n = sosfilt(sos("bandpass", [lo, hi], 2), n)
-    out = modes(rng, sec, freqs, decays, gains)
-    place(out, tick_gain * n / (np.abs(n).max() + 1e-9), 0)
-    return out
-
-
-def boom(rng, sec, f0, f1, decay, gain=1.0):
-    """낮은 울림: f0 에서 f1 로 떨어지는 사인과 거른 잡음"""
-    t = t_axis(sec)
-    f = f1 + (f0 - f1) * np.exp(-t / (decay * 0.6))
-    phase = 2 * np.pi * np.cumsum(f) / RATE
-    s = np.sin(phase) * np.exp(-t / decay)
-    n = sosfilt(sos("lowpass", f0 * 1.5, 2), noise(rng, sec)) * np.exp(-t / (decay * 0.8))
-    return gain * (s + 0.5 * n / (np.abs(n).max() + 1e-9))
-
-
 def tail(rng, sec, band, decay, gain, delay=0.0):
     """총소리의 꼬리: 띠로 거른 잡음이 길게 줄어든다 (총 자체의 울림, 공간 울림은 2-17)"""
     t = t_axis(sec)
@@ -112,26 +88,10 @@ def tail(rng, sec, band, decay, gain, delay=0.0):
     return gain * n * e
 
 
-def whoosh(rng, sec, f_from, f_peak, f_to, q, peak_at):
-    """칼이 바람을 가르는 소리: 가운데 주파수가 오르내리는 띠 잡음, 가운데에서 가장 크다"""
-    n = noise(rng, sec)
-    t = t_axis(sec)
-    out = np.zeros_like(t)
-    hop = 256
-    for s in range(0, len(t) - hop, hop):
-        x = t[s] / sec
-        fc = f_from + (f_peak - f_from) * min(1, x / peak_at) if x < peak_at else f_peak + (f_to - f_peak) * (x - peak_at) / (1 - peak_at)
-        bw = fc / q
-        seg = sosfilt(sos("bandpass", [max(40, fc - bw / 2), min(RATE / 2 - 100, fc + bw / 2)], 2), n[max(0, s - 2048) : s + hop])[-hop:]
-        out[s : s + hop] = seg
-    e = np.exp(-(((t / sec) - peak_at) ** 2) / (2 * 0.18**2))
-    return out * e
-
-
-def finish(x, length):
-    """앞 무음 1ms 이하, length 에서 자르고 20ms 페이드, 최고점 -1dBFS"""
+def finish(x, length, onset=0.1):
+    """앞 무음 1ms 이하, length 에서 자르고 20ms 페이드, 최고점 -1dBFS. 앞은 가장 큰 크기의 onset 몫을 처음 넘는 곳"""
     top = np.abs(x).max()
-    first = int(np.argmax(np.abs(x) > top * 0.1))
+    first = int(np.argmax(np.abs(x) > top * onset))
     start = max(0, first - int(LEAD * RATE * 0.5))
     x = x[start:]
     x = x[: int(length * RATE)].copy()
@@ -139,6 +99,52 @@ def finish(x, length):
     x[-f:] *= np.linspace(1, 0, f) ** 2
     x *= 10 ** (PEAK_DB / 20) / (np.abs(x).max() + 1e-12)
     return x
+
+
+# ------------------------------------------------------------ 녹음 토막
+
+_sources = {}
+
+
+def source(raw, rel):
+    if rel not in _sources:
+        _sources[rel] = load(os.path.join(raw, rel))
+    return _sources[rel]
+
+
+def grab(raw, rel, at, sec, high=100, search=0.05):
+    """녹음 한 토막: at(초) 둘레 ±search 에서 가장 큰 크기의 10% 를 처음 넘는 곳부터 sec 초. high Hz 아래를 거르고
+    (전기 험, 손 떨림), 끝 10ms 를 줄이고, 최고점 1"""
+    x = source(raw, rel)
+    if high:
+        x = sosfiltfilt(sos("highpass", high), x)
+    a = max(0, int((at - search) * RATE))
+    w = x[a : int((at + search + sec) * RATE)]
+    top = np.abs(w).max()
+    on = a + int(np.argmax(np.abs(w) > top * 0.1))
+    y = x[max(0, on - 48) : on + int(sec * RATE)].copy()
+    n = min(len(y), int(0.01 * RATE))
+    y[-n:] *= np.linspace(1, 0, n)
+    return y / (np.abs(y).max() + 1e-12)
+
+
+def ff(gun, n):
+    """FFSL 원본 판의 손 소리 (총 폴더, 트랙 이름)"""
+    return f"{FFRAW}/{gun}/{n}.wav"
+
+
+def fs(n):
+    """Freesound 소리 번호"""
+    return f"{FREE}/{n}.ogg"
+
+
+def hump(x):
+    """천천히 커졌다 줄어든다 (스치는 소리)"""
+    return x * np.sin(np.pi * np.arange(len(x)) / len(x))
+
+
+def lowpass(x, f, order=4):
+    return sosfilt(sos("lowpass", f, order), x)
 
 
 # ------------------------------------------------------------ 총소리
@@ -155,69 +161,44 @@ def recorded_shot(raw, rel, at):
 
 
 def shot(raw, weapon, k):
-    """총소리 한 발. 무기마다 녹음 층과 합성 층의 섞임이 다르다"""
+    """총소리 한 발. 무기마다 녹음 층과 받침의 섞임이 다르다. 낮은 울림은 같은 녹음을 늘여 낮춘 것, 쏜 뒤의 기계음은 같은 총의
+    노리쇠 녹음 (2026-10-12 까지는 사인파로 만들었다)"""
     rng = np.random.default_rng(1000 * (1 + ["rifle", "pistol", "sniper"].index(weapon)) + k)
     rel, at = SHOTS[weapon][k]
     rec = recorded_shot(raw, rel, at)
     if weapon == "rifle":
-        # 중간 무게: 녹음(가운데 1.6kHz, 250Hz~4kHz 로 거름) + 짧은 울림 + 노리쇠가 돌아오는 '척' + 0.35초 꼬리
+        # 중간 무게: 녹음(250Hz~3kHz 로 거름) + 0.75 빠르기로 늘여 낮춘 녹음의 300Hz 아래 + 노리쇠가 돌아오는 '척'(AK-47 원본) + 0.35초 꼬리
         out = np.zeros(int(0.6 * RATE))
         place(out, sosfilt(sos("bandpass", [250, 3000], 2), rec) * 1.4, 0)
-        place(out, boom(rng, 0.3, 220, 120, 0.04, 0.3), 0.001)
-        place(out, 0.18 * click(rng, 0.06, [1900, 3150, 4700], [0.012, 0.009, 0.006], [1, 0.6, 0.4], (2500, 6000)), 0.045 + rng.uniform(0, 0.006))
+        place(out, lowpass(stretch(rec, 0.75), 300) * 0.35, 0.001)
+        place(out, 0.18 * grab(raw, ff("AK-47", "C_1"), 0.29, 0.06, 1500), 0.045 + rng.uniform(0, 0.006))
         place(out, tail(rng, 0.6, [300, 2200], 0.09, 0.22, 0.015), 0)
         return finish(out, 0.42)
     if weapon == "pistol":
-        # 작고 날카롭다: 900Hz 아래를 걷고 3~9kHz 를 올린 녹음 + 높은 '탁' + 짧은 꼬리 (0.2초 안)
+        # 작고 날카롭다: 900Hz 아래를 걷고 3~9kHz 를 올린 녹음 + 슬라이드가 돌아오는 '탁'(Walther PPQ 원본) + 짧은 꼬리 (0.2초 안)
         r = sosfilt(sos("highpass", 900, 2), rec)
         bright = sosfilt(sos("bandpass", [3000, 9000], 2), rec)
         out = np.zeros(int(0.35 * RATE))
         place(out, r + 1.6 * bright, 0)
-        place(out, 0.35 * click(rng, 0.03, [4100, 6300, 8900], [0.006, 0.004, 0.003], [1, 0.7, 0.4], (4000, 10000)), 0.0005)
-        place(out, 0.15 * click(rng, 0.03, [3300, 5200], [0.005, 0.004], [1, 0.5], (3000, 8000)), 0.03 + rng.uniform(0, 0.004))
+        place(out, 0.2 * grab(raw, ff("Walther PPQ", "X_9"), 2.99, 0.04, 2500), 0.03 + rng.uniform(0, 0.004))
         place(out, tail(rng, 0.3, [1500, 5000], 0.035, 0.12, 0.01), 0)
         return finish(out, 0.2)
-    # 저격총: 무겁다. 녹음 + 60Hz 대로 길게 떨어지는 울림 + 낮은 꼬리 1초
+    # 저격총: 무겁다. 녹음 + 0.45 빠르기로 늘인 녹음의 150Hz 아래(길게 떨어지는 낮은 울림) + 0.8 빠르기의 400Hz 아래 + 낮은 꼬리 1초
     out = np.zeros(int(1.4 * RATE))
     place(out, rec * 0.9, 0)
-    place(out, boom(rng, 1.2, 110, 42, 0.22, 1.3), 0.001)
-    place(out, boom(rng, 0.6, 260, 120, 0.05, 0.4), 0.0)
+    low = lowpass(stretch(rec, 0.45), 150)
+    place(out, low / (np.abs(low).max() + 1e-12) * 1.3 * np.exp(-np.arange(len(low)) / RATE / 0.5), 0.001)
+    mid = lowpass(stretch(rec, 0.8), 400)
+    place(out, mid / (np.abs(mid).max() + 1e-12) * 0.4, 0.0)
     place(out, tail(rng, 1.4, [60, 500], 0.32, 0.45, 0.02), 0)
     place(out, tail(rng, 1.4, [400, 1600], 0.12, 0.12, 0.02), 0)
     return finish(out, 1.15)
 
 
-# ------------------------------------------------------------ 손 소리 (모두 합성, 무기마다 다른 쇠 울림)
+# ------------------------------------------------------------ 손 소리 (FFSL 원본 판, 같은 총의 녹음)
 
-# 무기마다 쇠붙이의 울림 주파수 (큰 부품일수록 낮다). 소총은 중간, 권총은 높고 가볍다, 저격총은 낮고 무겁다
-METAL = {
-    "rifle": dict(freqs=[1150, 2300, 3300], decays=[0.03, 0.02, 0.012], gains=[1, 0.6, 0.35], tick=(1000, 3500)),
-    "pistol": dict(freqs=[3600, 5900, 8300], decays=[0.012, 0.008, 0.006], gains=[1, 0.6, 0.4], tick=(4000, 11000)),
-    "sniper": dict(freqs=[420, 980, 1650], decays=[0.07, 0.045, 0.03], gains=[1, 0.7, 0.4], tick=(300, 1800)),
-}
-
-
-def metal(rng, w, sec=0.12, scale=1.0, gain=1.0):
-    m = METAL[w]
-    return gain * click(rng, sec, [f * scale for f in m["freqs"]], m["decays"], m["gains"], m["tick"])
-
-
-def thunk(rng, sec, f, decay, gain):
-    """둔하게 끼워지는 소리 (탄창이 걸리는 '턱'): 낮은 사인과 짧은 잡음"""
-    t = t_axis(sec)
-    s = np.sin(2 * np.pi * f * t) * np.exp(-t / decay)
-    n = sosfilt(sos("lowpass", f * 4, 2), noise(rng, sec)) * np.exp(-t / (decay * 0.5))
-    return gain * (s + 0.4 * n / (np.abs(n).max() + 1e-9))
-
-
-def rustle(rng, sec, band, gain, rise=0.3):
-    """천이나 가죽이 스치는 소리: 띠 잡음이 천천히 커졌다 줄어든다"""
-    t = t_axis(sec)
-    n = sosfilt(sos("bandpass", band, 2), noise(rng, sec))
-    n = n / (np.abs(n).max() + 1e-9)
-    e = np.sin(np.pi * np.clip(t / sec, 0, 1)) ** 2 * (0.6 + 0.4 * np.abs(np.sin(2 * np.pi * 9 * t + rng.uniform(0, 6))))
-    return gain * n * e
-
+# 무기마다 무게: 녹음을 이 빠르기로 (1 보다 작으면 길고 낮다). 띠는 VOICE
+WEIGHT = {"rifle": 1.0, "pistol": 1.2, "sniper": 0.8, "knife": 1.0}
 
 # 무기마다 소리의 자리 (띠): 소총은 가운데, 권총과 칼은 높게, 저격총은 낮게. 손 소리와 총소리 몸통을 이 띠로 걸러
 # 무기끼리 대역 지문이 겹치지 않게 한다 (harness/soundtap.mjs 의 '대역 지문 거리')
@@ -240,117 +221,124 @@ def voice(x, w, act=""):
     return sosfilt(sos(kind, f, 2), x)
 
 
-def hand(name, seed):
-    w = name.split("_")[1]
-    act = name.split("_")[0]
-    x = hand_raw(name, seed)
-    return finish(voice(x, w, act), len(x) / RATE)
+def heavy(x, gain=0.45):
+    """무거운 쇠붙이의 몸통: 같은 녹음을 반 빠르기로 늘인 250Hz 아래를 얹는다 (저격총 손 소리)"""
+    low = lowpass(stretch(x, 0.5), 250)
+    out = np.zeros(max(len(x), len(low)))
+    out[: len(x)] += x
+    out[: len(low)] += gain * low / (np.abs(low).max() + 1e-12)
+    return out
 
 
-def hand_raw(name, seed):
-    rng = np.random.default_rng(seed)
-    w = name.split("_")[1]
-    act = name.split("_")[0]
+def hand(raw, name, k):
+    act, w = name.split("_")
+    x = stretch(hand_raw(raw, act, w, k), WEIGHT[w])
+    length = len(x) / RATE
+    if w == "sniper" and act != "draw":
+        x = heavy(x)
+    # 찌르기는 '휙' 이 천천히 커져, 10% 를 처음 넘는 곳 뒤의 작은 골이 인코딩 뒤 10% 아래로 내려가 앞 무음이 5.8ms 로 재졌다
+    return finish(voice(x, w, act), length, 0.3 if act == "stab" else 0.1)
+
+
+AK, PPQ, TIKKA, M1917 = "AK-47", "Walther PPQ", "Tikka", "1917"
+
+
+def hand_raw(raw, act, w, k):
+    g = lambda rel, at, sec, high=100: grab(raw, rel, at, sec, high)  # noqa: E731
+    out = np.zeros(int(1.2 * RATE))
     if act == "draw":
-        if w == "rifle":  # 멜빵이 스치고(천 소리, 0.45초) 걸쇠가 '찰칵'
-            out = np.zeros(int(0.6 * RATE))
-            place(out, rustle(rng, 0.42, [700, 3000], 0.5), 0)
-            place(out, thunk(rng, 0.1, 140, 0.03, 0.4), 0.33)
-            place(out, metal(rng, w, 0.1, 1.0, 0.7), 0.36)
-            return finish(out, 0.5)
-        if w == "pistol":  # 가죽집에서 빼는 짧고 높은 소리, 슬라이드 '틱'
-            out = np.zeros(int(0.3 * RATE))
-            place(out, rustle(rng, 0.14, [2000, 5000], 0.35), 0)
-            place(out, metal(rng, w, 0.05, 0.8, 0.8), 0.13)
-            return finish(out, 0.2)
-        if w == "sniper":  # 무거운 몸통이 길게 스치고 낮게 '덜컥'
-            out = np.zeros(int(1.0 * RATE))
-            place(out, rustle(rng, 0.7, [80, 500], 0.6), 0)
-            place(out, thunk(rng, 0.2, 90, 0.07, 0.9), 0.62)
-            place(out, metal(rng, w, 0.2, 1.0, 0.6), 0.64)
-            return finish(out, 0.85)
-        # 칼: 칼집에서 빼는 높은 '스릉' (오르는 쇠 긁힘과 7kHz 울림)
-        out = np.zeros(int(0.5 * RATE))
-        place(out, whoosh(rng, 0.32, 4000, 8000, 9500, 3, 0.7) * 0.6, 0)
-        place(out, modes(rng, 0.25, [6200, 9100, 11800], [0.08, 0.05, 0.03], [1, 0.5, 0.3]) * 0.25, 0.22)
-        return finish(out, 0.4)
+        if w == "rifle":  # 멜빵이 스치고(소매 천 소리) 조정간을 '착' (AK-47 C_6)
+            place(out, hump(g(fs(19291), 0.6, 0.42)) * 0.45, 0)
+            place(out, g(ff(AK, "C_6"), 0.36, 0.12), 0.33)
+            return out[: int(0.5 * RATE)]
+        if w == "pistol":  # 가죽집에서 빼고 손에 쥐는 소리 (Freesound 239959)
+            place(out, g(fs(239959), 0.70, 0.6), 0)
+            return out[: int(0.6 * RATE)]
+        if w == "sniper":  # 무거운 몸통이 길게 스치고(천 소리를 0.6 빠르기로) 안전장치 '딸깍' (Tikka W_17)
+            place(out, hump(stretch(g(fs(19291), 0.9, 0.42), 0.6)) * 0.5, 0)
+            place(out, g(ff(TIKKA, "W_17"), 0.40, 0.12), 0.6)
+            return out[: int(0.8 * RATE)]
+        # 칼: 칼집에서 빼는 '스릉' (Freesound 466216, 329365)
+        place(out, g(fs(466216), 0.03, 0.2), 0)
+        place(out, g(fs(329365), 0.0, 0.2) * 0.6, 0.05)
+        return out[: int(0.26 * RATE)]
     if act == "dry":
-        if w == "rifle":  # 공이치기가 떨어지는 '착', 낮은 받침
-            out = np.zeros(int(0.15 * RATE))
-            place(out, metal(rng, w, 0.1, 1.0, 1.0), 0)
-            place(out, thunk(rng, 0.08, 170, 0.02, 0.5), 0.002)
-            return finish(out, 0.1)
-        if w == "pistol":  # 공이 '틱' 하나
-            out = np.zeros(int(0.06 * RATE))
-            place(out, metal(rng, w, 0.04, 1.0, 1.0), 0)
-            return finish(out, 0.045)
-        # 저격총: 공이 '딱' 과 무거운 노리쇠가 흔들리는 소리
-        out = np.zeros(int(0.3 * RATE))
-        place(out, metal(rng, w, 0.2, 1.0, 1.0), 0)
-        place(out, thunk(rng, 0.15, 110, 0.05, 0.7), 0.003)
-        place(out, metal(rng, w, 0.1, 1.15, 0.35), 0.09)
-        return finish(out, 0.24)
+        rel, at, sec = {"rifle": (ff(AK, "C_7"), 0.33, 0.12), "pistol": (ff(PPQ, "X_18"), 0.58, 0.06), "sniper": (ff(TIKKA, "W_13"), 0.41, 0.22)}[w]
+        return g(rel, at, sec)
     if act == "magout":
-        if w == "rifle":
-            out = np.zeros(int(0.35 * RATE))
-            place(out, metal(rng, w, 0.08, 1.0, 0.8), 0)
-            place(out, rustle(rng, 0.2, [600, 2500], 0.35), 0.02)
-            return finish(out, 0.3)
-        out = np.zeros(int(0.22 * RATE))  # 권총, 저격총
-        place(out, metal(rng, w, 0.06, 1.0, 0.8), 0)
-        place(out, rustle(rng, 0.12, [1500, 6000] if w == "pistol" else [200, 1000], 0.3), 0.015)
-        return finish(out, 0.2)
+        rel, at, sec = {"rifle": (ff(AK, "C_11"), 0.23, 0.3), "pistol": (ff(PPQ, "X_5"), 1.35, 0.22), "sniper": (ff(TIKKA, "W_5"), 1.08, 0.22)}[w]
+        return g(rel, at, sec)
     if act == "magin":
-        if w == "rifle":  # 탄창이 '턱' 걸리고 '찰칵'
-            out = np.zeros(int(0.2 * RATE))
-            place(out, thunk(rng, 0.12, 150, 0.03, 0.35), 0)
-            place(out, metal(rng, w, 0.1, 1.0, 0.9), 0.05)
-            return finish(out, 0.17)
-        if w == "pistol":
-            out = np.zeros(int(0.12 * RATE))
-            place(out, metal(rng, w, 0.05, 1.0, 1.0), 0)
-            place(out, metal(rng, w, 0.05, 1.1, 0.6), 0.03)
-            return finish(out, 0.09)
-        out = np.zeros(int(0.25 * RATE))
-        place(out, thunk(rng, 0.2, 95, 0.06, 1.0), 0)
-        place(out, metal(rng, w, 0.15, 1.0, 0.6), 0.04)
-        return finish(out, 0.22)
+        rel, at, sec = {"rifle": (ff(AK, "C_10"), 0.21, 0.18), "pistol": (ff(PPQ, "X_4"), 0.86, 0.12), "sniper": (ff(TIKKA, "W_4"), 1.17, 0.2)}[w]
+        return g(rel, at, sec)
     if act == "bolt":
-        if w == "rifle":  # 장전 손잡이를 당겼다 놓아 '촤-착'
-            out = np.zeros(int(0.3 * RATE))
-            place(out, rustle(rng, 0.09, [1500, 5000], 0.3), 0)
-            place(out, metal(rng, w, 0.08, 0.9, 0.6), 0.0)
-            place(out, metal(rng, w, 0.12, 1.0, 1.0), 0.13)
-            place(out, thunk(rng, 0.08, 170, 0.02, 0.15), 0.13)
-            return finish(out, 0.26)
-        # 권총 슬라이드: 짧고 높은 '착칵'
-        out = np.zeros(int(0.16 * RATE))
-        place(out, metal(rng, w, 0.04, 0.95, 0.7), 0)
-        place(out, metal(rng, w, 0.05, 1.05, 1.0), 0.07)
-        return finish(out, 0.13)
-    if act == "boltopen":  # 저격총 노리쇠를 들어 뒤로: 낮은 '덜컥'과 긁힘
-        out = np.zeros(int(0.3 * RATE))
-        place(out, metal(rng, w, 0.15, 1.0, 1.0), 0)
-        place(out, rustle(rng, 0.18, [500, 2000], 0.3), 0.04)
-        return finish(out, 0.25)
-    if act == "boltclose":  # 앞으로 밀어 눕힘: 긁힘과 무거운 '철컥'
-        out = np.zeros(int(0.3 * RATE))
-        place(out, rustle(rng, 0.12, [500, 2200], 0.3), 0)
-        place(out, metal(rng, w, 0.18, 1.0, 1.0), 0.1)
-        place(out, thunk(rng, 0.12, 100, 0.04, 0.6), 0.1)
-        return finish(out, 0.27)
-    if act == "swing":  # 칼 휘두르기: 넓게 오르내리는 '휘익' (0.3초, 가운데 2~5kHz)
-        out = whoosh(rng, 0.34, 900, 4200, 1500, 2.5, 0.45)
-        return finish(out, 0.32)
-    if act == "stab":  # 칼 찌르기: 짧고 낮게 내지르는 '훅' 과 손목의 천 소리 (0.15초, 가운데 500Hz~1.2kHz)
-        out = np.zeros(int(0.25 * RATE))
-        place(out, whoosh(rng, 0.16, 300, 1200, 500, 1.6, 0.35), 0)
-        place(out, thunk(rng, 0.08, 120, 0.025, 0.25), 0.05)
-        return finish(out, 0.17)
-    raise ValueError(name)
+        if w == "rifle":  # 장전 손잡이를 당겼다 놓는 한 번 (AK-47 C_2, 탄창 없이)
+            return g(ff(AK, "C_2"), 0.27, 0.36)
+        return g(ff(PPQ, "X_21"), 0.67, 0.2)  # 권총 슬라이드 한 번 (Walther PPQ X_21)
+    if act == "boltopen":  # 저격총 노리쇠를 들고(Tikka W_6) 뒤로 (W_9)
+        place(out, g(ff(TIKKA, "W_6"), 4.25, 0.14), 0)
+        place(out, g(ff(TIKKA, "W_9"), 0.30, 0.2), 0.11)
+        return out[: int(0.32 * RATE)]
+    if act == "boltclose":  # 앞으로 밀고(Tikka W_12) 눕힌다 (Springfield 1917 B_6)
+        place(out, g(ff(TIKKA, "W_12"), 0.53, 0.18), 0)
+        place(out, g(ff(M1917, "B_6"), 0.35, 0.16), 0.14)
+        return out[: int(0.32 * RATE)]
+    if act == "swing":  # 칼 휘두르기: 막대를 휘두른 '휙'(Freesound 728718) 에 쇠붙이가 가르는 소리(475136)를 얹는다
+        place(out, g(fs(728718), [0.89, 4.45][k], 0.3), 0)
+        place(out, g(fs(475136), 0.13, 0.25) * 0.35, 0.02)
+        return out[: int(0.32 * RATE)]
+    if act == "stab":  # 칼 찌르기: 짧은 '휙'을 0.75 빠르기로 낮추고 소매 천 소리
+        place(out, stretch(g(fs(728718), [6.22, 3.36][k], 0.16), 0.75), 0)
+        place(out, g(fs(19291), 0.8, 0.12) * 0.3, 0.02)
+        return out[: int(0.2 * RATE)]
+    raise ValueError(f"{act}_{w}")
 
 
-# ------------------------------------------------------------ 수류탄 (2-17)
+# ------------------------------------------------------------ 맞는 소리, 쓰러짐, 발소리, 탄 맞는 소리, 탄피, 조준경 (녹음)
+
+# 이름: (변주마다 [(녹음, 자리(초), 길이, 크기, 놓을 자리(초))...], 자를 길이)
+FOLEY = {
+    # 칼이 사람에 닿음: 멜론을 찌른 녹음 (Freesound 344404, 411742)
+    "knifehit_body": ([[(fs(344404), 0.35, 0.3, 1, 0)], [(fs(411742), 0.38, 0.35, 1, 0), (fs(344404), 0.35, 0.3, 0.5, 0.01)]], 0.35),
+    # 칼이 벽에 닿음 (504618)
+    "knifehit_world": ([[(fs(504618), 0.31, 0.3, 1, 0)]], 0.3),
+    # 탄이 몸에 박히는 둔한 소리 (344409 의 세 번)
+    "hit_body": ([[(fs(344409), 0.94, 0.25, 1, 0)], [(fs(344409), 2.59, 0.25, 1, 0)], [(fs(344409), 4.16, 0.25, 1, 0)]], 0.25),
+    # 머리(헬멧)에 맞음: 장갑 낀 손이 헬멧을 친 녹음(276600) 에 둔한 소리를 조금
+    "hit_head": ([[(fs(276600), 0.22, 0.3, 1, 0), (fs(344409), 0.94, 0.2, 0.35, 0.004)]], 0.3),
+    # 쓰러지는 몸과 장비: 몸이 흙바닥에 떨어짐(504626, 82027, 346694), 배낭(467118), 작은 쇠붙이(259553)
+    "fall_body": (
+        [
+            [(fs(504626), 0.11, 1.1, 1, 0), (fs(467118), 0.40, 0.4, 0.5, 0.15), (fs(259553), 0.41, 0.4, 0.2, 0.22)],
+            [(fs(82027), 0.0, 0.35, 1, 0), (fs(346694), 0.47, 0.4, 0.8, 0.12), (fs(467118), 0.40, 0.4, 0.5, 0.1)],
+        ],
+        1.1,
+    ),
+    # 발소리: 자갈과 흙 (488070, 488071, 487866, 223154)
+    "footstep": ([[(fs(488070), 0.0, 0.3, 1, 0)], [(fs(488071), 0.0, 0.3, 1, 0)], [(fs(487866), 0.0, 0.3, 1, 0)], [(fs(223154), 0.01, 0.2, 1, 0)]], 0.3),
+    # 탄이 돌과 회벽에: 도끼로 콘크리트를 친 '탁'(321477) 과 돌이 떨어지며 부스러지는 소리(513694)
+    "impact_stone": ([[(fs(321477), 0.0, 0.16, 1, 0), (fs(513694), 0.10, 0.2, 0.5, 0.01)], [(fs(513694), 0.10, 0.25, 1, 0), (fs(223154), 0.01, 0.15, 0.4, 0)]], 0.25),
+    # 나무: 판자를 친 소리 (569723, 547414, 381617)
+    "impact_wood": ([[(fs(569723), 0.0, 0.15, 1, 0), (fs(547414), 0.14, 0.12, 0.5, 0.005)], [(fs(381617), 0.12, 0.25, 1, 0)]], 0.25),
+    # 쇠: 쇠 손수레가 바닥에 떨어진 소리(532874) 와 도끼로 친 소리(321482)
+    "impact_metal": ([[(fs(532874), 0.05, 0.3, 1, 0), (fs(321482), 0.18, 0.3, 0.5, 0)], [(fs(321482), 0.18, 0.35, 0.6, 0), (fs(532874), 0.05, 0.3, 1, 0)]], 0.3),
+    # 탄피가 바닥에: 탁자에 던진 탄피(370805), 책상에 떨어진 .30 탄피(205126)
+    "shell": ([[(fs(370805), 0.12, 0.3, 1, 0)], [(fs(205126), 7.36, 0.3, 1, 0)], [(fs(205126), 0.46, 0.25, 1, 0)]], 0.3),
+    # 조준경 켜고 끄기: 안전장치 '딸깍' (Springfield 1917 B_7, B_8)
+    "scope_on": ([[(ff(M1917, "B_7"), 1.90, 0.1, 1, 0)]], 0.1),
+    "scope_off": ([[(ff(M1917, "B_8"), 0.59, 0.1, 1, 0)]], 0.1),
+}
+
+
+def foley(raw, name, k):
+    layers, length = FOLEY[name]
+    out = np.zeros(int((length + 0.2) * RATE))
+    for rel, at, sec, gain, put in layers[k]:
+        place(out, gain * grab(raw, rel, at, sec), put)
+    return finish(out, length)
+
+
+# ------------------------------------------------------------ 수류탄 (2-17, 2026-10-12 녹음으로)
 
 # 녹음에서 쓰는 발: 폭발 앞소리는 12게이지 산탄총을 반 빠르기로 늘여 낮게, 섬광 앞소리는 .380 권총의 날카로운 한 발
 GRENADE_SHOTS = {
@@ -360,81 +348,109 @@ GRENADE_SHOTS = {
 
 
 def stretch(x, k):
-    """빠르기 k 배로 (k < 1 이면 길고 낮게). 사이를 곧게 잇는다"""
+    """빠르기 k 배로 (k < 1 이면 길고 낮다). 사이를 곧게 잇는다"""
     n = int(len(x) / k)
     return np.interp(np.arange(n) * k, np.arange(len(x)), x)
 
 
-def debris(rng, sec, count, start, end):
-    """파편이 흩어지는 자잘한 소리: 짧은 띠 잡음과 작은 쇠 울림을 아무렇게나 흩뿌린다 (뒤로 갈수록 작다)"""
+# 파편 알갱이: 돌, 자갈, 탄피 녹음에서 2~6ms 씩
+GRAINS = [(fs(513694), 0.10, 0.3), (fs(321477), 0.0, 0.16), (fs(223154), 0.01, 0.15), (fs(370805), 0.12, 0.3)]
+
+
+def debris(raw, rng, sec, count, start, end):
+    """파편이 흩어지는 자잘한 소리: 녹음 알갱이를 아무렇게나 흩뿌린다 (뒤로 갈수록 작다)"""
     out = np.zeros(int(sec * RATE))
+    srcs = [grab(raw, *g) for g in GRAINS]
     times = np.sort(rng.uniform(start, end, count))
     for t in times:
         g = 0.9 * np.exp(-(t - start) / (end - start) * 2.2) * rng.uniform(0.4, 1.0)
-        if rng.random() < 0.6:
-            n = int(rng.uniform(0.002, 0.006) * RATE)
-            burst = sosfilt(sos("bandpass", [2500, 8000], 2), rng.standard_normal(n)) * np.hanning(n)
-            place(out, g * burst / (np.abs(burst).max() + 1e-9), t)
-        else:
-            f = rng.uniform(1800, 5200)
-            place(out, g * 0.6 * modes(rng, 0.05, [f, f * 1.47], [0.012, 0.008], [1, 0.5]), t)
+        src = srcs[rng.integers(len(srcs))]
+        n = int(rng.uniform(0.002, 0.006) * RATE)  # 짧게: 5ms 창에서는 솟고, 먹먹함을 재는 권총의 60ms 창에는 작다
+        i = rng.integers(0, max(1, min(len(src), int(0.08 * RATE)) - n))
+        grain = sosfilt(sos("bandpass", [2500, 8000], 2), src[i : i + n] * np.hanning(n))
+        place(out, g * grain / (np.abs(grain).max() + 1e-9), t)
     return out
+
+
+def even(x, tau, win=0.05):
+    """녹음의 크기 흔들림을 고르게 펴고(50ms 크기로 나눈다) 1/e tau 초로 줄어들게 한다. 늘인 폭발 녹음의 낮은 울림이
+    처음 0.3초 안에 꺼졌다 차오르는 골(30~60Hz 가 20dB 가까이 꺼짐)이 생겨 '긴 충격' 이 판마다 끊겼다 (2026-10-12)"""
+    n = int(win * RATE)
+    rms = np.sqrt(np.convolve(x * x, np.ones(n) / n, mode="same")) + 1e-9
+    y = x / rms
+    t = np.arange(len(x)) / RATE
+    y *= np.minimum(1, t / 0.005) * np.exp(-t / tau)
+    return y / (np.abs(y).max() + 1e-12)
+
+
+def loop(x, sec, fade=0.1):
+    """녹음을 겹쳐 이어 sec 초로 (이음마다 fade 초 겹친다)"""
+    f = int(fade * RATE)
+    out = x.copy()
+    while len(out) < sec * RATE:
+        w = np.linspace(0, 1, f)
+        out = np.concatenate([out[:-f], out[-f:] * (1 - w) + x[:f] * w, x[f:]])
+    return out[: int(sec * RATE)]
 
 
 def grenade(raw, name, k=0):
     rng = np.random.default_rng(7000 + 97 * ["frag", "flash", "smoke", "throw", "pin", "bounce"].index(name) + k)
     if name == "frag":
-        # 폭발: 산탄총 앞소리를 반 빠르기로 + 60Hz 에서 32Hz 로 떨어지는 긴 충격(1/e 0.5초) + 흙과 파편 + 2초 넘는 꼬리
+        # 폭발: 산탄총 앞소리를 반 빠르기로 + 숲에서 터진 폭발 녹음(530162) + 그 녹음을 반 빠르기로 늘인 120Hz 아래(긴 낮은 충격)
+        # + 파편 알갱이 + 2초 넘는 꼬리
         rel, at = GRENADE_SHOTS["frag"][k]
         front = stretch(recorded_shot(raw, rel, at), 0.5)
+        blast = grab(raw, fs(530162), 0.0, 2.0, 30)
+        low = even(lowpass(stretch(blast, 0.5), 120), 0.6)
+        # 30~60Hz 는 위의 고르게 편 낮은 울림 하나만: 앞소리와 폭발 녹음의 낮은 소리가 겹쳐 서로 지워, 터진 뒤 0.1초에
+        # 그 대역이 20dB 가까이 꺼지는 판이 있었다 (2026-10-12)
+        front = sosfilt(sos("highpass", 80), front)
+        # 녹음의 3kHz 위는 터지는 순간만 (1/e 0.06초): 그 뒤의 높은 소리는 파편 알갱이가 낸다 (파편 낱소리가 묻히지 않게)
+        hi = sosfilt(sos("highpass", 3000), blast) * np.exp(-np.arange(len(blast)) / RATE / 0.06)
+        # 몸통은 1.5kHz 아래 (8차): 4차 3kHz 로는 숲의 되울림이 0.5초에도 3kHz 위에 -30dB 남아, 먹먹함을 재는 권총의
+        # 고음을 판마다 흔들었다 (2026-10-12)
+        blast = sosfilt(sos("highpass", 80), lowpass(blast, 1500, 8)) + hi
         out = np.zeros(int(3.0 * RATE))
         place(out, front * 1.6, 0)
-        place(out, tail(rng, 0.5, [300, 3500], 0.06, 0.9, 0.0), 0.001)  # 터지는 '퍽' (가운데 대역, 가까이서만 들린다)
-        place(out, boom(rng, 2.5, 60, 32, 0.5, 1.0), 0.002)
-        place(out, boom(rng, 0.8, 140, 60, 0.12, 0.5), 0.0)
-        place(out, debris(rng, 2.0, 46, 0.15, 1.5) * 1.0, 0)
+        place(out, blast * [1.0, 0.9][k], 0.001)
+        place(out, low * 1.0, 0.0)
+        place(out, debris(raw, rng, 2.0, 46, 0.15, 1.5) * 0.35, 0)
         place(out, tail(rng, 3.0, [80, 900], 0.75, 0.35, 0.03), 0)
         place(out, tail(rng, 3.0, [600, 3000], 0.35, 0.10, 0.05), 0)
         return finish(out, 2.6)
     if name == "flash":
-        # 섬광: .380 권총의 찢는 앞소리 + 높은 '빵'(3kHz 위 잡음 0.15초) + 낮은 받침. 귀 울림은 게임이 따로 낸다 (audio.js)
+        # 섬광: .380 권총의 찢는 앞소리 + 섬광 화약이 터진 녹음(784163) + 높은 '빵'(3kHz 위 잡음 받침). 귀 울림은 게임이 따로 낸다
         rel, at = GRENADE_SHOTS["flash"][0]
         front = recorded_shot(raw, rel, at)
         out = np.zeros(int(0.8 * RATE))
         place(out, sosfilt(sos("highpass", 600, 2), front) * 1.6, 0)
-        place(out, tail(rng, 0.6, [3000, 12000], 0.05, 0.5, 0.003), 0)
-        place(out, boom(rng, 0.5, 200, 90, 0.06, 0.15), 0.004)
+        place(out, grab(raw, fs(784163), 0.0, 0.75, 40) * 0.3, 0.004)  # 찢는 앞소리가 가장 크게 (5m 에서도 올라감 3ms 안)
+        place(out, tail(rng, 0.6, [3000, 12000], 0.05, 0.4, 0.003), 0)
         return finish(out, 0.6)
     if name == "smoke":
-        # 연막: 깡통이 터지는 '퉁'(쇠 울림과 낮은 턱) 뒤에 연기가 퍼지는 동안 쉬익 (0.1초에 커져 1.6초까지 이어지다가 줄어든다)
+        # 연막: 깡통이 터지는 '퐁'(물 폭죽 녹음 195181 을 2.5kHz 아래로) 뒤에 연기가 퍼지는 동안 쉬익(분무기 녹음 464428 을 이어서)
         out = np.zeros(int(2.8 * RATE))
-        place(out, 1.0 * click(rng, 0.25, [720, 1680, 2950], [0.06, 0.04, 0.025], [1, 0.6, 0.35], (500, 4000)), 0)
-        place(out, thunk(rng, 0.2, 150, 0.04, 0.8), 0)
+        place(out, lowpass(grab(raw, fs(195181), 0.12, 0.25), 2500, 2) * 1.0, 0)
+        hiss = loop(grab(raw, fs(464428), 0.03, 0.74, 1500), 2.6, 0.15)
         t = t_axis(2.6)
-        n = sosfilt(sos("bandpass", [1800, 9000], 2), rng.standard_normal(len(t)))
-        n = n / (np.abs(n).max() + 1e-9)
         e = np.minimum(1, np.maximum(0, (t - 0.08) / 0.12)) * np.where(t < 1.7, 1.0, np.exp(-(t - 1.7) / 0.35))
-        e = e * (0.85 + 0.15 * np.sin(2 * np.pi * 7 * t + rng.uniform(0, 6)))
-        place(out, 0.11 * n * e, 0.05)
+        place(out, 0.15 * hiss * e[: len(hiss)], 0.05)
         return finish(out, 2.7)
     if name == "throw":
-        # 던지기: 팔을 휘두르는 낮은 '휙' (400Hz~1.5kHz) 과 소매 스치는 소리
-        out = np.zeros(int(0.35 * RATE))
-        place(out, whoosh(rng, 0.28, 300, 1400, 600, 1.8, 0.5), 0)
-        place(out, rustle(rng, 0.2, [300, 1200], 0.3), 0.02)
+        # 던지기: 팔을 휘두르는 낮은 '휙'(막대 녹음 728718 을 0.8 빠르기로) 과 소매 천 소리(19291)
+        out = np.zeros(int(0.5 * RATE))
+        place(out, lowpass(stretch(grab(raw, fs(728718), 4.45, 0.25), 0.6), 450, 2), 0)
+        place(out, grab(raw, fs(19291), 0.6, 0.2) * 0.3, 0.02)
         return finish(out, 0.3)
     if name == "pin":
-        # 안전핀 뽑기: 가는 쇠고리가 '칭' 하고 오래 운다 (높다)
-        out = np.zeros(int(0.4 * RATE))
-        place(out, click(rng, 0.35, [3300, 5250, 7600], [0.12, 0.08, 0.05], [1, 0.6, 0.35], (4000, 12000)), 0)
-        place(out, 0.4 * click(rng, 0.08, [2400, 3900], [0.02, 0.012], [1, 0.5], (2000, 8000)), 0.05)
-        return finish(out, 0.36)
+        # 안전핀 뽑기: 쇠고리가 '찰칵' (카라비너 녹음 457460)
+        return finish(grab(raw, fs(457460), 0.51, 0.3), 0.3)
     if name == "bounce":
-        # 튕김: 쇠 몸통이 바닥에 부딪는 둔한 '텅' (낮은 턱과 짧은 쇠 울림, 0.1초)
-        out = np.zeros(int(0.15 * RATE))
-        place(out, thunk(rng, 0.12, 190 * rng.uniform(0.92, 1.08), 0.025, 1.0), 0)
-        place(out, 0.35 * modes(rng, 0.08, [950, 2250], [0.018, 0.01], [1, 0.4]), 0.001)
-        return finish(out, 0.11)
+        # 튕김: 쇠붙이가 바닥에 떨어진 소리(작은 쇠붙이 259553, 쇠 손수레 532874) 와 바닥을 치는 소리(돌 513694, 콘크리트 321477), 800Hz 위
+        out = np.zeros(int(0.3 * RATE))
+        place(out, grab(raw, fs([259553, 532874][k]), [0.41, 0.05][k], 0.12, 800), 0)
+        place(out, grab(raw, fs([513694, 321477][k]), [0.10, 0.0][k], 0.1, 800) * 0.6, 0)
+        return finish(out, 0.12)
     raise ValueError(name)
 
 
@@ -457,9 +473,12 @@ def all_sounds(raw):
     for w in SHOTS:
         for k in range(len(SHOTS[w])):
             out[f"shot_{w}_{k + 1}"] = shot(raw, w, k)
-    for i, (name, n) in enumerate(HANDS.items()):
+    for name, n in HANDS.items():
         for k in range(n):
-            out[f"{name}_{k + 1}" if n > 1 else name] = hand(name, 5000 + 37 * i + k)
+            out[f"{name}_{k + 1}" if n > 1 else name] = hand(raw, name, k)
+    for name, (layers, _) in FOLEY.items():
+        for k in range(len(layers)):
+            out[f"{name}_{k + 1}" if len(layers) > 1 else name] = foley(raw, name, k)
     for name, n in GRENADES.items():
         for k in range(n):
             out[f"grenade_{name}_{k + 1}" if n > 1 else f"grenade_{name}"] = grenade(raw, name, k)

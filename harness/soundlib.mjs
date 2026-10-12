@@ -275,3 +275,49 @@ export function rmsDb(x) {
   for (const v of x) e += v * v;
   return 10 * Math.log10(e / Math.max(1, x.length) + 1e-20);
 }
+
+// ------------------------------------------------------------ 줄 음 몫 (손 소리가 몇 줄 음으로 울리지 않는가)
+
+// 좁은 줄 음: 8192 표본 창(48kHz 에서 칸 5.9Hz, 걸음 2048, Hann)의 힘 스펙트럼을 더해, 그 둘레(±1/3 옥타브, 적어도 ±16 칸)
+// 가운데값보다 LINE_DB 넘게 솟은 봉우리를 줄로 본다. 줄 하나의 힘은 봉우리 ±2 칸. 가장 센 줄 LINES 개의 힘이
+// 50Hz~20kHz 전체 힘에서 차지하는 몫. 사인파 울림(줄어드는 사인 셋)은 거의 1, 넓은 띠의 '철컥' 은 작다.
+// 기준은 진짜 녹음을 같은 셈으로 재서 정했다 (docs/기획서.md '2-1 더함. 총과 손의 소리')
+export const LINE = { N: 8192, lines: 3, db: 10, halfBins: 2, lo: 50, hi: 20000 };
+export function lineShare(x, rate, opt = LINE) {
+  const { N } = opt;
+  const win = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const sum = new Float64Array(N / 2);
+  const re = new Float64Array(N);
+  const im = new Float64Array(N);
+  for (let s = 0; s === 0 || s + N <= x.length; s += N / 4) {
+    for (let i = 0; i < N; i++) (re[i] = (x[s + i] ?? 0) * win[i]), (im[i] = 0);
+    fft(re, im);
+    for (let k = 0; k < N / 2; k++) sum[k] += re[k] * re[k] + im[k] * im[k];
+  }
+  const k0 = Math.ceil((opt.lo * N) / rate);
+  const k1 = Math.min(N / 2 - 1, Math.floor((opt.hi * N) / rate));
+  let total = 0;
+  for (let k = k0; k <= k1; k++) total += sum[k];
+  const peaks = [];
+  for (let k = k0 + 1; k < k1; k++) {
+    if (!(sum[k] > sum[k - 1] && sum[k] >= sum[k + 1])) continue;
+    const half = Math.max(16, Math.round(k * (2 ** (1 / 3) - 1)));
+    const around = [];
+    for (let j = Math.max(k0, k - half); j <= Math.min(k1, k + half); j++) around.push(sum[j]);
+    around.sort((a, b) => a - b);
+    const med = around[around.length >> 1] + 1e-30;
+    if (10 * Math.log10(sum[k] / med) < opt.db) continue;
+    let p = 0;
+    for (let j = k - opt.halfBins; j <= k + opt.halfBins; j++) p += sum[j];
+    peaks.push({ f: Math.round((k * rate) / N), p });
+  }
+  peaks.sort((a, b) => b.p - a.p);
+  const top = [];
+  for (const pk of peaks) {
+    if (top.length === opt.lines) break;
+    if (top.some((t) => Math.abs(t.f - pk.f) < ((2 * opt.halfBins + 1) * rate) / N)) continue;
+    top.push(pk);
+  }
+  const share = top.reduce((s, t) => s + t.p, 0) / (total || 1e-30);
+  return { share: +share.toFixed(4), lines: top.map((t) => t.f) };
+}
