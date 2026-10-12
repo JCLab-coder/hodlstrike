@@ -239,10 +239,24 @@ function playSvg(log, { upTo = Infinity, onlyPath = false, title = "클로드 �
   // 경로 (시간 눈금 5초마다)
   out.push(`<path d="${path}" fill="none" stroke="${PLAYER_COLOR}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
   const t0 = log.startTick;
-  for (const t of ticks) {
-    const sec = (t[0] - t0) / TICK_RATE;
-    if (t[0] > t0 && (t[0] - t0) % (5 * TICK_RATE) === 0) out.push(`<circle cx="${X(t[1])}" cy="${Y(t[2])}" r="3" fill="#fff" stroke="${PLAYER_COLOR}" stroke-width="1.5"/><text x="${X(t[1]) + 5}" y="${Y(t[2]) + 12}" font-size="10" fill="${PLAYER_COLOR}" stroke="#fff" stroke-width="3" paint-order="stroke">${sec}초</text>`);
+  // 눈금 점과 글자: 기본은 점의 오른쪽 아래. 경로가 같은 곳을 다시 지나 앞 글자나 다른 눈금 점과 겹치면 둘레의 다른 자리로
+  // 비켜 놓는다 (시간 차례로 놓으니 움직이는 그림에서도 앞 글자는 자리가 바뀌지 않는다). 점을 다 그린 뒤 글자를 그려 점이 글자를
+  // 가리지 않는다. 겹침은 그림 검사가 크롬의 실제 글자 상자로 다시 잰다
+  const marks = ticks.filter((t) => t[0] > t0 && (t[0] - t0) % (5 * TICK_RATE) === 0).map((t) => ({ sec: (t[0] - t0) / TICK_RATE, cx: X(t[1]), cy: Y(t[2]) }));
+  const placed = marks.map((m) => ({ x: m.cx - 4, y: m.cy - 4, w: 8, h: 8 }));
+  const labels = [];
+  for (const m of marks) {
+    const w = 6.5 * String(m.sec).length + 11; // 글자 폭 어림 (숫자 6.5px, '초' 11px, 10px 글꼴)
+    const h = 12;
+    const spots = [[5, 12], [5, -5], [-w - 5, 12], [-w - 5, -5], [5, 24], [5, -17], [-w - 5, 24], [-w - 5, -17], [8, 3], [-w - 8, 3], [-w / 2, 26], [-w / 2, -18]];
+    const boxAt = ([dx, dy]) => ({ x: m.cx + dx - 2, y: m.cy + dy - 10 - 2, w: w + 4, h: h + 4 });
+    const hits = (q) => placed.some((o) => q.x < o.x + o.w && o.x < q.x + q.w && q.y < o.y + o.h && o.y < q.y + q.h);
+    const at = spots.find((d) => !hits(boxAt(d))) ?? spots[0];
+    placed.push(boxAt(at));
+    labels.push(`<text class="tick" x="${+(m.cx + at[0]).toFixed(1)}" y="${+(m.cy + at[1]).toFixed(1)}" font-size="10" fill="${PLAYER_COLOR}" stroke="#fff" stroke-width="3" paint-order="stroke">${m.sec}초</text>`);
   }
+  for (const m of marks) out.push(`<circle class="tickdot" cx="${m.cx}" cy="${m.cy}" r="3" fill="#fff" stroke="${PLAYER_COLOR}" stroke-width="1.5"/>`);
+  out.push(...labels);
   // 맞힘과 쓰러짐 (맞은 군인 자리에)
   for (const e of log.events.filter((e) => e.type === "hit" && e.tick <= upTo)) {
     const t = plan.targets.find((x) => x.id === e.targetId);
@@ -327,6 +341,29 @@ async function renderPng(browser, svg, file) {
   await page.setContent(`<html><body style="margin:0">${svg}</body></html>`);
   await page.screenshot({ path: file });
   await page.close();
+}
+
+// 눈금 글자끼리 겹치지 않는지: 그림을 크롬에 그려 글자(class="tick")마다 실제 그려진 상자(getBBox)를 받아 둘씩 견준다
+async function checkLabels(browser, svg) {
+  const page = await browser.newPage();
+  await page.setContent(`<html><body style="margin:0">${svg}</body></html>`);
+  const box = (sel) => page.evaluate((q) => [...document.querySelectorAll(q)].map((t) => {
+    const b = t.getBBox();
+    return { text: t.textContent || "점", x: b.x, y: b.y, w: b.width, h: b.height };
+  }), sel);
+  const boxes = await box("text.tick");
+  const dots = await box("circle.tickdot");
+  await page.close();
+  const meet = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  const onDots = boxes.filter((a) => dots.some((d) => meet(a, d))).map((a) => a.text);
+  const overlaps = [];
+  for (let i = 0; i < boxes.length; i++)
+    for (let j = i + 1; j < boxes.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      if (meet(a, b)) overlaps.push(`${a.text}과 ${b.text}`);
+    }
+  return { labels: boxes.length, overlaps, onDots };
 }
 
 // 그림 좌표 확인: 경로만 그린 층에서 (가) 기록된 자리 마다 1.5px 안에 경로 픽셀이 있는 몫, (나) 경로 픽셀 마다 기록된 길에서 2px
@@ -445,6 +482,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const pc = checkPicture(pathOnly, b.log, T.picPx, T.picBackPx);
     add(`기록 그림: 기록된 자리의 ${T.picShare * 100}% 넘게 경로 선에서 ${T.picPx}px 안, 경로 선의 ${T.picShare * 100}% 넘게 기록된 길에서 ${T.picBackPx}px 안`, pc.nearShare > T.picShare && pc.closeShare > T.picShare, `${(pc.nearShare * 100).toFixed(2)}% (${pc.points}점), ${(pc.closeShare * 100).toFixed(2)}% (${pc.pixels}픽셀)`);
     await renderPng(browser, stuckSvg(real, trap, RUNS), join(out, "끼임_지도.png"));
+    const lc = await checkLabels(browser, playSvg(b.log, { note }));
+    add("기록 그림: 눈금 글자끼리 겹치지 않는다", lc.labels > 0 && lc.overlaps.length === 0, `글자 ${lc.labels}개, 겹친 짝 ${lc.overlaps.length}${lc.overlaps.length ? ` (${lc.overlaps.join(", ")})` : ""}`);
+    add("기록 그림: 눈금 글자가 눈금 점에 걸치지 않는다", lc.onDots.length === 0, `걸친 글자 ${lc.onDots.length}${lc.onDots.length ? ` (${lc.onDots.join(", ")})` : ""}`);
     const movie = join(out, "한판_내려다봄.webm");
     const frames = await renderMovie(browser, b.log, movie, join(out, "장"));
     console.log(`움직이는 그림 ${frames}장: ${movie}`);
