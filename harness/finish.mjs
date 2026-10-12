@@ -44,10 +44,13 @@ const JOBS = [
   ["무기 무게 (실제 키로 달리기)", "node", ["speed.mjs"], ".", "live"],
   ["총과 손의 소리 (배포 빌드 녹음)", "node", ["soundtap.mjs"], ".", "live"],
   ["폭발과 공간의 소리 (두 귀 녹음)", "node", ["soundworld.mjs"], ".", "live"],
+  // 클로드 한 판: 목표만 주고 플레이 프로그램이 배포 빌드를 실제 시계로 논다. 같은 판을 Node 에서 다시 돌려 견주고,
+  // Node 에서 수백 판 돌며 끼임을 찾고, 내려다본 기록 그림을 그린다 (docs/하네스.md 29장)
+  ["클로드 한 판", "node", ["autoplay.mjs"], ".", "live"],
 ];
 
 // 실제 시계로 재는 검사 (혼자 돈다)
-const ALONE = new Set(["perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs"]);
+const ALONE = new Set(["perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "autoplay.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지

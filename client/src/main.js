@@ -34,7 +34,7 @@ import bloodUrl from "../../assets/fx/blood_splat.png?url";
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "./clock.js";
-import { createInput } from "./input.js";
+import { afterTickInput, createInput, takeTickInput } from "./input.js";
 import { loadSounds, setListener, setMuffle, setSpace, sounds, unlock as unlockAudio } from "./audio.js";
 import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
 import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "./sim/game.js";
@@ -178,6 +178,11 @@ const input = createInput(canvas, player.yaw, (locked) => {
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
 // 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
 // 판정과 탄은 그대로 그 틱에 sim 이 정한다
+// 플레이 프로그램: 주소에 ?play=목표(&seed=씨앗) 가 있을 때만 (배포 빌드에서도). bot/autoplay.js, harness/autoplay.mjs
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get("play")) import("./bot/autoplay.js").then(({ startAutoplay }) => (control.autoplay = startAutoplay({ game, input, plan, goal: q.get("play"), seed: Number(q.get("seed") ?? 1) })));
+}
 let predictedShot = null;
 input.onFire = () => {
   if (control.paused || !game.weapon) return;
@@ -421,9 +426,7 @@ function handleEvent(ev, tick) {
       sounds.down();
       break;
     case "playerRespawn":
-      // 마우스 시점도 시작 자리의 방향으로
-      input.yaw = player.yaw;
-      input.pitch = 0;
+      // 마우스 시점도 시작 자리의 방향으로 (input.js 의 afterTickInput, runTick 에서)
       Object.assign(prev, { x: player.x, y: player.y, z: player.z });
       break;
     case "footstep":
@@ -540,20 +543,11 @@ function runTick() {
   const tick = game.tick;
   const recoilBefore = { ...game.recoil };
   control.beforeTick?.(tick);
-  const events = stepGame(game, {
-    ...input,
-    fire: input.fire || input.fireQueued,
-    aim: input.aimQueued,
-    slot: input.slotQueued,
-    wheel: Math.sign(input.wheelQueued),
-    cycleGrenade: input.cycleGrenadeQueued,
-  });
-  // 한 번 누른 것은 한 틱에만 넘긴다
-  input.fireQueued = false;
-  input.aimQueued = false;
-  input.slotQueued = null;
-  input.wheelQueued = 0;
-  input.cycleGrenadeQueued = false;
+  // 플레이 프로그램(주소 ?play=, bot/autoplay.js)은 sim 을 돌리기 바로 전에 보고 키와 마우스 이벤트를 넣는다
+  control.autoplay?.beforeTick(tick);
+  // 한 번 누른 것은 한 틱에만 넘긴다 (input.js 의 takeTickInput)
+  const events = stepGame(game, takeTickInput(input));
+  afterTickInput(input, events, player);
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
   const cues = soundCues(vm, game.weapon, tick, viewmodels.anim.sounds);
@@ -577,6 +571,7 @@ function runTick() {
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
   stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);
+  control.autoplay?.afterTick(events, tick);
 }
 
 function frame(nowMs) {

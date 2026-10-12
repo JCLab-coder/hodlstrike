@@ -17,8 +17,11 @@ const KEYS = {
 };
 const SLOT_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4 };
 
-export function createInput(canvas, startYaw, onLockChange) {
-  const state = {
+// ------------------------------------------------------------ 입력 상태 (DOM 없이, 사람의 키보드와 마우스를 받는 셈)
+// 브라우저의 처리기(아래 createInput)와 Node 에서 도는 플레이 프로그램(bot/, harness/autoplay.mjs)이 같은 함수를 부른다.
+
+export function createInputState(startYaw) {
+  return {
     forward: false,
     back: false,
     left: false,
@@ -38,69 +41,120 @@ export function createInput(canvas, startYaw, onLockChange) {
     pitch: 0,
     locked: false,
   };
+}
+
+// 키 하나를 누르거나 뗐다. 받은 키면 true (브라우저 기본 동작을 막는다)
+export function inputKey(state, code, down) {
+  // G: 수류탄을 들고 있으면 다음 수류탄 (폭발, 섬광, 연막)
+  if (down && state.locked && code === "KeyG") {
+    state.cycleGrenadeQueued = true;
+    return true;
+  }
+  if (down && state.locked && SLOT_KEYS[code]) {
+    state.slotQueued = SLOT_KEYS[code];
+    return true;
+  }
+  const name = KEYS[code];
+  if (!name || !state.locked) return false;
+  state[name] = down;
+  return true;
+}
+
+// 마우스가 움직였다 (잠긴 동안의 movementX, movementY 픽셀)
+export function inputMouseMove(state, dx, dy) {
+  if (!state.locked) return;
+  const k = VIEW.mouseSensitivity * state.sensitivityScale;
+  state.yaw -= dx * k;
+  state.pitch -= dy * k;
+  state.pitch = Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, state.pitch));
+}
+
+// 마우스 단추를 누르거나 뗐다 (0 왼쪽, 2 오른쪽). 왼쪽을 누르고 있는 동안 쏜다. 잠그는 클릭은 잠기기 전이라 쏘지 않는다.
+export function inputButton(state, button, down) {
+  if (down) {
+    if (state.locked && button === 0) {
+      state.fire = true;
+      state.fireQueued = true; // 한 틱보다 짧은 클릭도 놓치지 않게 다음 틱까지 남겨 둔다
+      state.onFire?.(); // main.js: 첫 발 소리를 누른 순간에 (게임 판정은 그대로 다음 틱)
+    }
+    if (state.locked && button === 2) state.aimQueued = true;
+  } else if (button === 0) state.fire = false;
+}
+
+// 휠: 아래로 굴리면 다음 무기, 위로 굴리면 앞 무기. 받았으면 true
+export function inputWheel(state, deltaY) {
+  if (!state.locked || deltaY === 0) return false;
+  state.wheelQueued += Math.sign(deltaY);
+  return true;
+}
+
+// 마우스가 잠기거나 풀렸다. 풀리면 누르던 것을 모두 뗀다
+export function inputLock(state, locked) {
+  state.locked = locked;
+  if (!locked) {
+    for (const name of Object.values(KEYS)) state[name] = false;
+    state.fire = false;
+  }
+}
+
+// 이번 틱에 sim 에 넘길 입력 (sim/game.js 의 stepGame). 한 번 누른 것(...Queued)은 넘긴 뒤 지운다
+export function takeTickInput(state) {
+  const out = {
+    ...state,
+    fire: state.fire || state.fireQueued,
+    aim: state.aimQueued,
+    slot: state.slotQueued,
+    wheel: Math.sign(state.wheelQueued),
+    cycleGrenade: state.cycleGrenadeQueued,
+  };
+  state.fireQueued = false;
+  state.aimQueued = false;
+  state.slotQueued = null;
+  state.wheelQueued = 0;
+  state.cycleGrenadeQueued = false;
+  return out;
+}
+
+// sim 이 낸 일에 따라 입력을 고친다: 다시 살아나면 마우스 시점도 시작 자리의 방향으로
+export function afterTickInput(state, events, player) {
+  for (const ev of events) {
+    if (ev.type === "playerRespawn") {
+      state.yaw = player.yaw;
+      state.pitch = 0;
+    }
+  }
+}
+
+// ------------------------------------------------------------ 브라우저의 키보드와 마우스
+
+export function createInput(canvas, startYaw, onLockChange) {
+  const state = createInputState(startYaw);
 
   canvas.addEventListener("click", () => {
     // Esc 로 푼 직후 바로 누르면 브라우저가 잠금을 거절한다. 그때는 다시 누르면 된다.
     if (!state.locked) canvas.requestPointerLock()?.catch?.(() => {});
   });
   document.addEventListener("pointerlockchange", () => {
-    state.locked = document.pointerLockElement === canvas;
-    if (!state.locked) {
-      for (const name of Object.values(KEYS)) state[name] = false;
-      state.fire = false;
-    }
+    inputLock(state, document.pointerLockElement === canvas);
     onLockChange(state.locked);
   });
-  document.addEventListener("mousemove", (e) => {
-    if (!state.locked) return;
-    const k = VIEW.mouseSensitivity * state.sensitivityScale;
-    state.yaw -= e.movementX * k;
-    state.pitch -= e.movementY * k;
-    state.pitch = Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, state.pitch));
-  });
+  document.addEventListener("mousemove", (e) => inputMouseMove(state, e.movementX, e.movementY));
   const onKey = (down) => (e) => {
-    // G: 수류탄을 들고 있으면 다음 수류탄 (폭발, 섬광, 연막)
-    if (down && state.locked && e.code === "KeyG") {
-      state.cycleGrenadeQueued = true;
-      e.preventDefault();
-      return;
-    }
-    if (down && state.locked && SLOT_KEYS[e.code]) {
-      state.slotQueued = SLOT_KEYS[e.code];
-      e.preventDefault();
-      return;
-    }
-    const name = KEYS[e.code];
-    if (!name || !state.locked) return;
-    state[name] = down;
-    e.preventDefault();
+    if (inputKey(state, e.code, down)) e.preventDefault();
   };
-  // 왼쪽 버튼을 누르고 있는 동안 쏜다. 잠그는 클릭은 잠기기 전이라 쏘지 않는다.
-  document.addEventListener("mousedown", (e) => {
-    if (state.locked && e.button === 0) {
-      state.fire = true;
-      state.fireQueued = true; // 한 틱보다 짧은 클릭도 놓치지 않게 다음 틱까지 남겨 둔다
-      state.onFire?.(); // main.js: 첫 발 소리를 누른 순간에 (게임 판정은 그대로 다음 틱)
-    }
-    if (state.locked && e.button === 2) state.aimQueued = true;
-  });
+  document.addEventListener("mousedown", (e) => inputButton(state, e.button, true));
   // 오른쪽 버튼의 브라우저 메뉴를 막는다
   document.addEventListener("contextmenu", (e) => {
     if (state.locked) e.preventDefault();
   });
-  // 휠: 아래로 굴리면 다음 무기, 위로 굴리면 앞 무기
   document.addEventListener(
     "wheel",
     (e) => {
-      if (!state.locked || e.deltaY === 0) return;
-      state.wheelQueued += Math.sign(e.deltaY);
-      e.preventDefault();
+      if (inputWheel(state, e.deltaY)) e.preventDefault();
     },
     { passive: false },
   );
-  document.addEventListener("mouseup", (e) => {
-    if (e.button === 0) state.fire = false;
-  });
+  document.addEventListener("mouseup", (e) => inputButton(state, e.button, false));
   document.addEventListener("keydown", onKey(true));
   document.addEventListener("keyup", onKey(false));
 
