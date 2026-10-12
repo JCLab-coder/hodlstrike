@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { KICK_LIMITS, REFERENCE, SCENES, judge, measureScene, photo, svgCamChart, svgChart } from "./kicklib.mjs";
-import { launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
 const beforeAt = process.argv.indexOf("--before");
 const beforeDir = beforeAt > 0 ? process.argv[beforeAt + 1] : null;
@@ -94,4 +94,4 @@ if (beforeDir) {
 console.log(failures.length ? "\n상한 넘음:\n- " + failures.join("\n- ") : "\n상한 안 (KICK_LIMITS)");
 console.log(`콘솔 오류 ${consoleErrors.length}개`);
 console.log(`결과: ${out}`);
-process.exit(consoleErrors.length || failures.length ? 1 : 0);
+exitWith(consoleErrors.length || failures.length ? 1 : 0, "콘솔 오류나 실패한 확인이 있다");

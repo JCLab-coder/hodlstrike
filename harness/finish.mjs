@@ -16,7 +16,7 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { makeOutDir, table } from "./lib.mjs";
+import { exitWith, makeOutDir, onShutdown, table } from "./lib.mjs";
 
 const JOBS = [
   ["단위 시험", "npm", ["test", "--silent"], "../client"],
@@ -80,6 +80,14 @@ const out = makeOutDir("finish");
 const rows = new Array(JOBS.length);
 let failed = 0;
 const t00 = Date.now();
+// 편 마무리가 끊기면(Ctrl+C, SIGTERM) 돌고 있는 검사에 같은 신호를 보내, 검사마다 브라우저와 임시 폴더를 치우고 끝나기를 기다린다
+const children = new Set();
+onShutdown((sig) =>
+  Promise.race([
+    Promise.all([...children].map((p) => new Promise((done) => (p.exitCode !== null ? done() : (p.once("close", done), p.kill(sig)))))),
+    new Promise((r) => setTimeout(r, 30_000)),
+  ]),
+);
 
 function runJob(k) {
   const [name, cmd, args, cwd = ".", key, env = {}] = JOBS[k];
@@ -90,10 +98,12 @@ function runJob(k) {
   return new Promise((ok) => {
     const t0 = Date.now();
     const p = spawn(cmd, args, { cwd: join(import.meta.dirname, cwd), env: { ...process.env, ...env } });
+    children.add(p);
     let log = "";
     p.stdout.on("data", (d) => (log += d));
     p.stderr.on("data", (d) => (log += d));
     p.on("close", (code) => {
+      children.delete(p);
       const sec = Math.round((Date.now() - t0) / 1000);
       const part = args.includes("--part") ? `-${args[args.indexOf("--part") + 1].replace(/,/g, "+")}` : "";
       const file = `${String(k + 1).padStart(2, "0")}-${args[0].replace(/\.mjs$/, "")}${part}.log`;
@@ -126,4 +136,4 @@ const total = Math.round((Date.now() - t00) / 1000);
 console.log("\n" + table(["검사", "결과", "걸린 시간", "출력", "돌린 방식"], rows));
 console.log(`모두 ${total}초 (${SERIAL ? "차례로" : `나눠서, 같이 돌리는 묶음은 동시에 ${JOBS_AT_ONCE}개까지`}). 출력: ${out}`);
 writeFileSync(join(out, "결과.json"), JSON.stringify({ mode: SERIAL ? "serial" : "split", jobsAtOnce: JOBS_AT_ONCE, totalSeconds: total, rows }, null, 2));
-process.exit(failed ? 1 : 0);
+exitWith(failed ? 1 : 0, "실패한 검사가 있다 (위 표)");

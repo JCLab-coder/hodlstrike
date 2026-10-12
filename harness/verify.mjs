@@ -16,7 +16,7 @@ import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/or
 import { judgeHoles, measureHoleSizes, setupPanels } from "./holelib.mjs";
 import { judgeFits, measureFits } from "./soldierlib.mjs";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
-import { CLIENT, LOAD_TIMEOUT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, f2, launch, LOAD_TIMEOUT, makeOutDir, openHarness, plan, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 
 const PORT = Number(process.env.VERIFY_PORT ?? 5199); // 편 마무리가 묶음을 나눠 동시에 돌릴 때 묶음마다 다른 포트
 // --part main,kick 처럼 주면 그 단계 묶음만 돌고, 그 묶음이 모두 통과하면 통과다 (편 마무리의 나눠 돌리기, docs/하네스.md 17장)
@@ -188,6 +188,38 @@ async function run(plainPage) {
     const t2 = (await H(() => (window.__harness.step(10), window.__harness.state()))).tick;
     check("10틱 넘기면 틱이 10 늘어난다", t2 === t1 + 10, `${t1} → ${t2}`);
     check("과녁이 평면도 수만큼 있다", s.targets.length === plan.targets.length, s.targets.length);
+  });
+
+  // 시작 화면 도움말: 줄마다 '키 칸 하나, 설명 칸 하나'. 도움말은 두 칸 격자(#overlay ul)라 한 li 에 키를 둘 넣으면 줄이 갈라져
+  // 앞 줄 설명이 쉼표로 끝나 보인다 (2026-10-12 저자 판정 '4 줄 끝에 수류탄, 하고 쉼표가 남아 보인다'). 그려진 칸을 줄(위 끝)로 모아 잰다
+  await stage("시작 화면 도움말", async (check) => {
+    const r = await page.evaluate(() => {
+      const ul = document.querySelector("#overlay ul");
+      const shown = getComputedStyle(document.getElementById("overlay")).display;
+      document.getElementById("overlay").style.display = "flex"; // 가려져 있어도 칸을 잴 수 있게 잠깐 보인다
+      const cells = [];
+      for (const li of ul.querySelectorAll("li"))
+        for (const n of li.childNodes) {
+          const text = n.textContent.replace(/\s+/g, " ").trim();
+          if (!text) continue;
+          const range = document.createRange();
+          range.selectNodeContents(n);
+          const rect = range.getBoundingClientRect();
+          cells.push({ key: n.nodeName === "B", text, top: Math.round(rect.top), left: Math.round(rect.left) });
+        }
+      document.getElementById("overlay").style.display = "";
+      const rows = [];
+      for (const c of cells) {
+        const row = rows.find((r) => Math.abs(r.top - c.top) <= 4);
+        row ? row.cells.push(c) : rows.push({ top: c.top, cells: [c] });
+      }
+      return { shown, items: ul.querySelectorAll("li").length, rows: rows.map((r) => r.cells.sort((a, b) => a.left - b.left)) };
+    });
+    check("그려진 줄 수가 도움말 항목 수와 같다", r.rows.length === r.items, `줄 ${r.rows.length}, 항목 ${r.items}`);
+    const bad = r.rows.filter((cs) => !(cs.length === 2 && cs[0].key && !cs[1].key));
+    check("줄마다 키 칸 하나, 설명 칸 하나", bad.length === 0, bad.length ? bad.map((cs) => cs.map((c) => (c.key ? `[${c.text}]` : c.text)).join(" ")).join(" / ") : `${r.rows.length}줄`);
+    const comma = r.rows.filter((cs) => cs.some((c) => !c.key && /[,，]$/.test(c.text)));
+    check("설명이 쉼표로 끝나지 않는다", comma.length === 0, comma.length ? comma.map((cs) => cs.map((c) => c.text).join(" ")).join(" / ") : "없음");
   });
 
   const crate = plan.crates.find((c) => c.size === 0.8 && !c.z && (c.yaw ?? 0) === 0);
@@ -1788,6 +1820,4 @@ try {
   await browser?.close();
   server.stop();
 }
-// 출력이 커서 process.exit 가 파이프에 아직 쓰지 못한 출력을 버렸다 (편 마무리 기록이 중간에서 잘림, 2026-10-12). 다 내보내고 끝낸다
-await new Promise((ok) => process.stdout.write("", ok));
-process.exit(pass ? 0 : 1);
+exitWith(pass ? 0 : 1, "실패가 있다 (위 표의 × 줄)");

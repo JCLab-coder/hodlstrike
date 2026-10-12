@@ -24,7 +24,7 @@ import * as CONFIG from "../client/src/config.js";
 import { readScope } from "./crosshairtargets.mjs";
 import { aimDirection } from "../client/src/sim/game.js";
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, ROOT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -177,6 +177,7 @@ async function liveRun(out, browser, url) {
   // 영상: 확대 전부터 다시 확대될 때까지 크롬이 그린 장을 모두 받는다
   const vdir = join(out, `${LABEL}-영상장`);
   mkdirSync(vdir, { recursive: true });
+  registerFrames(vdir, join(out, `${LABEL}-확대.webm`)); // 영상을 만든 뒤 끝날 때 지운다
   const cdp = await page.context().newCDPSession(page);
   let vn = 0;
   const vtimes = [];
@@ -490,5 +491,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 사진과 기록: ${out}`);
   void ROOT;
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

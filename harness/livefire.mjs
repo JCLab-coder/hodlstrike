@@ -30,7 +30,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 
-import { HEADED, VIEWPORT, launchLive, liveGpu, makeOutDir, startServer, table } from "./lib.mjs";
+import { exitWith, HEADED, launchLive, liveGpu, makeOutDir, startServer, table, VIEWPORT } from "./lib.mjs";
 
 export const LIMITS = {
   weightTol: 0.001, // 무게 합 1 에서 벗어나도 되는 양
@@ -262,5 +262,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     for (const b of first) console.log(`  ${mode} ${b.i}장 (틱 ${b.tick}, alpha ${b.alpha}) ${b.weapon} ${b.action} ${(b.progress * 100).toFixed(0)}% 앞 동작 ${b.prev ?? "-"} 섞는 몫 ${b.weight?.toFixed(2)} 무게 ${JSON.stringify(b.weights)} 잰 값 ${typeof b.got === "number" ? b.got.toFixed(3) : b.got}${b.point ? ` (${b.point})` : ""}`);
   }
   console.log(`기록: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

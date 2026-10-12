@@ -21,7 +21,7 @@ import { join, resolve } from "node:path";
 
 import { MOVE, PLAYER, VIEW } from "../client/src/config.js";
 import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
-import { ROOT, launch, makeOutDir, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, ROOT, table } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -712,7 +712,7 @@ if (!flag("--no-png")) {
 }
 console.log(`그림: ${OUT}`);
 console.log(failed ? `\n목표 밖 ${failed}개` : "\n모두 목표 안");
-process.exit(failed ? 1 : 0);
+exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 
 // ------------------------------------------------------------ 그림
 

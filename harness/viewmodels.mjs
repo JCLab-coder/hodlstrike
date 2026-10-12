@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
-import { launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 // 무기 id 와 그 무기를 드는 누름 (소총을 든 채 시작한다)
 const STEPS = [
@@ -208,4 +208,4 @@ const r = VIEWMODEL_RULES;
 console.log(`기준: 덮은 넓이 ${r.coverMin * 100}~${r.coverMax * 100}% (소총과 저격총은 ${COVER_MIN.rifle * 100}% 이상), 오른쪽 절반 ${r.rightMin * 100}% 이상, 아래 절반 ${r.lowerMin * 100}% 이상, 덮은 곳 위 끝이 화면 위에서 ${r.topMin * 100}% 아래`);
 console.log(`콘솔 오류 ${consoleErrors.length}개${consoleErrors.length ? ": " + consoleErrors.join(" / ") : ""}`);
 console.log(`사진: ${out}`);
-process.exit(failed ? 1 : 0);
+exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");

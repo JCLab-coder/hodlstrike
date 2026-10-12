@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 
-import { ROOT, launchLive, table } from "./lib.mjs";
+import { exitWith, launchLive, ROOT, table } from "./lib.mjs";
 import { readSoundTargets } from "./soundtap.mjs";
 
 const FORMATS = ["ogg", "webm", "mp3", "m4a", "wav"]; // Vorbis 는 이 맥의 ffmpeg 에 libvorbis 가 없어 뺐다
@@ -95,4 +95,4 @@ try {
 console.log(`소리 형식 (소리 ${readdirSync(join(base, "wav")).length}개, 기준: 앞 무음 ${T.leadMs}ms 안, 전체 ${T.budgetKB}KB 안)`);
 console.log(table(["형식", "전체 크기", "풀었을 때 앞 무음 (가장 긴)", "기준"], rows));
 console.log(pick ? `고른 형식: ${pick.f} (기준을 지킨 것 가운데 앞 무음이 가장 짧다, ${pick.worst.toFixed(2)}ms)` : "기준을 지킨 형식이 없다");
-process.exit(pick ? 0 : 1);
+exitWith(pick ? 0 : 1, "기준에 맞는 형식이 없다");
