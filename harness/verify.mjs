@@ -16,9 +16,11 @@ import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/or
 import { judgeHoles, measureHoleSizes, setupPanels } from "./holelib.mjs";
 import { judgeFits, measureFits } from "./soldierlib.mjs";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
-import { CLIENT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { CLIENT, LOAD_TIMEOUT, VIEWPORT, VITE, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
-const PORT = 5199;
+const PORT = Number(process.env.VERIFY_PORT ?? 5199); // 편 마무리가 묶음을 나눠 동시에 돌릴 때 묶음마다 다른 포트
+// --part main,kick 처럼 주면 그 단계 묶음만 돌고, 그 묶음이 모두 통과하면 통과다 (편 마무리의 나눠 돌리기, docs/하네스.md 17장)
+const PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf("--part") + 1].split(",") : null;
 // --quick: 커밋 전 검사용 빠른 판. 오래 걸리는 것(흔들림 두 판 견주기, 150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)은
 // 건너뛰고, 편을 마무리할 때(npm run finish) 전부 돈다. 건너뛴 것은 결과 표 아래에 적는다 (docs/하네스.md 17).
 const QUICK = process.argv.includes("--quick");
@@ -1753,13 +1755,13 @@ try {
 
   // ?harness=1 없이 열면 통로가 없어야 한다
   await page.goto(server.url);
-  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("클릭"), null, { timeout: 30_000 });
+  await page.waitForFunction(() => document.querySelector("#status").textContent.includes("클릭"), null, { timeout: LOAD_TIMEOUT });
   const plain = await page.evaluate(() => typeof window.__harness);
   await openHarness(page, server.url);
   // 되쏘는 과녁은 그 과녁을 보는 단계에서만 켠다. 다른 단계가 맞아 쓰러지지 않게.
   await page.evaluate(() => window.__harness.setShooting(false));
   // VERIFY_ONLY=impacts,shotfx 처럼 주면 그 뒤쪽 단계만 돈다 (고치는 동안 빨리 보려고. 커밋 전 검사는 늘 전부 돈다)
-  const only = process.env.VERIFY_ONLY?.split(",") ?? null;
+  const only = PART ?? process.env.VERIFY_ONLY?.split(",") ?? null;
   const want = (k) => !only || only.includes(k);
   const times = [];
   const timed = async (name, fn) => {
@@ -1778,7 +1780,7 @@ try {
   if (want("build")) await timed("build", () => checkBuild());
   console.log("\n" + table(["단계 묶음", "걸린 시간"], times));
   if (QUICK) console.log("빠른 판(--quick): 흔들림은 화면에만(두 판 견주기), 150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기는 건너뛰었다. 편 마무리(npm run finish)에서 돈다.");
-  pass = report() && !only;
+  pass = report() && (!only || !!PART);
 } catch (e) {
   console.error("검증을 끝까지 돌리지 못했다:", e.message);
   if (consoleErrors.length) console.error("콘솔 오류:", consoleErrors);
@@ -1786,4 +1788,6 @@ try {
   await browser?.close();
   server.stop();
 }
+// 출력이 커서 process.exit 가 파이프에 아직 쓰지 못한 출력을 버렸다 (편 마무리 기록이 중간에서 잘림, 2026-10-12). 다 내보내고 끝낸다
+await new Promise((ok) => process.stdout.write("", ok));
 process.exit(pass ? 0 : 1);

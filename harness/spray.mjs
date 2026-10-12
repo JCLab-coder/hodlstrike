@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { WEAPONS } from "../client/src/weapons.js";
 import { ROOT, f2, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
-const PORT = 5197;
+const PORT = 5186;
 const OUT = makeOutDir("spray");
 const DOCS = join(ROOT, "docs", "탄착군");
 const RIFLE = WEAPONS.rifle;

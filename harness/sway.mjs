@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
-const server = await startServer(5194);
+const server = await startServer(5187);
 const { browser, page, consoleErrors } = await launch();
 const out = makeOutDir("sway");
 const H = (fn, arg) => page.evaluate(fn, arg);

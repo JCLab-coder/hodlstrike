@@ -122,9 +122,11 @@ export function setMuffle(amount) {
   muffle.frequency.value = Math.exp(Math.log(MUFFLE.open) * (1 - a) + Math.log(MUFFLE.shut) * a);
 }
 
-// 거리에 따른 고음 줄임 (공기와 먼 길): 3m 넘는 거리마다 16kHz × e^(-(거리-3)/5m). 5m 10.7kHz, 15m 1.4kHz, 25m 200Hz.
-// 크기는 PannerNode 의 inverse 감쇠 (3m 에서 1, rolloff 1.5: 5m 0.5, 15m 0.14, 25m 0.08)
-export const AIR = { top: 16000, meters: 5, ref: 3, rolloff: 1.5 };
+// 거리에 따른 고음 줄임 (공기와 먼 길): 3m 넘는 거리마다 16kHz × e^(-(거리-3)/5m), 1kHz 아래로는 거르지 않는다.
+// 5m 10.7kHz, 15m 1.4kHz, 25m 1kHz. 바닥을 200Hz 로 두었을 때는 25m 폭발이 낮은 울림만 남아 150Hz 아래를 못 내는
+// 노트북과 폰 스피커로는 들리지 않을 수 있었다 (2026-10-12)
+// 크기는 PannerNode 의 inverse 감쇠 (3m 에서 1, rolloff 1.2: 5m 0.56, 15m 0.17, 25m 0.10)
+export const AIR = { top: 16000, meters: 5, ref: 3, rolloff: 1.2, floor: 1000 };
 const SPEED = 340; // 소리는 1초에 340m
 const HRTF_MS = 6; // 크롬의 HRTF 패너가 더하는 처리 지연 (2026-10-12 OfflineAudioContext 로 잼). 거리 늦음에서 미리 뺀다
 
@@ -142,7 +144,7 @@ function entry({ at = null, wet = 0.6, dry = true, bypass = false } = {}) {
     const lp2 = ctx.createBiquadFilter();
     for (const f of [lp, lp2]) {
       f.type = "lowpass";
-      f.frequency.value = Math.max(200, AIR.top * Math.exp(-Math.max(0, d - AIR.ref) / AIR.meters));
+      f.frequency.value = Math.max(AIR.floor, AIR.top * Math.exp(-Math.max(0, d - AIR.ref) / AIR.meters));
       f.Q.value = 0.6;
     }
     lp2.connect(lp);
@@ -387,7 +389,8 @@ export const sounds = {
   // at: 터진 자리. deaf: 이 폭발이나 섬광으로 귀가 먹먹해졌다 (자기 소리는 먹먹함을 거치지 않고, 귀가 운다)
   burst(type, at = null, deaf = false) {
     if (!ctx) return;
-    const gain = { frag: 0.95, flash: 0.75, smoke: 0.4 }[type] ?? 0.5;
+    // 연막은 쉬익이 같은 자리 권총 한 발보다 24dB 안으로 들리게 (2026-10-12, 0.4 에서는 쉬익이 -25dB 쯤으로 거의 안 들렸다)
+    const gain = { frag: 0.95, flash: 0.75, smoke: 1.1 }[type] ?? 0.5;
     if (play(`grenade_${type}`, gain, 0.03, { at, bypass: deaf, wet: 0.5 })) {
       if (deaf) ringing(type === "flash" ? 4200 : 3600, 0.06, type === "flash" ? 2.8 : 3.0);
       return;
@@ -445,9 +448,10 @@ export const sounds = {
     tone({ at: 0.003, type: "triangle", freq: f * 1.48, gain: gain * 0.35, decay: 0.07 });
   },
   // 되쏘는 과녁의 총소리: 소총보다 멀고 둔하게
-  enemyShot(origin = null) {
+  // 남이 쏜 총소리 (weapon: 그 사람의 총, 되쏘는 군인은 소총). origin: 쏜 자리
+  enemyShot(origin = null, weapon = "rifle") {
     if (!ctx) return;
-    if (origin && play("shot_rifle", 0.42, 0.05, { at: origin, wet: 0.3 })) return;
+    if (origin && play(`shot_${weapon}`, SHOT_GAIN[weapon] ?? 0.42, 0.05, { at: origin, wet: 0.3 })) return;
     burst({ type: "lowpass", freq: 1600, sweepTo: 250, gain: 0.55, attack: 0.002, decay: 0.2 });
     thump({ from: 110, to: 40, gain: 0.5, decay: 0.12 });
   },

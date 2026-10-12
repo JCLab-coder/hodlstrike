@@ -39,14 +39,14 @@ async function play(page) {
   const sky = () => H(() => window.__harness.look(window.__harness.state().player.yaw, 70));
   const shoot = (name) => mark(name, () => (window.__harness.shoot(), performance.now()));
   const boom = (name, type, at) => mark(name, ([type, at]) => (window.__harness.detonate(type, at, { live: true }), performance.now()), [type, at]);
-  const enemy = (name, origin, hit = null) =>
-    mark(name, ([origin, hit]) => {
+  const enemy = (name, origin, hit = null, weapon = "rifle") =>
+    mark(name, ([origin, hit, weapon]) => {
       const p = window.__harness.state().player;
       const eye = [p.x, p.y, p.eyeZ];
       const d = eye.map((v, i) => v - origin[i]);
       const n = Math.hypot(...d);
-      return window.__harness.live({ type: "enemyShot", targetId: "target_01", origin, dir: d.map((v) => v / n), hit });
-    }, [origin, hit]);
+      return window.__harness.live({ type: "enemyShot", targetId: "target_01", weapon, origin, dir: d.map((v) => v / n), hit });
+    }, [origin, hit, weapon]);
   await H(() => {
     const h = window.__harness;
     h.setShooting(false);
@@ -84,6 +84,11 @@ async function play(page) {
   await sleep(1500);
   // 먹먹함을 잰 권총(참조 셋, 폭발 뒤 넷, 섬광 뒤 둘)이 모두 나갔는지 (안 나갔으면 고음 차이가 0 으로 깎여 먹먹한 것처럼 보인다)
   const probeShots = await H((t) => window.__harness.events(t).filter((e) => e.type === "shot").length, tick0);
+  // 연막 쉬익의 바깥 기준: 연막이 터질 자리(5m)에서 낸 권총 한 발 (남의 총소리 일)
+  await place(5, 2);
+  await sleep(2500);
+  await enemy("권총 5m", [5, 7, 0.3], null, "pistol");
+  await sleep(2500);
   // 연막 5m
   await boom("연막 5m", "smoke", [5, 7, 0.05]);
   await sleep(4000);
@@ -229,13 +234,17 @@ function analyse(rec, run, dir) {
   {
     const y = seg("연막 5m", 4);
     const hiss = bandFrames(y, R, 2000, 8000, 0.01, 2048);
-    const top = Math.max(...hiss.slice(20).map((f) => f.db));
-    // 쉬익: 2~8kHz 크기가 깡통 소리 뒤(0.2초부터) 가장 센 때보다 12dB 안으로 이어진 시간
-    let run = 0;
-    for (const f of hiss) if (f.t >= 0.2) if (f.db >= top - 12) run = f.t - 0.2;
-    else if (run > 0) break;
-    m.smoke5.hiss = +run.toFixed(2);
-    m.smoke5.canOverHiss = +(Math.max(...hiss.slice(0, 10).map((f) => f.db)) - top).toFixed(1);
+    // 깡통: 처음 0.1초의 가장 센 10ms 창을 쉬익(깡통 꼬리가 줄어든 0.5~1.5초)의 가운데값에 견준다. 처음에는 0.2초 뒤 가장 센 때에
+    // 견주어, 그 자리에 남은 깡통의 공간 꼬리를 쉬익으로 읽어 판마다 5.9~9.6dB 로 흔들렸다 (2026-10-12)
+    const mid = hiss.filter((f) => f.t >= 0.5 && f.t <= 1.5).map((f) => f.db).sort((a, b) => a - b);
+    m.smoke5.canOverHiss = +(Math.max(...hiss.slice(0, 10).map((f) => f.db)) - mid[mid.length >> 1]).toFixed(1);
+    // 쉬익: 2~8kHz 의 0.1초 창마다, 같은 자리(5m) 권총 한 발의 가장 센 0.1초 창에 견준 크기. 깡통 뒤(0.2초부터) 기준 안으로
+    // 이어진 시간은 judge 에서 (기준 dB 는 기획서 표)
+    const pistol = bandFrames(seg("권총 5m", 1), R, 2000, 8000, 0.1, 4800);
+    const ref = Math.max(...pistol.map((f) => f.db));
+    const o = onsetOf(y, R, 0, y.length, 0.05) ?? 0;
+    m.smoke5.hissFrames = bandFrames(y.subarray(o), R, 2000, 8000, 0.1, 4800).map((f) => ({ t: +f.t.toFixed(2), rel: +(f.db - ref).toFixed(1) }));
+    m.smoke5.pistolRefDb = +(ref - 10 * Math.log10(4800 * 4800)).toFixed(1); // 대략 dBFS (창 크기를 뺀 값)
   }
   // 꺼내기(핀), 던지기, 튕김
   {
@@ -303,6 +312,14 @@ function analyse(rec, run, dir) {
     for (let k = 1; k < power.length; k++) (all += power[k]), freq(k) >= 2000 && (hi += power[k]);
     return { d, at: o.at, delayMs: +o.ms.toFixed(1), wantMs: +((d / 340) * 1000).toFixed(1), loudDb: meas.loudDb, peakDb: meas.peakDb, centroid: meas.centroid, highDb: +(10 * Math.log10(hi / all + 1e-12)).toFixed(2), length: meas.length };
   };
+  // 작은 스피커 흉내: 150Hz 아래를 4차로 걸러 낸 녹음에서 10ms 크기
+  const hp = highpass150(rec.x, R);
+  const small = (name, len) => {
+    const o = onset(name, 1, 0.02);
+    if (!o) return null;
+    return measure(hp.subarray(o.at, o.at + Math.round(len * R)), R, "span").loudDb;
+  };
+  m.small = { frag5: small("폭발 5m", 2.5), frag25: small("폭발 25m", 2.5), enemy5: small("군인 5m", 0.8), enemy15: small("군인 15m", 0.8) };
   m.distance = {
     enemy5: far("군인 5m", 1, 5, 0.8), // 0.8초: 1.5초 창 끝에 다음 일(맞는 소리)이 들어왔다
     enemy15: far("군인 15m", 1, 15, 0.8),
@@ -338,6 +355,32 @@ function analyse(rec, run, dir) {
   return { m, pics };
 }
 
+// 4차 버터워스 고역 통과 150Hz (두 단의 2차, Q 0.541 과 1.307)
+function highpass150(x, rate) {
+  let y = Float32Array.from(x);
+  for (const q of [0.5412, 1.3066]) {
+    const w = (2 * Math.PI * 150) / rate;
+    const a = Math.sin(w) / (2 * q);
+    const c = Math.cos(w);
+    const b0 = (1 + c) / 2 / (1 + a);
+    const b1 = -(1 + c) / (1 + a);
+    const a1 = (-2 * c) / (1 + a);
+    const a2 = (1 - a) / (1 + a);
+    const out = new Float32Array(y.length);
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < y.length; i++) {
+      const v = b0 * y[i] + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = y[i];
+      y2 = y1;
+      y1 = v;
+      out[i] = v;
+    }
+    y = out;
+  }
+  return y;
+}
+
 function lastTick(trace, pred) {
   let t = null;
   for (const e of trace) if (pred(e)) t = e.tick;
@@ -368,7 +411,10 @@ export function readWorldTargets() {
     flashMuffle: { down: nums("섬광 먹먹함")[1], back: nums("섬광 먹먹함")[3] },
     flashEndTicks: nums("섬광 먹먹함 끝")[0],
     can: nums("연막 깡통")[1],
-    hiss: nums("연막 쉬익")[0],
+    hissDb: nums("연막 쉬익")[3], // 같은 자리(5m)에서 낸 권총 한 발의 2~8kHz 크기보다 24dB 안인 시간이 1초 넘게
+    hiss: nums("연막 쉬익")[4],
+    smallBlast: nums("작은 스피커로 먼 폭발").at(-1),
+    smallEnemy: nums("작은 스피커로 15m 군인").at(-1),
     tails: { alley: nums("골목 꼬리"), open: nums("트임 꼬리"), roof: nums("지붕 아래 꼬리") },
     mix: nums("공간 섞기"),
     spaceMs: nums("공간 재기")[0],
@@ -408,7 +454,16 @@ export function judgeWorld(r, T, S, dryLength) {
   const me = m.trace.flashMuffleEnd;
   add(`섬광 먹먹함이 하얀 화면과 ${T.flashEndTicks}틱 안에 같이 끝난다`, we !== null && me !== null && Math.abs(we - me) <= T.flashEndTicks, `하얀 화면 끝 틱 ${we}, 먹먹함 끝 틱 ${me ?? "없음"}`);
   add(`연막: 깡통 소리가 쉬익보다 ${T.can}dB 넘게 크다`, m.smoke5.canOverHiss > T.can, `${m.smoke5.canOverHiss}dB`);
-  add(`연막: 쉬익 ${T.hiss}초 넘게`, m.smoke5.hiss > T.hiss, `${m.smoke5.hiss}초`);
+  {
+    let run = 0;
+    for (const f of m.smoke5.hissFrames) if (f.t >= 0.2) if (f.rel >= -T.hissDb) run = +(f.t - 0.2 + 0.1).toFixed(2);
+    else break;
+    m.smoke5.hiss = run;
+    add(`연막: 쉬익이 5m 권총 한 발보다 ${T.hissDb}dB 안으로 ${T.hiss}초 넘게`, run > T.hiss, `${run}초 (0.1초 창마다 권총에 견준 dB: ${m.smoke5.hissFrames.slice(2, 22).map((f) => f.rel).join(", ")})`);
+  }
+  const s = m.small;
+  add(`작은 스피커(150Hz 아래 걸러 냄): 25m 폭발이 5m 폭발보다 ${T.smallBlast}dB 안`, s.frag5 !== null && s.frag25 !== null && s.frag5 - s.frag25 <= T.smallBlast, `${(s.frag5 - s.frag25).toFixed(2)}dB (5m ${s.frag5}, 25m ${s.frag25} dBFS)`);
+  add(`작은 스피커(150Hz 아래 걸러 냄): 15m 군인이 5m 군인보다 ${T.smallEnemy}dB 안`, s.enemy5 !== null && s.enemy15 !== null && s.enemy5 - s.enemy15 <= T.smallEnemy, `${(s.enemy5 - s.enemy15).toFixed(2)}dB (5m ${s.enemy5}, 15m ${s.enemy15} dBFS)`);
   const h = m.hands;
   for (const [a, b] of [["pin", "throw"], ["pin", "bounce"], ["throw", "bounce"]]) {
     const name = { pin: "핀", throw: "던지기", bounce: "튕김" };

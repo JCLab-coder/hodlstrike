@@ -412,7 +412,7 @@ function handleEvent(ev, tick) {
     }
     case "enemyShot":
       hitWorld(ev.hit, tick);
-      sounds.enemyShot(ev.origin);
+      sounds.enemyShot(ev.origin, ev.weapon);
       break;
     case "playerHit":
       sounds.hurt(ev.part === "head");
