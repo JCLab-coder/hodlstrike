@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { DISTANCES, HOLE_LIMITS, MATERIALS, judgeHoles, limitsAt, measureHoleSizes, setupPanels } from "./holelib.mjs";
-import { launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
 const NAMES = { stone: "돌 (모래벽)", wood: "나무", metal: "쇠" };
 // --before 를 여러 번 주면 그 차례대로 앞 판들 (가장 오래된 것부터)
@@ -51,4 +51,4 @@ const fails = judgeHoles(res).filter((c) => !c.ok);
 console.log(fails.length ? "\n기준 밖:\n- " + fails.map((c) => `${c.label}: ${c.got}`).join("\n- ") : "\n모두 기준 안 (HOLE_LIMITS)");
 console.log(`콘솔 오류 ${consoleErrors.length}개`);
 console.log(`결과: ${out}`);
-process.exit(consoleErrors.length ? 1 : 0);
+exitWith(consoleErrors.length ? 1 : 0, "콘솔 오류가 있다");

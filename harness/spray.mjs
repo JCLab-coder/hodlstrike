@@ -10,7 +10,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { WEAPONS } from "../client/src/weapons.js";
-import { ROOT, f2, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { exitWith, f2, launch, makeOutDir, openHarness, ROOT, startServer, table } from "./lib.mjs";
 
 const PORT = 5186;
 const OUT = makeOutDir("spray");
@@ -365,4 +365,4 @@ if (process.argv.includes("--docs")) {
   console.log(`\ndocs/탄착군/ 에 그림 아홉을 남겼다.`);
 }
 console.log(`\n${pass ? "모두 통과" : "실패가 있다"}. 그림과 결과: ${OUT}`);
-process.exit(pass ? 0 : 1);
+exitWith(pass ? 0 : 1, "실패가 있다 (위 표의 × 줄)");

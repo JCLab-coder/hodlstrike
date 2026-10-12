@@ -18,7 +18,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
-import { CLIENT, HEADED, VIEWPORT, VITE, launchLive, makeOutDir, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, HEADED, launchLive, makeOutDir, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 
 const out = makeOutDir("perf");
 const MIN_FPS = 50;
@@ -234,4 +234,4 @@ writeFileSync(join(out, "결과.json"), JSON.stringify({ ...result, rows, checks
 console.log("\n" + table(["잰 것", "값"], rows));
 console.log("\n" + table(["확인", "결과", "값"], checks.map(([a, ok, v]) => [a, ok ? "○" : "×", String(v)])));
 console.log(`결과: ${out}`);
-process.exit(checks.every(([, ok]) => ok) ? 0 : 1);
+exitWith(checks.every(([, ok]) => ok) ? 0 : 1, "실패가 있다 (위 표의 × 줄)");

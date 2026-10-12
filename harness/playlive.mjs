@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 
 import { frameSchedule } from "./livefire.mjs";
-import { CLIENT, HEADED, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, table } from "./lib.mjs";
+import { CLIENT, exitWith, HEADED, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, table, VIEWPORT } from "./lib.mjs";
 
 export const POP_MAX = 6; // 튐 지수 상한 (docs/하네스.md 20장)
 export const ALIVE_MIN = 3; // 구간마다 화면이 이만큼(밝기 차이 평균) 넘게 바뀌어야 한다. 넘지 못하면 화면이 멈춘 것
@@ -261,6 +261,7 @@ export async function sheet(browser, files, labels, out, cols = 6, width = 320) 
 // 화면 주기는 주소의 ?frames= 로 고른다 (배포 빌드는 모르는 주소 값을 무시한다).
 async function runOnce(browser, page, url, mode, dir) {
   mkdirSync(join(dir, "장"), { recursive: true });
+  registerFrames(join(dir, "장"), join(dir, "화면.webm")); // 영상을 만든 뒤 끝날 때 지운다
   const errors = [];
   const onErr = (e) => errors.push(e.message);
   const onCon = (m) => m.type() === "error" && errors.push(m.text());
@@ -353,7 +354,7 @@ export function screenLocked() {
 if (import.meta.url === `file://${process.argv[1]}`) {
   if (HEADED && screenLocked()) {
     console.error("이 맥의 화면이 잠겨 있어 사람처럼 쓸 수 없다 (마우스 잠금이 거절된다). 화면을 풀고 다시 돌린다.");
-    process.exit(2);
+    exitWith(2, "화면이 잠겨 있어 사람처럼 쓸 수 없다");
   }
   const out = makeOutDir("playlive");
   const dist = mkdtempSync(join(tmpdir(), "hodlstrike-playlive-"));
@@ -386,5 +387,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`배포 빌드를 사람처럼 (${CLIENT_DIR}, 튐 지수 상한 ${POP_MAX})`);
   console.log(table(["판", "한 일 (무기, 탄 숫자)", "끼어듦", "받은 장", "마우스", "구간마다 화면이 바뀐 양 (가장 작은)", "가장 큰 튐 지수", "상한 넘은 장", "결과"], rows));
   console.log(`영상과 사진: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

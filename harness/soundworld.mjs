@@ -13,7 +13,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { CLIENT, ROOT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { audioTap, picture, pull, readSoundTargets } from "./soundtap.mjs";
 import { bandFrames, differ, highDb, measure, onsetOf, powerSpectrum, ringing, riseMs, rmsDb, wav } from "./soundlib.mjs";
 
@@ -564,5 +564,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(table(["확인", "결과", "값"], checks.map((c) => [c.label, c.ok ? "○" : "×", c.got])));
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 기록: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { runHeadless } from "../client/src/bot/headless.js";
 import { build, serveStatic } from "./playlive.mjs";
-import { ROOT, VIEWPORT, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, table } from "./lib.mjs";
+import { exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, registerFrames, ROOT, setPhase, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -415,6 +415,7 @@ function checkPicture(file, log, maxPx, backPx) {
 // 움직이는 그림: 시간 따라 그려지는 장 (sim 0.25초마다, 초당 8장, 실제의 2배 빠르기), 전체 그대로
 async function renderMovie(browser, log, file, dir) {
   mkdirSync(dir, { recursive: true });
+  registerFrames(dir, file); // 영상을 만든 뒤 끝날 때 지운다
   const step = Math.round(0.25 * TICK_RATE);
   const end = log.ticks.at(-1)[0];
   let n = 0;
@@ -428,17 +429,22 @@ async function renderMovie(browser, log, file, dir) {
 
 // ------------------------------------------------------------ 한 판
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+// 끝나는 길마다 까닭을 찍는다: 단계마다 이름을 두고, 어느 단계에서 오류가 나도 그 이름과 오류를 찍고 실패로 끝낸다
+// (2026-10-12 한 번 오류 글 없이 종료 코드 1 로 끝났다. 그때 출력은 표 줄만 거른 것이라 까닭이 찍혔는지 모른다)
+let phase = setPhase("시작");
+async function main() {
   const out = makeOutDir("autoplay");
   const T = readPlayTargets();
   const checks = [];
   const add = (label, ok, got) => checks.push({ label, ok: !!ok, got: String(got) });
 
+  phase = setPhase("배포 빌드 한 판 (실제 시계)");
   // 1) 배포 빌드, 실제 시계
   const b = await browserRun(GOAL, SEED);
   writeFileSync(join(out, "브라우저-기록.json"), JSON.stringify(b.log));
   add("배포 빌드 콘솔 오류 없음", b.errors.length === 0, b.errors.join(" / ") || 0);
   const bTicks = b.log.ticks.length;
+  phase = setPhase("Node 로 다시 돌리기");
   // 2) Node, 같은 시드와 목표 (마우스가 잠긴 틱까지 아무것도 누르지 않고)
   const n = runHeadless({ plan, goal: GOAL, seed: SEED, startTick: b.log.startTick, maxTicks: bTicks, until: () => false });
   writeFileSync(join(out, "node-기록.json"), JSON.stringify(n.log));
@@ -452,11 +458,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     add("클로드 한 판 (배포 빌드, 실제 시계, hunt): 다섯 군인을 모두 쓰러뜨렸다", kills.size === plan.targets.length, `${kills.size} (${[...kills].join(", ")}), ${((b.log.ticks.at(-1)[0] - b.log.startTick) / TICK_RATE).toFixed(1)}초 (실제 ${b.realSeconds.toFixed(1)}초)`);
     add("클로드 한 판: 끼임 0", stuck.length === 0, stuck.length ? JSON.stringify(stuck) : 0);
   }
+  phase = setPhase("Node 빠르기");
   // Node 빠르기 (같은 목표 한 판을 길게)
   const sp = runHeadless({ plan, goal: "wander", seed: SEED, maxTicks: 600 * TICK_RATE, until: () => false });
   const speed = sp.ticks / TICK_RATE / (sp.wallMs / 1000);
   add(`Node 빠르기: 실제 시간의 ${T.speedUp}배 넘게`, speed > T.speedUp, `${speed.toFixed(0)}배 (sim ${(sp.ticks / TICK_RATE).toFixed(0)}초를 ${(sp.wallMs / 1000).toFixed(2)}초에)`);
 
+  phase = setPhase("끼임 찾기");
   // 3) 끼임 찾기: 시험 골목 그대로, 그리고 시험용 끼임 자리를 둔 판 (같은 씨앗). 끼임 자리가 없으면 그 문을 지났을 판(같은 씨앗의
   //    시험 골목 판이 문을 지났다)마다 끼임 자리 1.5m 안에서 끼임을 찾았는지 본다. 그 문에 닿기 전까지는 두 판이 똑같다
   const real = searchStuck(RUNS);
@@ -470,6 +478,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`시험 골목 wander ${RUNS}판 (sim ${real.simSeconds.toFixed(0)}초, ${real.wall.toFixed(1)}초에): 끼임 ${real.found.length}번`);
   console.log(table(["1m 칸", "자리", "번", "판", "모두 초"], real.spots.slice(0, 15).map((s) => [s.cell, s.at.join(", "), String(s.count), String(s.runs), String(s.seconds)])));
 
+  phase = setPhase("기록 그림");
   // 4) 기록 그림
   const browser = await launchLive();
   try {
@@ -501,5 +510,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(table(["확인", "결과", "값"], checks.map((c) => [c.label, c.ok ? "○" : "×", c.got])));
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 기록: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, `실패 ${failed}: ${checks.filter((c) => !c.ok).map((c) => c.label).join(", ")}`);
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  main().catch((e) => {
+    console.error(`${phase} 단계에서 멈췄다: ${e?.stack ?? e}`);
+    exitWith(1, `${phase} 단계에서 오류: ${e?.message ?? e}`);
+  });
 }

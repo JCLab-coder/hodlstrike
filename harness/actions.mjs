@@ -8,7 +8,7 @@ import { join } from "node:path";
 
 import { VIEWMODEL } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
-import { ROOT, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, plan, ROOT, startServer, table } from "./lib.mjs";
 
 const glb = readFileSync(join(ROOT, "assets", "arms_v1.glb"));
 const SOUNDS = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12))).nodes.find((n) => n.extras?.hodl_kind === "arms").extras.anim_sounds;
@@ -166,4 +166,4 @@ check("콘솔 오류가 없다", consoleErrors.length === 0, consoleErrors.join(
 writeFileSync(join(out, "결과.json"), JSON.stringify({ rows, results, consoleErrors }, null, 2));
 console.log("\n" + table(["확인", "결과", "값"], rows));
 console.log(`사진: ${out}`);
-process.exit(rows.some((r) => r[1] !== "통과") ? 1 : 0);
+exitWith(rows.some((r) => r[1] !== "통과") ? 1 : 0, "실패가 있다 (위 표의 × 줄)");

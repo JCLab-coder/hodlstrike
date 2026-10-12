@@ -22,7 +22,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 
 import { build, serveStatic } from "./playlive.mjs";
-import { CLIENT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
 
 export const LONG_MS = 50; // 처음 쓰는 동안 이보다 오래 걸린 장이 없어야 한다
 
@@ -371,6 +371,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     writeFileSync(join(out, `${LABEL}-결과.json`), JSON.stringify(checks, null, 1));
     const failed = checks.filter((c) => !c.ok).length;
     console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 기록: ${out}`);
-    process.exit(failed ? 1 : 0);
+    exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
   }
 }

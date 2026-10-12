@@ -6,7 +6,7 @@
 import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { table } from "./lib.mjs";
+import { exitWith, table } from "./lib.mjs";
 
 const [A, B] = process.argv.slice(2);
 if (!A || !B) throw new Error("두 폴더를 준다: 차례로 돌린 판, 나눠 돌린 판");
@@ -63,4 +63,4 @@ console.log(differ.length ? table(["검사 기록", "확인", "차례로", "나�
 console.log(`값이 다른 확인 ${nums.length}개 (둘 다 같은 결과, 첫 숫자만 다름). 처음 40개:`);
 console.log(table(["검사 기록", "확인", "차례로", "나눠서"], nums.slice(0, 40)));
 writeFileSync(join(B, "견주기.json"), JSON.stringify({ serial: A, split: B, timeA, timeB, summary, differ, nums }, null, 1));
-process.exit(differ.length ? 1 : 0);
+exitWith(differ.length ? 1 : 0, "두 판의 결과(○, ×)가 다른 확인이 있다");

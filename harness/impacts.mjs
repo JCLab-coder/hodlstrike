@@ -6,7 +6,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
 
 const server = await startServer(5192);
 const { browser, page, consoleErrors } = await launch();
@@ -99,4 +99,4 @@ try {
 console.log("\n" + table(["본 것", "값"], rows));
 console.log(`콘솔 오류 ${consoleErrors.length}개`);
 console.log(`결과: ${out}`);
-process.exit(consoleErrors.length ? 1 : 0);
+exitWith(consoleErrors.length ? 1 : 0, "콘솔 오류가 있다");

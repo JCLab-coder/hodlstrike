@@ -25,7 +25,7 @@ import { aimDirection } from "../client/src/sim/game.js";
 import { shotSpread } from "../client/src/sim/weapon.js";
 import { readLook, readTargets } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -907,5 +907,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(join(out, "결과.json"), JSON.stringify(checks, null, 1));
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 사진과 기록: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

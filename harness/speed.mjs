@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import * as CONFIG from "../client/src/config.js";
-import { CLIENT, ROOT, VIEWPORT, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -119,5 +119,5 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   writeFileSync(join(out, `${LABEL}-결과.json`), JSON.stringify({ rows, checks }, null, 1));
   const failed = checks.filter((c) => !c.ok).length;
   console.log(`${failed ? `실패 ${failed}` : "모두 통과"}. 기록: ${out}`);
-  process.exit(failed ? 1 : 0);
+  exitWith(failed ? 1 : 0, "실패가 있다 (위 표의 × 줄)");
 }

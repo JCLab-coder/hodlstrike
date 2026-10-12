@@ -24,7 +24,7 @@ import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
 import { createGame, stepGame, traceShot } from "../client/src/sim/game.js";
 import { canSee } from "../client/src/sim/shooter.js";
 import { createTargets, targetColliders } from "../client/src/sim/targets.js";
-import { f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { exitWith, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5198;
 const OUT = makeOutDir("playthrough");
@@ -728,4 +728,4 @@ try {
   await browser?.close();
   server.stop();
 }
-process.exit(pass ? 0 : 1);
+exitWith(pass ? 0 : 1, "실패가 있다 (위 표의 × 줄)");
