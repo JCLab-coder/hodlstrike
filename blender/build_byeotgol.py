@@ -114,6 +114,45 @@ def plan_helpers(plan):
 # ---------------------------------------------------------------- 세우기
 
 
+def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, only=None):
+    """담 한 칸의 장식: 창(담 두께 안), 문짝과 들보와 차양과 간판 (모두 눈 높이 위이거나 담 안)"""
+    nx, ny = out[0] * 2, out[1] * 2  # 길 쪽 단위 벡터
+    wn = dec["window"]
+    if door:
+        g = dec["gate"]
+        # 문짝: 게임 충돌과 같은 자리 (가로 0.9m, 높이 2.1m, 두께 0.2m)
+        put_box(g["leafPiece"], f"leaf_{cx}_{cy}", (cx, cy), (0.9, 0.2, 2.1), 0.0, yaw + math.pi / 2)
+        put_box(g["lintelPiece"], f"lintel_{cx}_{cy}", (cx + nx * 0.03, cy + ny * 0.03), (1.3, 0.16, 0.18), 2.1, yaw + math.pi / 2)
+        o = g["awningOut"]
+        put_box(g["awningPiece"], f"awn_{cx}_{cy}", (cx + nx * o / 2, cy + ny * o / 2), (1.6, o, 0.08), g["awningZ"], yaw + math.pi / 2)
+        sg = dec["sign"]
+        put_box(sg["piece"], f"sign_{cx}_{cy}", (cx + nx * sg["out"], cy + ny * sg["out"]),
+                (sg["size"][0], 0.08, sg["size"][1]), sg["z"], yaw + math.pi / 2)
+        rec["sign"] = True
+        rec["awning"] = True
+    for r in range(rows):
+        if only is None and (idx + r) % wn["every"] != 0:
+            continue
+        if only is not None and r != only:
+            continue
+        if r == 0 and door:
+            continue
+        z = r * row_h + (wn["sill"] if r == 0 else wn["storeySill"])
+        # 덧문은 담 바깥으로 wn["out"](2mm)만 내민다. 막힘 지도의 칸 가운데가 담 면에서 7.1mm 떨어진
+        # 자리라 그보다 덜 내밀어야 몸이 지나가는 길이 바뀌지 않는다. 깊이는 눈 높이 위의 창턱과 인방이 낸다
+        t = 0.05 + wn["out"]
+        put_box(wn["piece"], f"win_{cx}_{cy}_{r}", (cx + nx * t / 2, cy + ny * t / 2),
+                (wn["width"], t, wn["height"]), z, yaw + math.pi / 2)
+        if z + wn["height"] >= wn["sillMinZ"]:  # 창 위 인방은 눈 높이 위에만
+            put_box(wn["sillPiece"], f"lint_{cx}_{cy}_{r}", (cx + nx * 0.04, cy + ny * 0.04),
+                    (wn["width"] + 0.24, 0.18, 0.12), z + wn["height"], yaw + math.pi / 2)
+        if z >= wn["sillMinZ"]:  # 내민 창턱은 눈 높이 위에만 (몸과 시야를 바꾸지 않게)
+            o = wn["sillOut"]
+            put_box(wn["sillPiece"], f"sill_{cx}_{cy}_{r}", (cx + nx * o / 2, cy + ny * o / 2),
+                    (wn["width"] + 0.2, o + 0.1, 0.1), z - 0.12, yaw + math.pi / 2)
+        rec["windows"].append(r)
+
+
 def build_map(scene, pieces, plan):
     s, W, H, in_rect, in_block, rows_at, is_landmark, floor_piece = plan_helpers(plan)
     row_h = plan.get("rowHeight", kb.WALL_ROW)
@@ -122,17 +161,38 @@ def build_map(scene, pieces, plan):
     groups = {}
 
     # 조각마다 하나의 메시로 합친다 (물체 수천 개는 내보내기도 그리기도 무겁다)
-    def put(pid, name, x, y, z, yaw):
+    def put(pid, name, x, y, z, yaw, scale=None):
         bm = groups.get(pid)
         if bm is None:
             bm = groups[pid] = bmesh.new()
         tmp = pieces[pid].copy()
-        tmp.transform(Matrix.Translation((x, y, z)) @ Matrix.Rotation(yaw, 4, "Z"))
+        m = Matrix.Translation((x, y, z)) @ Matrix.Rotation(yaw, 4, "Z")
+        if scale is not None:
+            m = m @ Matrix.Diagonal((*scale, 1.0))
+        tmp.transform(m)
         bm.from_mesh(tmp)
         bpy.data.meshes.remove(tmp)
         counts[pid] = counts.get(pid, 0) + 1
 
-    # 담: 칸마다 층 수만큼 쌓고 꼭대기에 갓돌. 담 조각은 두께가 x, 길이가 y 축이다
+    # 띠 조각(trim_*)을 상자 크기로 눌러 늘여 놓는다. 조각은 가로 TRIM[0], 두께 TRIM[1], 높이 TRIM[2]
+    def put_box(pid, name, center, size, z0, yaw=0.0):
+        sx, sy, sz = size
+        put(pid, name, center[0], center[1], z0, yaw,
+            (sx / kb.TRIM[0], sy / kb.TRIM[1], sz / kb.TRIM[2]))
+
+    # ---- 장식 (기획서 2-2-4). 규칙은 평면도의 decor 에 있다
+    dec = plan.get("decor", {})
+    doors = {f"{d['at'][0]:g},{d['at'][1]:g}": d for d in plan.get("doors", [])}
+    variants = dec.get("wallVariants", ["wall"])
+    built_walls = {}  # 어느 칸에 무엇을 놓았는지 (docs/맵/세운맵.json, docs/맵.md 3.8 이 읽는다)
+
+    def variant_of(cx, cy):
+        """담 칸마다 자리로 정한 값으로 재질을 고른다. 같은 자리면 늘 같은 재질"""
+        h = (int(cx) * 73856093) ^ (int(cy) * 19349663)
+        return variants[(h >> 4) % len(variants)]
+
+    # 담: 칸마다 층 수만큼 쌓고 꼭대기에 갓돌(난간).
+    # 담 조각은 두께가 x, 길이가 y 축이다
     corners = {}
     # --wrong: 일부러 틀리게. 담 한 칸을 빼고, 다른 담 한 칸을 2m 옆으로 옮긴다
     drop = (0, 0) if WRONG else None
@@ -144,6 +204,7 @@ def build_map(scene, pieces, plan):
         dx, dy = (bx - ax) / length, (by - ay) / length
         yaw = math.atan2(dy, dx) - math.pi / 2  # 담의 길이(y 축)를 담 방향에 맞춘다
         top = 0
+        face = []  # 이 담 면의 칸들 (층이 빠지면 창을 하나 더 놓는다)
         for i in range(int(round(length / s))):
             if drop == (wi, i):
                 continue
@@ -155,12 +216,53 @@ def build_map(scene, pieces, plan):
             # 담 양쪽 반 칸 안쪽 가운데에서 덩어리 쪽을 찾는다 (그 덩어리의 층 수가 이 담의 높이다)
             sides = [(cx - dy * 0.5, cy + dx * 0.5), (cx + dy * 0.5, cy - dx * 0.5)]
             bxk, byk = next((p for p in sides if in_block(*p)), sides[0])
+            oxk, oyk = next((p for p in sides if not in_block(*p)), sides[0])
+            out = (oxk - cx, oyk - cy)  # 길 쪽 (단위 벡터의 반)
             rows = rows_at(bxk, byk)
             top = max(top, rows)
-            pid = "wall_stone" if is_landmark(bxk, byk) else "wall"
+            stone = is_landmark(bxk, byk)
+            pid = "wall_stone" if stone else variant_of(cx, cy)
+            key = f"{cx:g},{cy:g}"
+            door = doors.get(key)
+            rec = {"material": "wall_stone" if stone else pid, "windows": []}
             for r in range(rows):
-                put(pid, f"wall_{i}_{r}_{int(cx)}_{int(cy)}", cx, cy, r * row_h, yaw)
+                if r == 0 and door:
+                    put(dec["gate"]["framePiece"], f"gate_{key}", cx, cy, 0.0, yaw)
+                    rec["door"] = True
+                else:
+                    put(pid, f"wall_{i}_{r}_{int(cx)}_{int(cy)}", cx, cy, r * row_h, yaw)
             put("cap", f"cap_{int(cx)}_{int(cy)}", cx, cy, rows * row_h, yaw)
+            if dec:
+                decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, i)
+            built_walls[key] = rec
+            face.append((rec, cx, cy, out, yaw, rows, i))
+        # 층이 읽히게: 이 면에서 창도 문도 없는 층이 있으면 가장 높은 칸에 창을 하나 더 (docs/맵.md 3.8)
+        if dec and face and len(face) * s >= 6:
+            have = set()
+            for rec, *_ in face:
+                have.update(rec["windows"])
+                if rec.get("door"):
+                    have.add(0)
+            tall = max(face, key=lambda f: f[5])
+            for r in range(tall[5]):
+                if r in have:
+                    continue
+                rec, cx, cy, out, yaw, rows, i = tall
+                decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, None, i, only=r)
+        # 담 아래 띠와 층 사이 띠: 구간마다 한 줄씩 (칸마다 두면 삼각형이 너무 는다)
+        if dec:
+            mid = ((ax + bx) / 2, (ay + by) / 2)
+            wyaw = math.atan2(dy, dx)
+            rows0 = max((rows_at(*(next((p for p in [(ax + dx * (s * i + s / 2) - dy * 0.5, ay + dy * (s * i + s / 2) + dx * 0.5),
+                                                     (ax + dx * (s * i + s / 2) + dy * 0.5, ay + dy * (s * i + s / 2) - dx * 0.5)]
+                                         if in_block(*p)), (ax, ay))))
+                        for i in range(int(round(length / s)))), default=plan.get("wallRows", 2))
+            pl = dec["plinth"]
+            put_box(pl["piece"], f"plinth_{wi}", mid, (length, 0.1 + 2 * pl["out"], pl["height"]), 0.0, wyaw)
+            bd = dec["band"]
+            for r in range(1, rows0):
+                put_box(bd["piece"], f"band_{wi}_{r}", mid, (length, 0.1 + 2 * bd["out"], bd["height"]),
+                        r * row_h - bd["height"] / 2, wyaw)
         for p in (w["from"], w["to"]):
             key = (p[0], p[1])
             corners[key] = max(corners.get(key, 0), top)
@@ -168,14 +270,103 @@ def build_map(scene, pieces, plan):
         for r in range(rows):
             put("corner", f"corner_{r}_{int(cx)}_{int(cy)}", cx, cy, r * row_h, 0.0)
 
-    # 바닥: 길 칸마다
+    # 평평한 지붕: 건물 덩어리 칸을 네모로 묶어 한 장씩. 난간은 담 꼭대기의 갓돌이 한다
+    if dec:
+        rf = dec["roof"]
+        rows_grid = {}
+        for r, line in enumerate(plan["layout"]):
+            for c, ch in enumerate(line):
+                if ch != ".":
+                    x, y = c * s + s / 2, H - r * s - s / 2
+                    rows_grid[(c, r)] = rows_at(x, y)
+        done = set()
+        slabs = 0
+        for r in range(len(plan["layout"])):
+            for c in range(len(plan["layout"][r])):
+                if (c, r) in done or (c, r) not in rows_grid:
+                    continue
+                k = rows_grid[(c, r)]
+                w2 = 0
+                while (c + w2, r) in rows_grid and (c + w2, r) not in done and rows_grid[(c + w2, r)] == k:
+                    w2 += 1
+                h2 = 0
+                while all((c + i, r + h2) in rows_grid and (c + i, r + h2) not in done and rows_grid[(c + i, r + h2)] == k
+                          for i in range(w2)):
+                    h2 += 1
+                for i in range(w2):
+                    for j in range(h2):
+                        done.add((c + i, r + j))
+                x0, x1 = c * s, (c + w2) * s
+                y1, y0 = H - r * s, H - (r + h2) * s
+                top = k * row_h - rf["drop"]
+                put_box(rf["piece"], f"roof_{c}_{r}", ((x0 + x1) / 2, (y0 + y1) / 2),
+                        (x1 - x0, y1 - y0, rf["thick"]), top - rf["thick"])
+                slabs += 1
+                # 지붕 소품: 드럼통과 물통 (모두 눈 높이 위라 길과 시야를 바꾸지 않는다)
+                rp = dec["roofProp"]
+                if slabs % rp["every"] == 0 and (x1 - x0) >= 4 and (y1 - y0) >= 4:
+                    put(rp["drumPiece"], f"drum_{c}_{r}", x0 + 1.2, y0 + 1.2, top, 0.0)
+                    put_box(rp["tankPiece"], f"tank_{c}_{r}", (x1 - 1.4, y1 - 1.4), (1.6, 1.0, 0.9), top)
+
+    # 전깃줄: 담 칸에서 길 건너 맞은쪽 담까지 (눈 높이 위)
+    if dec:
+        wr = dec["wire"]
+        seen = set()
+        for wi, w in enumerate(plan["walls"]):
+            ax, ay = w["from"]
+            bx, by = w["to"]
+            length = math.hypot(bx - ax, by - ay)
+            dx, dy = (bx - ax) / length, (by - ay) / length
+            for i in range(0, int(round(length / s)), wr["every"]):
+                cx = ax + dx * (s * i + s / 2)
+                cy = ay + dy * (s * i + s / 2)
+                sides = [(cx - dy * 0.5, cy + dx * 0.5), (cx + dy * 0.5, cy - dx * 0.5)]
+                opn = next((p for p in sides if not in_block(*p)), None)
+                if opn is None:
+                    continue
+                nx, ny = (opn[0] - cx) * 2, (opn[1] - cy) * 2
+                span = None
+                for d in range(1, int(wr["maxSpan"] / s) + 1):
+                    if in_block(cx + nx * s * d, cy + ny * s * d):
+                        span = s * d
+                        break
+                if span is None or span < wr["minSpan"]:
+                    continue
+                # 담 꼭대기를 재는 자리(담 가운데 선)를 덮지 않게 양 끝을 조금 줄인다
+                ex, ey = cx + nx * span, cy + ny * span
+                key = tuple(sorted([(round(cx, 1), round(cy, 1)), (round(ex, 1), round(ey, 1))]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                z = min(rows_at(cx - nx * 0.5, cy - ny * 0.5), rows_at(ex + nx * 0.5, ey + ny * 0.5)) * row_h - wr["drop"]
+                put_box(wr["piece"], f"wire_{int(cx)}_{int(cy)}", ((cx + ex) / 2, (cy + ey) / 2),
+                        (max(1.0, span - 0.7), wr["thick"], wr["thick"]), z, math.atan2(ny, nx))
+
+    # 바닥: 길 칸을 같은 재질끼리 네모로 묶어 한 장씩 (칸마다 놓으면 삼각형이 만 개 가까이 는다)
+    grid = {}
     for r, line in enumerate(plan["layout"]):
         for c, ch in enumerate(line):
-            if ch != ".":
+            if ch == ".":
+                grid[(c, r)] = floor_piece(c * s + s / 2, H - r * s - s / 2)
+    taken = set()
+    for r in range(len(plan["layout"])):
+        for c in range(len(plan["layout"][r])):
+            if (c, r) in taken or (c, r) not in grid:
                 continue
-            x = c * s + s / 2
-            y = H - r * s - s / 2
-            put(floor_piece(x, y), f"floor_{c}_{r}", x, y, 0.0, 0.0)
+            pid = grid[(c, r)]
+            w2 = 0
+            while grid.get((c + w2, r)) == pid and (c + w2, r) not in taken:
+                w2 += 1
+            h2 = 0
+            while all(grid.get((c + i, r + h2)) == pid and (c + i, r + h2) not in taken for i in range(w2)):
+                h2 += 1
+            for i in range(w2):
+                for j2 in range(h2):
+                    taken.add((c + i, r + j2))
+            x0, x1 = c * s, (c + w2) * s
+            y1, y0 = H - r * s, H - (r + h2) * s
+            # 바닥 조각은 2m x 2m, 윗면이 0 이다. 가로세로만 늘인다
+            put(pid, f"floor_{c}_{r}", (x0 + x1) / 2, (y0 + y1) / 2, 0.0, 0.0, ((x1 - x0) / s, (y1 - y0) / s, 1.0))
 
     # 지붕과 천막: 지붕 구역의 칸마다
     for rf in plan.get("roofs", []):
@@ -200,14 +391,7 @@ def build_map(scene, pieces, plan):
         pid = "crate_metal" if cr.get("material") == "metal" else "crate_big" if cr["size"] >= 1 else "crate_small"
         put(pid, f"crate_{cr['id']}", cr["at"][0], cr["at"][1], cr.get("z", 0.0), math.radians(cr.get("yaw", 0)))
 
-    # 문틀과 문, 창, 낮은 담 (평면도에 있으면. 장식 2-2-4 에서 올린다)
-    for d in plan.get("doors", []):
-        yaw = math.radians(d.get("yaw", 0))
-        put("arch_door" if d.get("kind") == "arch" else "doorway", f"doorway_{d['id']}", d["at"][0], d["at"][1], d.get("z", 0.0), yaw)
-        if d.get("kind") == "closed":
-            put("door", f"door_{d['id']}", d["at"][0], d["at"][1], d.get("z", 0.0), yaw)
-    for wd in plan.get("windows", []):
-        put("window", f"window_{wd['id']}", wd["at"][0], wd["at"][1], wd.get("z", 0.0), math.radians(wd.get("yaw", 0)))
+    # 낮은 담 (평면도에 lowWalls 가 있으면. 2-2-4 에서는 쓰지 않았다)
     for lw in plan.get("lowWalls", []):
         ax, ay = lw["from"]
         bx, by = lw["to"]
@@ -220,12 +404,17 @@ def build_map(scene, pieces, plan):
             put("wall_end", f"wallend_{lw['id']}_{int(px)}_{int(py)}", px, py, 0.0, 0.0)
 
     for pid, bm in groups.items():
+        # 눌러 늘여 놓은 조각(띠, 지붕판, 바닥)은 UV 가 함께 늘어난다. 세상 좌표로 다시 달아 무늬 크기를 맞춘다
+        if pid.startswith("trim_") or pid.startswith("floor_"):
+            bm.normal_update()
+            kb.box_uv(bm, bm.faces, pieces[pid].materials[0]["tile"])
         mesh = bpy.data.meshes.new(kb.PREFIX + "map_" + pid)
         bm.to_mesh(mesh)
         bm.free()
         for mat in pieces[pid].materials:
             mesh.materials.append(mat)
         coll.objects.link(bpy.data.objects.new(kb.PREFIX + "map_" + pid, mesh))
+    build_map.walls = built_walls
     return coll, counts
 
 
@@ -297,6 +486,10 @@ def build():
     if not WRONG:
         shots = render_views(scene, plan)
         bpy.data.libraries.write(BLEND_OUT, {scene}, path_remap="RELATIVE_ALL", compress=True)
+    with open(kb.project_path(DOC_DIR, "세운맵.json"), "w", encoding="utf-8") as f:
+        json.dump({"note": "blender/build_byeotgol.py 가 어느 담 칸에 무엇을 놓았는지 남긴다. "
+                           "harness/mapbuild.mjs 가 '마을로 보이는가'(docs/맵.md 3.8)를 잴 때 읽는다.",
+                   "walls": build_map.walls}, f, ensure_ascii=False, indent=1)
     return {
         "pieces": counts,
         "objects": len([o for o in coll.objects if o.type == "MESH"]),

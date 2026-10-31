@@ -47,6 +47,82 @@
     }
    }
   },
+  "wall_pale": {
+   "name": "담 한 줄 (얼룩진 회벽)",
+   "source": "Kenney wall",
+   "kenney": "wall",
+   "tris": 12,
+   "size": [
+    0.1,
+    2.0,
+    3.0
+   ],
+   "materials": [
+    "plaster_pale"
+   ],
+   "role": "담",
+   "original": {
+    "flat": 0.915,
+    "vivid": 0.0,
+    "pixels": 18117,
+    "sun": {
+     "hue": 227.7,
+     "sat": 0.222,
+     "val": 0.796,
+     "pixels": 17389
+    },
+    "tris": 10
+   },
+   "look": {
+    "flat": 0.158,
+    "vivid": 0.005,
+    "pixels": 22646,
+    "sun": {
+     "hue": 29.5,
+     "sat": 0.394,
+     "val": 0.728,
+     "pixels": 21733
+    }
+   }
+  },
+  "wall_worn": {
+   "name": "담 한 줄 (갈라진 흙 회벽)",
+   "source": "Kenney wall",
+   "kenney": "wall",
+   "tris": 12,
+   "size": [
+    0.1,
+    2.0,
+    3.0
+   ],
+   "materials": [
+    "plaster_worn"
+   ],
+   "role": "담",
+   "original": {
+    "flat": 0.915,
+    "vivid": 0.0,
+    "pixels": 18117,
+    "sun": {
+     "hue": 227.7,
+     "sat": 0.222,
+     "val": 0.796,
+     "pixels": 17389
+    },
+    "tris": 10
+   },
+   "look": {
+    "flat": 0.005,
+    "vivid": 0.0,
+    "pixels": 22646,
+    "sun": {
+     "hue": 30.9,
+     "sat": 0.353,
+     "val": 0.742,
+     "pixels": 21733
+    }
+   }
+  },
   "wall_stone": {
    "name": "담 한 줄 (돌)",
    "source": "Kenney wall",
@@ -494,6 +570,181 @@
     }
    }
   },
+  "trim_plaster": {
+   "name": "회벽 띠 2m (띠, 난간, 지붕판)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    2.0,
+    0.3,
+    0.3
+   ],
+   "materials": [
+    "plaster"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.186,
+    "vivid": 0.008,
+    "pixels": 4354,
+    "sun": {
+     "hue": 29.9,
+     "sat": 0.395,
+     "val": 0.739,
+     "pixels": 1558
+    }
+   }
+  },
+  "trim_stone": {
+   "name": "돌 띠 2m (갓돌 띠, 지붕판)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    2.0,
+    0.3,
+    0.3
+   ],
+   "materials": [
+    "stone"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.008,
+    "vivid": 0.0,
+    "pixels": 4354,
+    "sun": {
+     "hue": 32.2,
+     "sat": 0.177,
+     "val": 0.691,
+     "pixels": 1558
+    }
+   }
+  },
+  "trim_timber": {
+   "name": "나무 띠 2m (간판, 차양, 문 위 들보)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    2.0,
+    0.3,
+    0.3
+   ],
+   "materials": [
+    "timber"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.172,
+    "vivid": 0.0,
+    "pixels": 4354,
+    "sun": {
+     "hue": 24.1,
+     "sat": 0.228,
+     "val": 0.408,
+     "pixels": 1558
+    }
+   }
+  },
+  "trim_rust": {
+   "name": "쇠 띠 2m (물통, 전깃줄, 문짝)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    2.0,
+    0.3,
+    0.3
+   ],
+   "materials": [
+    "rust"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.115,
+    "vivid": 0.008,
+    "pixels": 4354,
+    "sun": {
+     "hue": 19.5,
+     "sat": 0.426,
+     "val": 0.418,
+     "pixels": 1558
+    }
+   }
+  },
+  "trim_dark": {
+   "name": "어두운 띠 2m (덧문, 그을음)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    2.0,
+    0.3,
+    0.3
+   ],
+   "materials": [
+    "shutter"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.277,
+    "vivid": 0.0,
+    "pixels": 4354,
+    "sun": {
+     "hue": 20.6,
+     "sat": 0.251,
+     "val": 0.329,
+     "pixels": 1558
+    }
+   }
+  },
+  "gate_frame": {
+   "name": "문틀 (가로 0.9m, 높이 2.1m 구멍)",
+   "source": "직접",
+   "tris": 36,
+   "size": [
+    0.2,
+    2.0,
+    3.0
+   ],
+   "materials": [
+    "plaster"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.183,
+    "vivid": 0.009,
+    "pixels": 19195,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.404,
+     "val": 0.771,
+     "pixels": 14756
+    }
+   }
+  },
+  "drum": {
+   "name": "드럼통 (지붕 위)",
+   "source": "직접",
+   "tris": 36,
+   "size": [
+    0.6,
+    0.57,
+    0.9
+   ],
+   "materials": [
+    "rust"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.082,
+    "vivid": 0.001,
+    "pixels": 3696,
+    "sun": {
+     "hue": 17.9,
+     "sat": 0.39,
+     "val": 0.394,
+     "pixels": 835
+    }
+   }
+  },
   "wall_end": {
    "name": "담 끝 (낮은 담의 끝 기둥)",
    "source": "직접",
@@ -670,5 +921,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-11-01T00-26-32"
+ "renders": "harness-output/kit-2026-11-01T00-53-31"
 }

@@ -11,6 +11,7 @@
     "mapplan": "node mapplan.mjs",
     "kit": "node kit.mjs",
     "mapbuild": "node mapbuild.mjs",
+    "mapperf": "node mapperf.mjs",
     "viewmodels": "node viewmodels.mjs",
     "actions": "node actions.mjs",
     "sway": "node sway.mjs",

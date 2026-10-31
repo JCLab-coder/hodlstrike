@@ -75,6 +75,8 @@ KEEP_BELOW = 2.1  # 이 높이 아래는 그대로 두고 그 위만 늘인다 (
 # 텍스처는 docs/화풍.md 2.3 의 겉모습 기준(매끈한 단색 면)을 지나야 한다. 떨어져 바꾼 것은 docs/출처.md 에 적었다.
 SURFACES = {
     "plaster": ("sandstone_cracks", 2.0, (0.80, 0.81, 0.76)),  # 모래빛 회벽 (갈라진 회칠)
+    "plaster_pale": ("sandstone_cracks", 2.0, (0.70, 0.71, 0.69)),  # 얼룩진 회벽 (같은 담이 이어져 보이지 않게)
+    "plaster_worn": ("mud_cracked_dry_03", 2.0, (0.84, 0.81, 0.74)),  # 갈라진 흙 회벽
     "stone": ("sandstone_blocks_05", 2.0, (1.0, 1.0, 1.0)),  # 낡은 돌
     "dirt": ("mud_cracked_dry_03", 2.0, (1.0, 1.0, 1.0)),  # 다진 흙 바닥 (잔돌 섞인 마른 흙)
     "tile": ("old_mosaic_floor", 2.0, (2.6, 2.4, 2.0)),  # 닳은 타일
@@ -89,6 +91,8 @@ SHUTTER_TINT = (0.55, 0.45, 0.38)  # 창의 덧문: 어두운 나무
 # 몸통 = 조각에서 가장 넓게 칠해진 팔레트 색의 면, 테두리 = 나머지 팔레트 색의 면. 유리는 덧문으로 바꾼다.
 KENNEY = [
     ("wall", "wall", "담 한 줄 (회벽)", "plaster", "plaster", False),
+    ("wall_pale", "wall", "담 한 줄 (얼룩진 회벽)", "plaster_pale", "plaster_pale", False),
+    ("wall_worn", "wall", "담 한 줄 (갈라진 흙 회벽)", "plaster_worn", "plaster_worn", False),
     ("wall_stone", "wall", "담 한 줄 (돌)", "stone", "stone", False),
     ("wall_low", "wall-low", "낮은 담 (몸만 가림)", "stone", "stone", False),
     ("doorway", "wall-doorway-square", "문틀", "plaster", "timber", False),
@@ -102,8 +106,16 @@ KENNEY = [
     ("floor_metal", "floor", "바닥 (녹슨 철판)", "rust", "rust", False),
 ]
 # 직접 만드는 조각: id, 이름, 만드는 함수 이름 (아래 build_custom)
+# 장식 조각 (2-2-4). trim_* 은 한 변 1m 짜리 상자로, 세우기가 띠, 난간, 지붕판, 간판, 전깃줄, 덧문으로 늘려 쓴다
 CUSTOM = [
     ("corner", "모서리 기둥 (한 줄 높이)"),
+    ("trim_plaster", "회벽 띠 2m (띠, 난간, 지붕판)"),
+    ("trim_stone", "돌 띠 2m (갓돌 띠, 지붕판)"),
+    ("trim_timber", "나무 띠 2m (간판, 차양, 문 위 들보)"),
+    ("trim_rust", "쇠 띠 2m (물통, 전깃줄, 문짝)"),
+    ("trim_dark", "어두운 띠 2m (덧문, 그을음)"),
+    ("gate_frame", "문틀 (가로 0.9m, 높이 2.1m 구멍)"),
+    ("drum", "드럼통 (지붕 위)"),
     ("wall_end", "담 끝 (낮은 담의 끝 기둥)"),
     ("arch", "아치 (4m 병목을 가로지름)"),
     ("arcade_roof", "시장 골목 나무 지붕 (2m x 2m)"),
@@ -115,11 +127,13 @@ CUSTOM = [
 
 # 조각이 맵에서 하는 일. 담과 바닥만 모래빛을 잰다 (docs/화풍.md 2.4). 쇠, 나무, 천은 모래빛이 아니다
 ROLE = {
-    "wall": "담", "wall_stone": "담", "wall_low": "담", "doorway": "담", "window": "담",
+    "wall": "담", "wall_pale": "담", "wall_worn": "담", "wall_stone": "담", "wall_low": "담", "doorway": "담", "window": "담",
     "arch_door": "담", "cap": "담", "corner": "담", "wall_end": "담", "arch": "담",
     "floor_dirt": "바닥", "floor_tile": "바닥", "floor_stone": "바닥",
     "door": "그 밖", "floor_metal": "그 밖", "arcade_roof": "그 밖", "awning": "그 밖",
     "crate_big": "그 밖", "crate_small": "그 밖", "crate_metal": "그 밖",
+    "trim_plaster": "담", "trim_stone": "담", "trim_timber": "그 밖", "trim_rust": "그 밖",
+    "trim_dark": "그 밖", "gate_frame": "담", "drum": "그 밖",
 }
 
 # 모래빛 기준이 되는 사진 (docs/화풍.md 2.4). 볕에 바랜 흙 회벽, 흙벽돌, 사암 담, 마른 흙바닥의 CC0 사진.
@@ -139,6 +153,7 @@ LOOK_RES = 512
 LOOK_PX_PER_M = 85
 LOOK_AZIMUTH = 35
 LOOK_ELEVATION = 25
+TRIM = (2.0, 0.3, 0.3)  # trim_* 조각의 크기 (m). 띠 모양이다. 세우기는 이것으로 나눠 늘인다
 SUN_FACING_MIN = 0.5  # 면 방향과 햇빛 방향의 코사인이 이보다 크면 '해를 받는 쪽'
 
 
@@ -487,6 +502,35 @@ def finish(pid, bm, materials, collection):
 
 def build_custom(pid, mats, collection):
     bm = bmesh.new()
+    if pid.startswith("trim_"):
+        # 2m x 0.3m x 0.3m 짜리 띠. 세우기가 눌러 늘여 띠, 난간, 지붕판, 간판, 전깃줄, 덧문으로 쓴다.
+        # 쓰는 꼴과 비슷하게 띠 모양으로 둔 것은 겉모습을 그 꼴로 재려는 것이다 (docs/화풍.md 2.3)
+        mat = {"trim_plaster": "plaster", "trim_stone": "stone", "trim_timber": "timber",
+               "trim_rust": "rust", "trim_dark": "shutter"}[pid]
+        add_box(bm, TRIM, (0, 0, TRIM[2] / 2), 0, mats[mat]["tile"])
+        return finish(pid, bm, [mats[mat]], collection)
+    if pid == "gate_frame":
+        # 담 한 칸(2m x 한 층)에 가로 0.9m, 높이 2.1m 구멍. 두께 0.2m 로 게임 충돌(DOORWAY_THICKNESS)과 같다
+        t, hw, dh = 0.2, 0.45, 2.1
+        add_box(bm, (t, 1.0 - hw, WALL_ROW), (0, -(1.0 + hw) / 2, WALL_ROW / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, 1.0 - hw, WALL_ROW), (0, (1.0 + hw) / 2, WALL_ROW / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, 2 * hw, WALL_ROW - dh), (0, 0, (WALL_ROW + dh) / 2), 0, mats["plaster"]["tile"])
+        return finish(pid, bm, [mats["plaster"]], collection)
+    if pid == "drum":
+        # 지붕에 올리는 드럼통. 열 모서리 기둥
+        n, r, h = 10, 0.3, 0.9
+        ring = [(math.cos(2 * math.pi * i / n) * r, math.sin(2 * math.pi * i / n) * r) for i in range(n)]
+        bot = [bm.verts.new((x, y, 0.0)) for x, y in ring]
+        top = [bm.verts.new((x, y, h)) for x, y in ring]
+        bm.faces.new(list(reversed(bot)))
+        bm.faces.new(top)
+        for i in range(n):
+            j = (i + 1) % n
+            bm.faces.new((bot[i], bot[j], top[j], top[i]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.normal_update()
+        box_uv(bm, bm.faces, mats["rust"]["tile"])
+        return finish(pid, bm, [mats["rust"]], collection)
     if pid == "corner":
         # 담 두 줄이 만나는 모서리에 서는 기둥. 담 두께(0.1)보다 굵어 모서리 틈을 덮는다
         add_box(bm, (0.24, 0.24, WALL_ROW), (0, 0, WALL_ROW / 2), 0, mats["plaster"]["tile"])

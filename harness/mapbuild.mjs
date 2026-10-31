@@ -6,7 +6,8 @@
 //    홀짝만 세면 담과 모서리 기둥처럼 겹쳐 놓인 조각이 서로 지워지고, 바로 아래 면만 보면
 //    낮은 상자가 높은 담에 걸친 자리를 빈 자리로 본다. 부호를 더하면 둘 다 맞는다.
 //  - 문과 길목: 평면도의 병목(chokepoints)마다 그 선 위가 발 높이에서 뚫려 있는지.
-//  - 높이: 담 칸마다 세운 담의 꼭대기가 평면도의 층 수 x 층 높이 + 갓돌과 맞는지.
+//  - 높이: 담 칸마다 세운 담의 꼭대기가 평면도의 층 수 x 층 높이 + 갓돌과 맞는지 (그보다 한 층 위에 있는
+//    전깃줄 같은 것은 담이 아니라서 세지 않는다).
 //  - 크기: 맵 파일 용량과 삼각형 수.
 // 목표는 docs/맵.md 3.7 의 '세우기 목표' 표에서 읽는다. 표를 고치면 검사도 바뀐다.
 //
@@ -14,7 +15,7 @@
 // //   cd harness && npm run mapbuild -- --png     # 두 막힘 지도와 어긋난 칸을 그림으로 (harness-output/)
 //   cd harness && npm run mapbuild -- <다른.glb>  # 다른 맵 파일을 잰다 (일부러 틀리게 세운 판)
 
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 import { PLAYER } from "../client/src/config.js";
@@ -51,10 +52,15 @@ function readTargets(md, name) {
   }
   return out;
 }
-const T = readTargets(readFileSync(DOC, "utf8"), "세우기 목표");
-for (const k of ["build_foot", "build_eye", "build_choke", "build_rows", "build_mb", "build_tris"]) {
-  if (!T[k]) throw new Error(`docs/맵.md 의 세우기 목표 표에 '${k}' 줄이 없다`);
+const md = readFileSync(DOC, "utf8");
+const T = { ...readTargets(md, "세우기 목표"), ...readTargets(md, "장식 목표") };
+for (const k of ["build_foot", "build_eye", "build_choke", "build_rows", "build_mb", "build_tris",
+                 "decor_blank", "decor_storey", "decor_same", "decor_roof"]) {
+  if (!T[k]) throw new Error(`docs/맵.md 의 세우기 목표 또는 장식 목표 표에 '${k}' 줄이 없다`);
 }
+// 세우기가 남긴 '어느 칸에 무엇을 놓았는지'. 없으면 장식이 하나도 없는 것으로 친다
+const BUILT = join(ROOT, "docs", "맵", "세운맵.json");
+const built = existsSync(BUILT) ? JSON.parse(readFileSync(BUILT, "utf8")) : { walls: {}, note: "아직 장식이 없다" };
 
 // ------------------------------------------------------------ glb 읽기
 
@@ -309,7 +315,7 @@ check(`병목이 막힌 것 (${plan.chokepoints.length}개 가운데)`, shut.len
 // 높이: 담 칸마다 세운 꼭대기가 층 수 x 층 높이 + 갓돌과 맞아야 한다
 const inBlock = inBlock0;
 const rowsAt = rowsAt0;
-const topAt = (x, y) => {
+const topAt = (x, y, limit = Infinity) => {
   let top = -Infinity;
   for (const [a, b, c] of tris) {
     const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
@@ -318,25 +324,36 @@ const topAt = (x, y) => {
     const l2 = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d;
     const l3 = 1 - l1 - l2;
     if (l1 < 0 || l2 < 0 || l3 < 0) continue;
-    top = Math.max(top, l1 * a[2] + l2 * b[2] + l3 * c[2]);
+    const z = l1 * a[2] + l2 * b[2] + l3 * c[2];
+    if (z < limit) top = Math.max(top, z);
   }
   return top;
 };
-const wrongRows = [];
+// 담 구간마다 2m 칸 목록 (세우기 스크립트와 같은 규칙)
+const faces = [];
 for (const w of plan.walls) {
   const [ax, ay] = w.from;
   const [bx, by] = w.to;
   const len = Math.hypot(bx - ax, by - ay);
   const dx = (bx - ax) / len;
   const dy = (by - ay) / len;
+  const seg = [];
   for (let i = 0; i < Math.round(len / S); i++) {
     const cx = ax + dx * (S * i + S / 2);
     const cy = ay + dy * (S * i + S / 2);
     const sides = [[cx - dy * 0.5, cy + dx * 0.5], [cx + dy * 0.5, cy - dx * 0.5]];
     const [bxk, byk] = sides.find(([x, y]) => inBlock(x, y)) ?? sides[0];
-    const want = rowsAt(bxk, byk) * ROW_H + CAP_H;
-    const got = topAt(cx + JITTER[0] * 0.3, cy + JITTER[1] * 0.3);
-    if (!(Math.abs(got - want) <= TOL)) wrongRows.push(`(${cx.toFixed(0)}, ${cy.toFixed(0)}) 세운 ${got.toFixed(2)}m, 평면도 ${want.toFixed(2)}m`);
+    seg.push({ cx, cy, rows: rowsAt(bxk, byk), key: `${cx},${cy}` });
+  }
+  faces.push(seg);
+}
+const wrongRows = [];
+for (const seg of faces) {
+  for (const c of seg) {
+    const want = c.rows * ROW_H + CAP_H;
+    // 담 꼭대기보다 한 층 가까이 위에 있는 것(전깃줄 같은)은 담이 아니다. 담이 한 층 어긋나면 3m 차이라 그대로 잡힌다
+    const got = topAt(c.cx + JITTER[0] * 0.3, c.cy + JITTER[1] * 0.3, want + 1.0);
+    if (!(Math.abs(got - want) <= TOL)) wrongRows.push(`(${c.cx.toFixed(0)}, ${c.cy.toFixed(0)}) 세운 ${got.toFixed(2)}m, 평면도 ${want.toFixed(2)}m`);
   }
 }
 check("담 높이가 평면도의 층 수와 어긋난 칸", wrongRows.length, T.build_rows, "칸");
@@ -350,6 +367,53 @@ check("담 높이가 평면도의 층 수와 어긋난 칸", wrongRows.length, T
   rows.push(["참고: 모서리 기둥이 게임 충돌보다 더 막는 칸 (2-2-6 에서 맞춘다)", `${only}칸`, "-", "참고"]);
 }
 
+// ------------------------------------------------------------ 마을로 보이는가 (docs/맵.md 3.8)
+
+const at = (key) => built.walls?.[key] ?? {};
+let blank = 0;
+let sameRun = 0;
+const dullFaces = [];
+for (const seg of faces) {
+  let run = 0;
+  let matRun = 0;
+  let lastMat = null;
+  const storeys = {};
+  for (const c of seg) {
+    const d = at(c.key);
+    const plain = !(d.windows?.length || d.door || d.sign || d.awning);
+    run = plain ? run + S : 0;
+    blank = Math.max(blank, run);
+    const mat = d.material ?? "-";
+    matRun = mat === lastMat ? matRun + S : S;
+    lastMat = mat;
+    sameRun = Math.max(sameRun, matRun);
+    for (const st of d.windows ?? []) storeys[st] = true;
+    if (d.door) storeys[0] = true;
+  }
+  const rows = Math.max(...seg.map((c) => c.rows));
+  if (seg.length * S >= 6) {
+    const missing = [];
+    for (let st = 0; st < rows; st++) if (!storeys[st]) missing.push(st + 1);
+    if (missing.length) dullFaces.push(`(${seg[0].cx.toFixed(0)}, ${seg[0].cy.toFixed(0)}) ${seg.length * S}m, ${missing.join("")}층`);
+  }
+}
+check("민무늬로 이어지는 가장 긴 담", blank, T.decor_blank, "m");
+check("층이 읽히지 않는 담 면", dullFaces.length, T.decor_storey, "면");
+check("같은 재질이 이어지는 가장 긴 담", sameRun, T.decor_same, "m");
+
+// 지붕 없는 건물 칸: 덩어리 칸 가운데 그 위에 아무것도 없는 칸
+let noRoof = 0;
+for (let r = 0; r < plan.layout.length; r++) {
+  for (let c = 0; c < plan.layout[r].length; c++) {
+    if (plan.layout[r][c] === ".") continue;
+    const x = c * S + S / 2 + JITTER[0];
+    const y = H - r * S - S / 2 + JITTER[1];
+    if (x > W || y > H) continue;
+    if (!Number.isFinite(topAt(x, y))) noRoof++;
+  }
+}
+check("지붕 없는 건물 칸의 넓이", noRoof * S * S, T.decor_roof, "m²");
+
 check("맵 파일 용량", statSync(GLB).size / 1e6, T.build_mb, "MB", 2);
 check("맵 삼각형", tris.length, T.build_tris, "개");
 
@@ -360,6 +424,7 @@ for (const [key, d] of Object.entries(diffs)) {
   console.log(`\n${d.name} 어긋난 칸 ${d.bad.length}개 가운데 앞 20개: ` + d.bad.slice(0, 20).map(([x, y, w]) => `(${x}, ${y}) ${w}`).join(", "));
 }
 if (shut.length) console.log("\n막힌 병목: " + shut.join(", "));
+if (dullFaces.length) console.log(`\n층이 읽히지 않는 담 면 ${dullFaces.length}개 가운데 앞 8개: ` + dullFaces.slice(0, 8).join(" / "));
 if (wrongRows.length) console.log(`\n높이가 어긋난 칸 ${wrongRows.length}개 가운데 앞 10개: ` + wrongRows.slice(0, 10).join(" / "));
 
 if (process.argv.includes("--png")) {

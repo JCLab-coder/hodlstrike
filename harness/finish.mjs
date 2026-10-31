@@ -24,6 +24,7 @@ const JOBS = [
   ["평면도 검사", "node", ["mapplan.mjs"]],
   ["조각 검사", "node", ["kit.mjs"]],
   ["세우기 검사", "node", ["mapbuild.mjs"]],
+  ["맵 프레임", "node", ["mapperf.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],
@@ -69,7 +70,7 @@ const VERIFY_PARTS = [
   ["실사용 검증: 쏠 때 튐, 쏘는 순간 꾸밈", "kick,shotfx", 5183, 140],
   ["실사용 검증: 군인, 배포 빌드", "soldiers,build", 5185, 90],
 ];
-const EST = { "verify.mjs": 700, "actions.mjs": 160, "soldiermotion.mjs": 140, "shotfx.mjs": 90, "viewmodels.mjs": 60, "holes.mjs": 50, "kick.mjs": 40, "impacts.mjs": 40, "soldiers.mjs": 40, "spray.mjs": 35, "playthrough.mjs": 25, "sway.mjs": 10, "mapplan.mjs": 10, "art.mjs": 2, "kit.mjs": 1, "mapbuild.mjs": 2 };
+const EST = { "verify.mjs": 700, "actions.mjs": 160, "soldiermotion.mjs": 140, "shotfx.mjs": 90, "viewmodels.mjs": 60, "holes.mjs": 50, "kick.mjs": 40, "impacts.mjs": 40, "soldiers.mjs": 40, "spray.mjs": 35, "playthrough.mjs": 25, "sway.mjs": 10, "mapplan.mjs": 10, "art.mjs": 2, "kit.mjs": 1, "mapbuild.mjs": 2, "mapperf.mjs": 40 };
 
 if (!SERIAL) {
   const k = JOBS.findIndex((j) => j[2][0] === "verify.mjs");
