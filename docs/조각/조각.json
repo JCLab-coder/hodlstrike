@@ -785,10 +785,10 @@
   "arcade_roof": {
    "name": "시장 골목 나무 지붕 (2m x 2m)",
    "source": "직접",
-   "tris": 36,
+   "tris": 60,
    "size": [
     2.0,
-    2.0,
+    1.59,
     0.21
    ],
    "materials": [
@@ -796,14 +796,14 @@
    ],
    "role": "그 밖",
    "look": {
-    "flat": 0.176,
+    "flat": 0.115,
     "vivid": 0.0,
-    "pixels": 11962,
+    "pixels": 6468,
     "sun": {
-     "hue": 24.2,
-     "sat": 0.227,
-     "val": 0.41,
-     "pixels": 11695
+     "hue": 24.1,
+     "sat": 0.226,
+     "val": 0.406,
+     "pixels": 3301
     }
    }
   },
@@ -908,5 +908,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-11-01T01-56-31"
+ "renders": "harness-output/kit-2026-11-01T03-09-37"
 }

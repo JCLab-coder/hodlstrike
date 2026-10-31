@@ -564,10 +564,17 @@ def build_custom(pid, mats, collection):
         box_uv(bm, bm.faces, mats["stone"]["tile"])
         return finish(pid, bm, [mats["stone"]], collection)
     if pid == "arcade_roof":
-        # 2m 골목 위 3.0m: 담에서 담으로 건너지른 들보 둘과 그 위 판자 지붕
+        # 2m 골목 위 3.0m: 담에서 담으로 건너지른 들보 둘과 그 위 **살 지붕**.
+        # 널빤지를 띄엄띄엄 걸어 2/3 가까이 트여 있다. 막힌 판자로 덮으면 골목이 새까매져 바닥도 담도 보이지 않는다.
+        # 틈은 33cm 로 넓게 둔다. 좁은 틈이 내는 가는 햇살 줄무늬는 라이트맵 한 텍셀(18cm)보다 가늘어 담기지 않는다
+        # (docs/맵.md 3.11 의 '지붕 아래 밝기'). 트인 틈으로 햇살이 줄무늬로 떨어지는 것이 그 시절 시장 골목이다
         for y in (-0.6, 0.6):
             add_box(bm, (2.0, 0.14, 0.16), (0, y, 3.0), 0, mats["timber"]["tile"])
-        add_box(bm, (2.0, 2.0, 0.05), (0, 0, 3.105), 0, mats["timber"]["tile"])
+        slats, open_ratio = 3, 0.62
+        pitch = 2.0 / slats
+        for i in range(slats):
+            y = -1.0 + pitch * (i + 0.5)
+            add_box(bm, (2.0, pitch * (1 - open_ratio), 0.05), (0, y, 3.105), 0, mats["timber"]["tile"])
         return finish(pid, bm, [mats["timber"]], collection)
     if pid == "awning":
         # 2m 골목 위 천막: 한쪽 담(3.3m)에서 맞은쪽 담(2.9m)으로 처지며 걸린 천. 앞뒤 2m.

@@ -34,7 +34,6 @@ import time
 
 import bmesh
 import bpy
-import numpy as np
 from mathutils import Matrix, Vector
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -43,12 +42,14 @@ import preview_byeotgol as pv  # noqa: E402
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 WRONG = "--wrong" in ARGS  # 일부러 틀리게 세운다 (세우기 검사가 잡는지 보려고)
-NOBAKE = "--nobake" in ARGS or WRONG  # 빛을 굽지 않는다 (빨리 돌려 볼 때, 그리고 라이트맵 끈 판을 만들 때)
+TRUTH = "--truth" in ARGS  # 굽지 않고, 같은 자리를 Cycles 로 제대로 렌더해 '정답 그림' 을 만든다 (harness/maptruth.mjs)
+NOBAKE = "--nobake" in ARGS or WRONG or TRUTH  # 빛을 굽지 않는다 (빨리 돌려 볼 때, 그리고 라이트맵 끈 판을 만들 때)
 LIGHT_RES = 2048  # 라이트맵 한 변 (px)
-LIGHT_SAMPLES = 256
-LIGHT_QUALITY = 78  # 흑백의 부드러운 번짐이라 색 텍스처보다 낮춰도 눈에 안 띈다. 첫 로딩 상한 5.5MB 안에 넣는다
-AO_DISTANCE = 0.9  # 이 거리 안에 있는 것만 가린다 (m). 담 아래 띠 높이쯤. 멀리까지 가리면 담 한 면이 위아래로 고르지 않게 번진다
-AO_POWER = 1.0  # 가림을 이만큼 거듭제곱해 곱한다. 1 보다 작으면 구석이 덜 어두워진다  # 굽는 표본 수
+LIGHT_SAMPLES = 512
+LIGHT_QUALITY = 94  # 라이트맵은 섬을 모아 담은 한 장이라 JPEG 가 뭉개면 담에 얼룩이 진다. 높게 둔다
+SKY_STRENGTH = 0.385  # 맵 장면의 하늘빛 (조각 장면 0.7 의 0.55배). 낮춰야 해를 받은 담과 그늘이 그 시절처럼 갈린다 (docs/맵.md 3.9)
+TRUTH_SAMPLES = 160  # 정답 그림의 Cycles 표본 수
+TRUTH_DIR = kb.project_path("docs", "맵", "정답")
 
 PLAN = kb.project_path("maps", "byeotgol.json")
 GLB_OUT = (kb.project_path("harness-output", "wrongbuild", "map_byeotgol_wrong.glb") if WRONG
@@ -267,8 +268,25 @@ def build_map(scene, pieces, plan):
                                                      (ax + dx * (s * i + s / 2) + dy * 0.5, ay + dy * (s * i + s / 2) - dx * 0.5)]
                                          if in_block(*p)), (ax, ay))))
                         for i in range(int(round(length / s)))), default=plan.get("wallRows", 2))
+            # 담 아래 띠는 문이 난 칸을 비우고 토막내 놓는다. 문을 가로지르면 띠와 문짝이 같은 자리에서
+            # 겹쳐 화면에 세로 줄무늬가 튄다 (2026-11-01 에 실제로 그랬다. docs/맵.md 3.11)
             pl = dec["plinth"]
-            put_box(pl["piece"], f"plinth_{wi}", mid, (length, 0.1 + 2 * pl["out"], pl["height"]), 0.0, wyaw)
+            cells_n = int(round(length / s))
+            seg0 = None
+            for i in range(cells_n + 1):
+                ccx = ax + dx * (s * i + s / 2)
+                ccy = ay + dy * (s * i + s / 2)
+                has_door = i < cells_n and f"{ccx:g},{ccy:g}" in doors
+                if not has_door and i < cells_n:
+                    if seg0 is None:
+                        seg0 = i
+                elif seg0 is not None:
+                    n = i - seg0
+                    cx0 = ax + dx * (s * seg0 + s * n / 2)
+                    cy0 = ay + dy * (s * seg0 + s * n / 2)
+                    put_box(pl["piece"], f"plinth_{wi}_{seg0}", (cx0, cy0),
+                            (s * n, 0.1 + 2 * pl["out"], pl["height"]), 0.0, wyaw)
+                    seg0 = None
             bd = dec["band"]
             for r in range(1, rows0):
                 put_box(bd["piece"], f"band_{wi}_{r}", mid, (length, 0.1 + 2 * bd["out"], bd["height"]),
@@ -434,12 +452,228 @@ def build_map(scene, pieces, plan):
 # ---------------------------------------------------------------- 빛 굽기 (기획서 2-2-5)
 
 
+def use_gpu(scene):
+    """있으면 그래픽 카드로 Cycles 를 돌린다"""
+    try:
+        prefs = bpy.context.preferences.addons["cycles"].preferences
+        for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+            try:
+                prefs.compute_device_type = kind
+                break
+            except TypeError:
+                continue
+        prefs.get_devices()
+        for d in prefs.devices:
+            d.use = True
+        scene.cycles.device = "GPU"
+    except Exception:
+        scene.cycles.device = "CPU"
+
+
+def strip_normal_maps(materials):
+    """노멀 지도를 뗀다.
+
+    맵은 실시간 빛 없이 라이트맵만으로 그린다 (docs/맵.md 3.11). 실시간 해를 두면 그늘진 담에도 해가 들어
+    구운 그늘이 씻기기 때문이다. 실시간 빛이 없으면 노멀 지도는 아무 일도 하지 않으므로, 파일만 키운다.
+    굽는 데에도 쓰지 않는다. 라이트맵 한 텍셀이 18cm 인데 거기에 요철을 섞으면 얼룩이 된다.
+    """
+    for mat in materials:
+        if mat is None or not mat.use_nodes:
+            continue
+        nt = mat.node_tree
+        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+        if bsdf and bsdf.inputs["Normal"].links:
+            nt.links.remove(bsdf.inputs["Normal"].links[0])
+
+
+def flat_color_materials(scene):
+    """재질의 표면을 '바탕색을 그대로 내는 빛' 으로 바꾼다. 되돌릴 거리를 돌려준다"""
+    done, seen = [], set()
+    for obj in scene.collection.all_objects:
+        for slot in getattr(obj, "material_slots", []):
+            mat = slot.material
+            if mat is None or mat.name in seen or not mat.use_nodes:
+                continue
+            seen.add(mat.name)
+            nt = mat.node_tree
+            out_node = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL")
+            bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+            if bsdf is None or not out_node.inputs["Surface"].links:
+                continue
+            src = out_node.inputs["Surface"].links[0].from_socket
+            emit = nt.nodes.new("ShaderNodeEmission")
+            base = bsdf.inputs["Base Color"]
+            if base.links:
+                nt.links.new(base.links[0].from_socket, emit.inputs["Color"])
+            else:
+                emit.inputs["Color"].default_value = base.default_value
+            nt.links.new(emit.outputs["Emission"], out_node.inputs["Surface"])
+            done.append((nt, out_node, src))
+    return done
+
+
+def render_truth(scene, plan):
+    """같은 자리, 같은 해를 Cycles 로 제대로 렌더해 '정답 그림' 으로 남긴다.
+
+    굽기가 제대로 됐는지는 이 그림과 실제 크롬 화면을 견줘서 본다 (harness/maptruth.mjs).
+    라이트맵도 두 번째 UV 도 쓰지 않고, 재질은 손대지 않은 채로 렌더한다.
+    """
+    t0 = time.time()
+    os.makedirs(TRUTH_DIR, exist_ok=True)
+    scene.render.engine = "CYCLES"
+    scene.cycles.samples = TRUTH_SAMPLES
+    scene.cycles.use_denoising = True
+    use_gpu(scene)
+    # 내보내는 재질과 같은 상태로 렌더해야 정답이 된다
+    strip_normal_maps({slot.material for obj in scene.collection.all_objects
+                       for slot in getattr(obj, "material_slots", [])})
+    was = scene.render.image_settings
+    keep = (was.file_format, was.color_mode, was.quality)
+    was.file_format, was.color_mode, was.quality = "JPEG", "RGB", 92
+    cam = scene.camera
+    cam.data.type = "PERSP"
+    cam.data.sensor_fit = "VERTICAL"
+    cam.data.angle = math.radians(pv.FOV)
+    scene.render.resolution_x, scene.render.resolution_y = pv.RES
+    scene.render.film_transparent = False
+    out = []
+    for name, (x, y), yaw in pv.SHOTS:
+        cam.location = Vector((x, y, pv.EYE))
+        cam.rotation_euler = (math.radians(90), 0.0, math.radians(-yaw))
+        kb.render_to(scene, kb.project_path(TRUTH_DIR, f"{name}.jpg"))
+        out.append(name)
+    # 색만 담은 그림도 함께 남긴다. 빛만 떼어 보려면 '빛 = 그린 것 / 색' 이 필요하다 (harness/maptruth.mjs).
+    # 재질의 표면을 잠깐 '색 그대로 내는 빛' 으로 바꿔 렌더한다
+    swapped = flat_color_materials(scene)
+    scene.cycles.samples = 16  # 빛을 계산하지 않으니 표본이 많이 필요 없다
+    for name, (x, y), yaw in pv.SHOTS:
+        cam.location = Vector((x, y, pv.EYE))
+        cam.rotation_euler = (math.radians(90), 0.0, math.radians(-yaw))
+        kb.render_to(scene, kb.project_path(TRUTH_DIR, f"{name}_색.jpg"))
+    for nt, out_node, src in swapped:
+        nt.links.new(src, out_node.inputs["Surface"])
+    was.file_format, was.color_mode, was.quality = keep
+    return {"shots": out, "samples": TRUTH_SAMPLES, "seconds": round(time.time() - t0, 1)}
+
+
+def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin=2):
+    """두 번째 UV 를 직접 깐다. 같은 평면에 이어 붙은 면을 한 덩이로 묶어, 세상 좌표로 곧게 펴서 담는다.
+
+    Blender 의 `uv.lightmap_pack` 은 면의 크기와 상관없이 **같은 크기의 네모**에 담는다. 그래서 담 한 면이
+    예닐곱 텍셀로 줄고, 이웃 섬이 번져 한 면이 삼각형마다 갈라 보였다 (docs/맵.md 3.11).
+    여기서는 (1) 같은 평면에 이어 붙은 삼각형을 한 덩이로 묶고, (2) 덩이의 실제 크기에 맞춰 섬을 잡고,
+    (3) 섬마다 테를 두 텍셀 두르고, (4) 선반처럼 쌓아 담는다. 들어가지 않으면 텍셀을 키워 다시 담는다.
+    면을 합치지는 않는다. 색 UV 와 삼각형 수를 건드리지 않으려는 것이다.
+    """
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    # 맞닿은 조각들의 꼭짓점을 붙인다. 붙이지 않으면 나란히 선 담 두 칸이 서로 다른 섬에 담겨
+    # 이음매에서 밝기가 턱지고, 꼭짓점도 두 벌씩 들어간다. 색 UV 는 꼭짓점이 아니라 모서리에 붙어 있어 그대로다
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    bm.faces.ensure_lookup_table()
+    bm.normal_update()
+    uv = bm.loops.layers.uv[layer_name]
+
+    # 같은 평면에 이어 붙은 면 묶기 (너비 우선 탐색)
+    groups = []
+    seen = set()
+    for start in bm.faces:
+        if start.index in seen:
+            continue
+        n0 = start.normal.copy()
+        if n0.length < 1e-6:
+            n0 = Vector((0.0, 0.0, 1.0))
+        d0 = n0.dot(start.verts[0].co)
+        seen.add(start.index)
+        group = [start]
+        queue = [start]
+        while queue:
+            f = queue.pop()
+            for e in f.edges:
+                for g in e.link_faces:
+                    if g.index in seen or g.normal.dot(n0) < 0.9995:
+                        continue
+                    if abs(n0.dot(g.verts[0].co) - d0) > 0.002:  # 같은 평면인가 (나란한 다른 면 제외)
+                        continue
+                    seen.add(g.index)
+                    group.append(g)
+                    queue.append(g)
+        axis = max(range(3), key=lambda i: abs(n0[i]))
+        ua, va = [i for i in range(3) if i != axis]
+        xs = [v.co[ua] for f in group for v in f.verts]
+        ys = [v.co[va] for f in group for v in f.verts]
+        groups.append([group, ua, va, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), n0, True])
+
+    # 묻힌 면 (다른 조각 속에 들어가 보이지 않는 면) 은 라이트맵을 깔지 않는다. 섬 하나에 한 텍셀만 준다.
+    # 상자 조각은 여섯 면인데 바닥과 뒷면은 담 속이나 땅 속이라 화면에 나오지 않는다. 그 자리를 아끼면
+    # 보이는 면에 더 촘촘한 텍셀을 줄 수 있다
+    buried = 0
+    if scene is not None:
+        deps = bpy.context.evaluated_depsgraph_get()
+        for gi in groups:
+            group, _, _, _, _, _, _, n0, _ = gi
+            f = group[len(group) // 2]
+            origin = f.calc_center_median() + n0 * 0.003
+            hit, _, _, _, _, _ = scene.ray_cast(deps, origin, n0, distance=0.06)
+            if hit:
+                gi[8] = False
+                buried += 1
+
+    texel = texel_start
+    ok = False
+    for _ in range(40):
+        boxes = []
+        for i, gi in enumerate(groups):
+            w, h, seen_ = gi[5], gi[6], gi[8]
+            bw = (max(1, int(math.ceil(w / texel))) + 2 * margin) if seen_ else 1 + 2 * margin
+            bh = (max(1, int(math.ceil(h / texel))) + 2 * margin) if seen_ else 1 + 2 * margin
+            boxes.append((bh, bw, i))
+        boxes.sort(reverse=True)  # 높은 것부터 선반에 올린다
+        place = [None] * len(groups)
+        x = y = row_h = 0
+        ok = True
+        for bh, bw, i in boxes:
+            if bw > res or bh > res:
+                ok = False
+                break
+            if x + bw > res:
+                x, y, row_h = 0, y + row_h, 0
+            if y + bh > res:
+                ok = False
+                break
+            place[i] = (x, y)
+            x += bw
+            row_h = max(row_h, bh)
+        if ok:
+            break
+        texel *= 1.1
+    if not ok:
+        raise RuntimeError("라이트맵에 다 담지 못했다")
+
+    used = 0
+    for i, (group, ua, va, x0, y0, w, h, _, seen_) in enumerate(groups):
+        ox, oy = place[i]
+        sx = 1.0 / texel if seen_ else (1.0 / max(w, 1e-6) if w > 0 else 0.0)
+        sy = 1.0 / texel if seen_ else (1.0 / max(h, 1e-6) if h > 0 else 0.0)
+        used += ((int(math.ceil(w / texel)) + 2 * margin) * (int(math.ceil(h / texel)) + 2 * margin)
+                 if seen_ else (1 + 2 * margin) ** 2)
+        for f in group:
+            for loop in f.loops:
+                px = ox + margin + (loop.vert.co[ua] - x0) * sx
+                py = oy + margin + (loop.vert.co[va] - y0) * sy
+                loop[uv].uv = (px / res, py / res)
+    bm.to_mesh(mesh)
+    bm.free()
+    return {"islands": len(groups), "buried": buried, "texelCm": round(texel * 100, 1),
+            "fill": round(used / (res * res), 3)}
+
+
 def bake_light(scene, coll):
     """해 하나와 하늘빛으로 그림자와 구석의 어두움을 라이트맵에 굽는다.
 
     브라우저는 실시간 그림자를 쓰지 않는다 (docs/화풍.md 1장). 게임 화면에서 그늘이 보이는 것은 이 라이트맵이다.
     굽는 것은 빛만이다 (Cycles 의 diffuse direct + indirect, 색은 빼고). 그래서 담 색과 따로 곱할 수 있다.
-    두 번째 UV 는 스크립트가 만든다 (smart_project 로 펴고 한 장에 담는다).
+    두 번째 UV 는 `pack_lightmap_uv` 가 직접 깐다.
     """
     t0 = time.time()
     layer = scene.view_layers[0]
@@ -447,6 +681,14 @@ def bake_light(scene, coll):
     with bpy.context.temp_override(scene=scene, view_layer=layer, selected_objects=objs,
                                    selected_editable_objects=objs, active_object=objs[0], object=objs[0]):
         bpy.ops.object.select_all(action="DESELECT")
+        # 합치기 전에 색 UV 켜의 이름을 모두 같게 맞춘다. 이름이 다르면 Blender 가 켜를 따로따로 만들어
+        # 어떤 조각의 UV 는 둘째 켜에 들어간다. 그 켜를 지우면 그 조각만 UV 를 잃고 한 점만 가리켜
+        # 화면에서 무늬 없는 단색 덩어리가 된다 (나무, 천, 덧문이 그랬다. docs/맵.md 3.11)
+        for o in objs:
+            if o.data.uv_layers:
+                o.data.uv_layers[0].name = "UVMap"
+                while len(o.data.uv_layers) > 1:
+                    o.data.uv_layers.remove(o.data.uv_layers[-1])
         for o in objs:
             o.select_set(True)
         layer.objects.active = objs[0]
@@ -459,14 +701,7 @@ def bake_light(scene, coll):
     mesh.uv_layers[0].name = "UVMap"
     uv2 = mesh.uv_layers.new(name="Lightmap")
     mesh.uv_layers.active = uv2
-    with bpy.context.temp_override(scene=scene, view_layer=layer, active_object=obj, object=obj,
-                                   selected_objects=[obj], selected_editable_objects=[obj]):
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        # 라이트맵 전용 펴기: 면마다 한 조각으로 잘라 한 장에 고르게 담는다 (smart_project 는 배경 모드에서 돌지 않는다)
-        bpy.ops.uv.lightmap_pack(PREF_CONTEXT="ALL_FACES", PREF_PACK_IN_ONE=True,
-                                 PREF_NEW_UVLAYER=False, PREF_BOX_DIV=12, PREF_MARGIN_DIV=0.2)
-        bpy.ops.object.mode_set(mode="OBJECT")
+    uv_info = pack_lightmap_uv(mesh, LIGHT_RES, uv2.name, scene)
     t_uv = time.time() - t0
 
     img = bpy.data.images.new(kb.PREFIX + "lightmap", LIGHT_RES, LIGHT_RES, float_buffer=False)
@@ -491,38 +726,14 @@ def bake_light(scene, coll):
         tex.select = True
         nt.nodes.active = tex  # 굽기는 재질마다 '지금 고른 그림' 에 쓴다
 
-    # 라이트맵이 그늘을 맡으므로 맵 재질의 노멀과 거칠기 지도는 빼고 내보낸다 (파일을 줄인다)
-    for mat in mesh.materials:
-        nt = mat.node_tree
-        bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-        for slot in ("Normal", "Roughness"):
-            if bsdf and bsdf.inputs[slot].links:
-                nt.links.remove(bsdf.inputs[slot].links[0])
-        bsdf.inputs["Roughness"].default_value = 0.85
+    strip_normal_maps(mesh.materials)
     scene.render.engine = "CYCLES"
     scene.cycles.samples = LIGHT_SAMPLES
     scene.cycles.use_denoising = True
     # 그 시절 맛: 해를 받은 담은 밝고 그늘은 뚜렷이 어둡다. 빛이 여러 번 튀면 그늘이 메워지므로 한 번만 튀게 한다
     scene.cycles.max_bounces = 1
     scene.cycles.diffuse_bounces = 1
-    try:
-        prefs = bpy.context.preferences.addons["cycles"].preferences
-        for kind in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
-            try:
-                prefs.compute_device_type = kind
-                break
-            except TypeError:
-                continue
-        prefs.get_devices()
-        for d in prefs.devices:
-            d.use = True
-        scene.cycles.device = "GPU"
-    except Exception:
-        scene.cycles.device = "CPU"
-    # 굽는 동안만 하늘빛을 낮춘다. 해를 받은 담과 그늘의 차이가 그 시절 맵처럼 뚜렷해진다 (docs/맵.md 3.9)
-    bg = scene.world.node_tree.nodes.get("Background")
-    sky_was = bg.inputs["Strength"].default_value
-    bg.inputs["Strength"].default_value = sky_was * 0.55
+    use_gpu(scene)
     scene.render.bake.use_pass_direct = True
     scene.render.bake.use_pass_indirect = True
     scene.render.bake.use_pass_color = False
@@ -533,30 +744,9 @@ def bake_light(scene, coll):
                                        selected_objects=[obj], selected_editable_objects=[obj]):
             bpy.ops.object.bake(type=kind)
 
+    # 가림(앰비언트 오클루전)을 따로 굽지 않는다. 하늘빛이 가려지는 것은 Cycles 가 이미 센다.
+    # 전에는 AO 를 한 번 더 곱했는데, 그러면 정답 그림보다 구석이 더 어두워져 화면이 정답과 달라졌다
     bake("DIFFUSE")
-    bg.inputs["Strength"].default_value = sky_was
-    # 구석의 어두움을 따로 굽는다. 해와 하늘빛만으로는 담과 바닥이 만나는 자리가 거의 어두워지지 않는다.
-    # 가까운 것에만 가리는 거리를 두어, 담 아래와 안쪽 모서리가 그 거리만큼 어두워지게 한다 (docs/맵.md 3.9)
-    ao = bpy.data.images.new(kb.PREFIX + "ao", LIGHT_RES, LIGHT_RES, float_buffer=False)
-    for mat in mesh.materials:
-        node = next(n for n in mat.node_tree.nodes if n.name == "lightmap")
-        node.image = ao
-        mat.node_tree.nodes.active = node
-    scene.world.light_settings.distance = AO_DISTANCE
-    bake("AO")
-    lit = np.empty(LIGHT_RES * LIGHT_RES * 4, dtype=np.float32)
-    shade = np.empty_like(lit)
-    img.pixels.foreach_get(lit)
-    ao.pixels.foreach_get(shade)
-    # 가림을 부드럽게 쓴다. 그대로 곱하면 구석이 새카매진다
-    lit *= np.power(np.clip(shade, 0.0, 1.0), AO_POWER)
-    lit[3::4] = 1.0
-    img.pixels.foreach_set(lit)
-    img.update()
-    for mat in mesh.materials:
-        node = next(n for n in mat.node_tree.nodes if n.name == "lightmap")
-        node.image = img
-    bpy.data.images.remove(ao)
     # 빛만 담으므로 흑백으로 저장한다 (같은 품질에 파일이 작다). save_render 가 장면의 그림 설정을 쓴다.
     # 설정은 바로 되돌린다. JPEG 로 둔 채 두면 뒤따르는 눈높이 그림이 .png 이름 대신 .jpg 로 나간다
     was = scene.render.image_settings
@@ -574,11 +764,41 @@ def bake_light(scene, coll):
     scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in [
         e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items] else "BLENDER_EEVEE"
     return {"uvSeconds": round(t_uv, 1), "bakeSeconds": round(time.time() - t0 - t_uv, 1),
-            "res": LIGHT_RES, "samples": LIGHT_SAMPLES,
+            "res": LIGHT_RES, "samples": LIGHT_SAMPLES, "uv": uv_info,
             "lightMB": round(os.path.getsize(LIGHT_OUT) / 1e6, 3)}
 
 
 # ---------------------------------------------------------------- 사진과 내보내기
+
+
+def mark_lightmap_texcoord(path, texcoord=1):
+    """내보낸 glb 의 '가림(occlusion)' 칸에 '둘째 UV 를 쓴다' 고 적어 준다.
+
+    Blender 의 glTF 내보내기는 라이트맵을 TEXCOORD_1 로 내보내면서도 occlusionTexture.texCoord 를
+    적지 않는다. 적히지 않으면 기본값 0 이라, 읽는 쪽은 색 UV 로 라이트맵을 읽어 엉뚱한 자리를 가리킨다.
+    (2026-11-01: 하네스가 '1번이겠거니' 하고 짐작해 쓰는 바람에 오래 드러나지 않았다. docs/맵.md 3.9)
+    """
+    with open(path, "rb") as f:
+        blob = bytearray(f.read())
+    json_len = int.from_bytes(blob[12:16], "little")
+    doc = json.loads(blob[20:20 + json_len].decode("utf-8"))
+    changed = 0
+    for mat in doc.get("materials", []):
+        occ = mat.get("occlusionTexture")
+        if occ is not None and occ.get("texCoord", 0) != texcoord:
+            occ["texCoord"] = texcoord
+            changed += 1
+    if not changed:
+        return 0
+    text = json.dumps(doc, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    text += b" " * ((4 - len(text) % 4) % 4)
+    rest = blob[20 + json_len:]
+    out = bytearray(blob[:12])
+    out += len(text).to_bytes(4, "little") + b"JSON" + text + rest
+    out[8:12] = len(out).to_bytes(4, "little")
+    with open(path, "wb") as f:
+        f.write(out)
+    return changed
 
 
 def render_views(scene, plan):
@@ -639,12 +859,18 @@ def build():
     if window is not None:
         window.scene = scene
 
+    # 맵 장면의 하늘빛. 굽기, 정답 그림, 눈높이 그림이 모두 같은 빛을 쓴다 (docs/맵.md 3.9)
+    scene.world.node_tree.nodes["Background"].inputs["Strength"].default_value = SKY_STRENGTH
+
     pieces = make_pieces(scene)
     coll, counts, share = build_map(scene, pieces, plan)
     tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in coll.objects if o.type == "MESH")
+    if TRUTH:
+        return {"pieces": counts, "tris": tris, "truth": render_truth(scene, plan)}
     os.makedirs(os.path.dirname(GLB_OUT), exist_ok=True)
     light = None if NOBAKE else bake_light(scene, coll)
     export_glb(scene, coll)
+    marked = 0 if NOBAKE else mark_lightmap_texcoord(GLB_OUT)
     shots = []
     if not WRONG and not NOBAKE:
         shots = render_views(scene, plan)
@@ -661,6 +887,7 @@ def build():
         "glbMB": round(os.path.getsize(GLB_OUT) / 1e6, 3),
         "shots": [n for n, _ in shots],
         "light": light,
+        "lightTexCoordMarked": marked,
         "wrong": WRONG,
     }
 

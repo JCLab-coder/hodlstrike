@@ -13,6 +13,7 @@
     "mapbuild": "node mapbuild.mjs",
     "mapperf": "node mapperf.mjs",
     "maplight": "node maplight.mjs",
+    "maptruth": "node maptruth.mjs",
     "viewmodels": "node viewmodels.mjs",
     "actions": "node actions.mjs",
     "sway": "node sway.mjs",
