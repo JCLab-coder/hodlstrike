@@ -37,9 +37,15 @@ def report(name, close_door, palette, scene):
         d["faces"] += 1
         d["axis"][axis] = round(d["axis"].get(axis, 0.0) + f.calc_area(), 3)
         d["겉면" if edge else "안쪽면"] += f.calc_area()
+    boundary = len([e for e in bm.edges if len(e.link_faces) == 1])
+    loose = len([e for e in bm.edges if len(e.link_faces) == 0])
+    multi = len([e for e in bm.edges if len(e.link_faces) > 2])
+    out["_edges"] = {"테두리": boundary, "떠 있는": loose, "셋 이상": multi, "꼭짓점": len(bm.verts), "면": len(bm.faces)}
     bm.free()
     bpy.data.meshes.remove(mesh)
-    for d in out.values():
+    for key, d in out.items():
+        if key == "_edges":
+            continue
         for k in ("area", "겉면", "안쪽면"):
             d[k] = round(d[k], 3)
     return {"bounds": [round(v, 3) for v in lo + hi], "slots": out}

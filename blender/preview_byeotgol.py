@@ -7,7 +7,8 @@
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/preview_byeotgol.py
 
 프로젝트 폴더 밖의 파일은 읽거나 쓰지 않고, 인터넷에 접속하지 않는다.
-만드는 것: docs/맵/눈높이.png (여러 자리를 늘어놓은 한 장), docs/맵/눈높이_<자리>.png
+만드는 것: docs/맵/눈높이_<자리>.png. 한 장으로 묶는 것은 tools/sheet.py 가 한다:
+  python3 tools/sheet.py docs/맵/눈높이.png 4 "docs/맵/눈높이_시장 골목.png" "시장 골목" ...
 """
 
 import json
@@ -26,7 +27,7 @@ PLAN = kb.project_path("maps", "byeotgol.json")
 OUT_DIR = kb.project_path("docs", "맵")
 EYE = 1.7  # 눈 높이 (client/src/config.js 의 PLAYER.eyeHeight)
 FOV = 75  # 세로 시야각 (VIEW.fov)
-RES = (1280, 720)
+RES = (960, 540)
 
 # 볼 자리: 이름, 눈이 선 자리 (x, y), 바라보는 쪽 (도, 0 = 북, 시계 방향)
 SHOTS = [

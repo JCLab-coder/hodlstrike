@@ -13,7 +13,7 @@
    "name": "담 한 줄 (회벽)",
    "source": "Kenney wall",
    "kenney": "wall",
-   "tris": 10,
+   "tris": 12,
    "size": [
     0.1,
     2.0,
@@ -51,7 +51,7 @@
    "name": "담 한 줄 (돌)",
    "source": "Kenney wall",
    "kenney": "wall",
-   "tris": 10,
+   "tris": 12,
    "size": [
     0.1,
     2.0,
@@ -89,7 +89,7 @@
    "name": "낮은 담 (몸만 가림)",
    "source": "Kenney wall-low",
    "kenney": "wall-low",
-   "tris": 10,
+   "tris": 12,
    "size": [
     0.1,
     2.0,
@@ -127,7 +127,7 @@
    "name": "문틀",
    "source": "Kenney wall-doorway-square",
    "kenney": "wall-doorway-square",
-   "tris": 64,
+   "tris": 76,
    "size": [
     0.2,
     2.0,
@@ -166,7 +166,7 @@
    "name": "철문 문짝",
    "source": "Kenney door-rotate-square-a",
    "kenney": "door-rotate-square-a",
-   "tris": 188,
+   "tris": 212,
    "size": [
     0.25,
     0.92,
@@ -229,7 +229,7 @@
     "tris": 98
    },
    "look": {
-    "flat": 0.134,
+    "flat": 0.131,
     "vivid": 0.011,
     "pixels": 22646,
     "sun": {
@@ -244,7 +244,7 @@
    "name": "아치 문틀",
    "source": "Kenney wall-doorway-round",
    "kenney": "wall-doorway-round",
-   "tris": 164,
+   "tris": 176,
    "size": [
     0.2,
     2.0,
@@ -310,9 +310,9 @@
     "vivid": 0.0,
     "pixels": 4435,
     "sun": {
-     "hue": 32.4,
-     "sat": 0.179,
-     "val": 0.779,
+     "hue": 32.3,
+     "sat": 0.177,
+     "val": 0.778,
      "pixels": 3655
     }
    }
@@ -344,13 +344,13 @@
     "tris": 12
    },
    "look": {
-    "flat": 0.014,
+    "flat": 0.015,
     "vivid": 0.0,
     "pixels": 12588,
     "sun": {
      "hue": 30.2,
      "sat": 0.322,
-     "val": 0.803,
+     "val": 0.804,
      "pixels": 11906
     }
    }
@@ -387,7 +387,7 @@
     "pixels": 12588,
     "sun": {
      "hue": 35.9,
-     "sat": 0.311,
+     "sat": 0.31,
      "val": 0.659,
      "pixels": 11906
     }
@@ -424,9 +424,9 @@
     "vivid": 0.0,
     "pixels": 12588,
     "sun": {
-     "hue": 32.5,
+     "hue": 32.6,
      "sat": 0.179,
-     "val": 0.677,
+     "val": 0.676,
      "pixels": 11906
     }
    }
@@ -458,12 +458,12 @@
     "tris": 12
    },
    "look": {
-    "flat": 0.156,
-    "vivid": 0.006,
+    "flat": 0.159,
+    "vivid": 0.008,
     "pixels": 12588,
     "sun": {
-     "hue": 18.9,
-     "sat": 0.438,
+     "hue": 19.0,
+     "sat": 0.437,
      "val": 0.421,
      "pixels": 11906
     }
@@ -520,27 +520,27 @@
    }
   },
   "arch": {
-   "name": "아치 (2m 골목을 가로지름)",
+   "name": "아치 (4m 병목을 가로지름)",
    "source": "직접",
-   "tris": 36,
+   "tris": 44,
    "size": [
     0.4,
-    2.0,
-    3.6
+    4.0,
+    3.0
    ],
    "materials": [
     "stone"
    ],
    "role": "담",
    "look": {
-    "flat": 0.006,
+    "flat": 0.003,
     "vivid": 0.0,
-    "pixels": 31837,
+    "pixels": 43541,
     "sun": {
-     "hue": 32.6,
+     "hue": 32.7,
      "sat": 0.192,
-     "val": 0.742,
-     "pixels": 24319
+     "val": 0.745,
+     "pixels": 37578
     }
    }
   },
@@ -670,5 +670,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-10-31T23-49-41"
+ "renders": "harness-output/kit-2026-11-01T00-26-32"
 }

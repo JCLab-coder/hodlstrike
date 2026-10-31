@@ -105,7 +105,7 @@ KENNEY = [
 CUSTOM = [
     ("corner", "모서리 기둥 (한 줄 높이)"),
     ("wall_end", "담 끝 (낮은 담의 끝 기둥)"),
-    ("arch", "아치 (2m 골목을 가로지름)"),
+    ("arch", "아치 (4m 병목을 가로지름)"),
     ("arcade_roof", "시장 골목 나무 지붕 (2m x 2m)"),
     ("awning", "시장 골목 천막 (2m x 2m)"),
     ("crate_big", "나무 상자 1.2m"),
@@ -405,6 +405,15 @@ def kenney_repainted(pid, src, body, trim, mats, collection):
     mesh, slots, _ = src
     bm = bmesh.new()
     bm.from_mesh(mesh)
+    # 세트의 기준점 바로잡기: 갓돌은 담 한쪽으로 치우쳐 있어 담 가운데로, 바닥은 윗면이 0.1m 떠 있어 0 으로
+    if pid == "cap":
+        off = -(min(v.co.x for v in bm.verts) + max(v.co.x for v in bm.verts)) / 2
+        for v in bm.verts:
+            v.co.x += off
+    if pid.startswith("floor_"):
+        off = -max(v.co.z for v in bm.verts)
+        for v in bm.verts:
+            v.co.z += off
     # 한 층을 KIT_ROW(2.4m) 에서 WALL_ROW(3.0m) 로 늘인다. 문과 창 구멍은 그대로 두려고
     # KEEP_BELOW 아래는 손대지 않고 그 위(민무늬 담)만 늘인다
     if abs(max(v.co.z for v in bm.verts) - KIT_ROW) < 1e-3 and WALL_ROW != KIT_ROW:
@@ -412,6 +421,12 @@ def kenney_repainted(pid, src, body, trim, mats, collection):
         for v in bm.verts:
             if v.co.z > KEEP_BELOW:
                 v.co.z = KEEP_BELOW + (v.co.z - KEEP_BELOW) * k
+    # 속이 찬 덩어리로 만든다. 세트의 조각은 면마다 꼭짓점이 따로여서 먼저 붙이고, 뚫린 바닥을 메운다.
+    # 세우기 검사가 '속이 찼는지' 를 면의 수로 세기 때문이다 (harness/mapbuild.mjs). UV 는 아래에서 다시 단다
+    bmesh.ops.remove_doubles(bm, verts=bm.verts[:], dist=1e-4)
+    holes = [e for e in bm.edges if len(e.link_faces) == 1]
+    if holes:
+        bmesh.ops.holes_fill(bm, edges=holes, sides=0)
     bm.normal_update()
     lo = [min(v.co[i] for v in bm.verts) for i in range(3)]
     hi = [max(v.co[i] for v in bm.verts) for i in range(3)]
@@ -482,13 +497,14 @@ def build_custom(pid, mats, collection):
         add_box(bm, (0.4, 0.4, 0.08), (0, 0, 1.34), 0, mats["stone"]["tile"])
         return finish(pid, bm, [mats["stone"]], collection)
     if pid == "arch":
-        # 2m 골목을 가로지르는 돌 아치: 양쪽 담에 걸쳐 2.4m 에서 솟아 4.8m 담 꼭대기까지. 두께 0.4m, 아래는 7각
-        n = 7
-        prof = [(-1.0 + 2.0 * i / n, 2.4 + 0.75 * math.sin(math.pi * i / n)) for i in range(n + 1)]
+        # 4m 병목을 가로지르는 돌 아치: 양쪽 담에 걸쳐 한 층(WALL_ROW)에서 솟아 두 층 꼭대기까지. 두께 0.4m, 아래는 9각
+        n = 9
+        half = 2.0
+        prof = [(-half + 2 * half * i / n, WALL_ROW + 1.1 * math.sin(math.pi * i / n)) for i in range(n + 1)]
         top = 2 * WALL_ROW
         verts_f, verts_b = [], []
         for x0 in (-0.2, 0.2):
-            ring = [bm.verts.new((x0, y, z)) for y, z in prof] + [bm.verts.new((x0, 1.0, top)), bm.verts.new((x0, -1.0, top))]
+            ring = [bm.verts.new((x0, y, z)) for y, z in prof] + [bm.verts.new((x0, half, top)), bm.verts.new((x0, -half, top))]
             (verts_f if x0 < 0 else verts_b).extend(ring)
         k = len(verts_f)
         bm.faces.new(verts_f)

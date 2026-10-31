@@ -98,9 +98,9 @@ for (const rf of plan.roofs ?? []) {
   const cells = Math.round(((rf.rect[2] - rf.rect[0]) / S) * ((rf.rect[3] - rf.rect[1]) / S));
   add(rf.kind === "cloth" ? "awning" : "arcade_roof", cells, "지붕 구역의 칸마다");
 }
-// 아치: 2m 폭 병목마다 하나 (좁은 문 위를 가로지른다)
+// 아치: 4m 폭 병목마다 하나 (좁은 문 위를 가로지른다)
 for (const ch of plan.chokepoints) {
-  if (Math.hypot(ch.to[0] - ch.from[0], ch.to[1] - ch.from[1]) <= S + 1e-6) add("arch", 1, "2m 병목마다");
+  if (Math.hypot(ch.to[0] - ch.from[0], ch.to[1] - ch.from[1]) <= 2 * S + 1e-6) add("arch", 1, "4m 병목마다");
 }
 // 상자
 for (const cr of plan.crates) add(cr.material === "metal" ? "crate_metal" : cr.size >= 1 ? "crate_big" : "crate_small", 1, "평면도의 상자");
