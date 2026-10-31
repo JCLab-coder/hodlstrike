@@ -6,9 +6,11 @@ Kenney Building Kit 의 조각은 가져와 실사 CC0 텍스처로 다시 칠�
 실행 (어느 쪽이든 같은 결과가 나온다):
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/kit_byeotgol.py
   /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/kit_byeotgol.py -- --originals
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/kit_byeotgol.py -- --references
   MCP: runpy.run_path("<프로젝트>/blender/kit_byeotgol.py", run_name="__main__")
 
 --originals 를 주면 Kenney 원래 조각(세트의 팔레트 그대로)만 렌더해 재고 다시 칠하지 않는다.
+--references 를 주면 모래빛 기준이 되는 CC0 사진만 같은 빛으로 재서 docs/조각/모래빛.json 과 모래빛기준.png 를 만든다.
 
 지키는 것:
 - 프로젝트 폴더 밖의 파일은 읽거나 쓰지 않는다. 모든 경로는 project_path() 를 거친다.
@@ -22,10 +24,13 @@ Kenney Building Kit 의 조각은 가져와 실사 CC0 텍스처로 다시 칠�
 - docs/조각/조각.json          : 조각마다 출처, 크기, 삼각형, 재질, 겉모습 숫자(원래 조각의 숫자도)
 - docs/조각/늘어놓은.png       : 다시 칠한 조각과 직접 만든 조각을 모두 늘어놓은 사진
 - docs/조각/나란히.png         : Kenney 원래 조각(왼쪽)과 다시 칠한 조각(오른쪽)
+- docs/조각/모래빛.json        : (--references) 모래빛 기준 사진의 해를 받는 쪽 평균 색
+- docs/조각/모래빛기준.png     : (--references) 그 기준 사진들을 담 판에 붙여 늘어놓은 사진
 - harness-output/kit-<시각>/  : 조각 하나씩 잰 렌더 (겉모습 숫자를 잰 그림)
 겉모습 숫자를 재는 방법은 docs/화풍.md 2.3, 조각 목록과 맞물리는 규칙은 docs/조각.md, 텍스처 출처는 docs/출처.md 에 있다.
 """
 
+import colorsys
 import json
 import math
 import os
@@ -49,6 +54,7 @@ def project_path(*parts):
 
 ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 ORIGINALS_ONLY = "--originals" in ARGS
+REFERENCES_ONLY = "--references" in ARGS
 
 KIT_DIR = project_path("assets", "imported", "kenney_building-kit", "glb")
 COLORMAP = project_path(KIT_DIR, "Textures", "colormap.png")
@@ -66,14 +72,14 @@ WALL_ROW = 2.4  # 담 한 줄의 높이 (Kenney 벽 조각)
 # 한 장이 덮는 길이는 2m 칸의 약수로 둬서 조각을 이어 놓아도 이음매에서 무늬가 끊기지 않는다.
 # 텍스처는 docs/화풍.md 2.3 의 겉모습 기준(매끈한 단색 면)을 지나야 한다. 떨어져 바꾼 것은 docs/출처.md 에 적었다.
 SURFACES = {
-    "plaster": ("worn_cracked_plaster", 2.0, (1.26, 1.09, 0.88)),  # 모래빛 회벽 (갈라진 회칠)
-    "stone": ("rustic_stone_wall", 2.0, (1.0, 0.95, 0.86)),  # 낡은 돌
-    "dirt": ("dry_ground_rocks", 2.0, (1.0, 1.0, 1.0)),  # 다진 흙 바닥 (잔돌 섞인 마른 흙)
-    "tile": ("old_mosaic_floor", 2.0, (1.0, 1.0, 1.0)),  # 닳은 타일
+    "plaster": ("sandstone_cracks", 2.0, (0.80, 0.81, 0.76)),  # 모래빛 회벽 (갈라진 회칠)
+    "stone": ("sandstone_blocks_05", 2.0, (1.0, 1.0, 1.0)),  # 낡은 돌
+    "dirt": ("mud_cracked_dry_03", 2.0, (1.0, 1.0, 1.0)),  # 다진 흙 바닥 (잔돌 섞인 마른 흙)
+    "tile": ("old_mosaic_floor", 2.0, (2.6, 2.4, 2.0)),  # 닳은 타일
     "rust": ("rust_coarse_01", 1.0, (1.0, 1.0, 1.0)),  # 녹슨 철판
-    "timber": ("weathered_planks", 2.0, (1.0, 0.92, 0.82)),  # 낡은 나무 (지붕, 문틀, 덧문)
+    "timber": ("weathered_planks", 2.0, (1.45, 1.30, 1.12)),  # 낡은 나무 (지붕, 문틀, 덧문)
 }
-WOOD_TINT = (1.75, 1.56, 1.3)  # 나무 상자: 지붕 판자보다 밝은 나무
+WOOD_TINT = (1.65, 1.50, 1.32)  # 나무 상자: 지붕 판자보다 밝은 나무
 CLOTH_TINT = (1.0, 0.86, 0.68)  # 천막: 바랜 흙빛 (원색이 되지 않게 채도를 낮게)
 SHUTTER_TINT = (0.55, 0.45, 0.38)  # 창의 덧문: 어두운 나무
 
@@ -105,11 +111,33 @@ CUSTOM = [
     ("crate_metal", "쇠 상자 1.2m"),
 ]
 
-# 겉모습 재기 (docs/화풍.md 2.3)
+# 조각이 맵에서 하는 일. 담과 바닥만 모래빛을 잰다 (docs/화풍.md 2.4). 쇠, 나무, 천은 모래빛이 아니다
+ROLE = {
+    "wall": "담", "wall_stone": "담", "wall_low": "담", "doorway": "담", "window": "담",
+    "arch_door": "담", "cap": "담", "corner": "담", "wall_end": "담", "arch": "담",
+    "floor_dirt": "바닥", "floor_tile": "바닥", "floor_stone": "바닥",
+    "door": "그 밖", "floor_metal": "그 밖", "arcade_roof": "그 밖", "awning": "그 밖",
+    "crate_big": "그 밖", "crate_small": "그 밖", "crate_metal": "그 밖",
+}
+
+# 모래빛 기준이 되는 사진 (docs/화풍.md 2.4). 볕에 바랜 흙 회벽, 흙벽돌, 사암 담, 마른 흙바닥의 CC0 사진.
+# --references 로 돌리면 이것들을 같은 빛과 같은 카메라로 찍어 재고 docs/조각/모래빛.json 에 쓴다. 색 지도만 쓴다
+REFERENCES = [
+    ("clay_plaster", "흙 회벽"),
+    ("clay_block_wall", "흙벽돌 담"),
+    ("sandstone_cracks", "갈라진 사암 담"),
+    ("old_sandstone_02", "낡은 사암 담"),
+    ("sandstone_blocks_05", "사암 블록 담"),
+    ("mud_cracked_dry_03", "갈라진 마른 흙바닥"),
+    ("dense_sand", "다져진 모래 바닥"),
+]
+
+# 겉모습 재기 (docs/화풍.md 2.3, 2.4)
 LOOK_RES = 512
 LOOK_PX_PER_M = 85
 LOOK_AZIMUTH = 35
 LOOK_ELEVATION = 25
+SUN_FACING_MIN = 0.5  # 면 방향과 햇빛 방향의 코사인이 이보다 크면 '해를 받는 쪽'
 
 
 # ---------------------------------------------------------------- 정리와 장면
@@ -362,16 +390,33 @@ def kenney_original(pid, src, omats, collection):
 
 
 def kenney_repainted(pid, src, body, trim, mats, collection):
-    mesh, slots, areas = src
-    paint = [k for k in slots if k != "glass"]
-    main = max(paint, key=lambda k: areas[k]) if paint else None
-    role = {k: (mats["shutter"] if k == "glass" else mats[body] if k == main else mats[trim]) for k in slots}
+    """담 면에는 몸통 재질, 문이나 창 구멍을 두른 안쪽 면에만 테 재질을 칠한다.
+
+    Kenney 팔레트는 '담 면'과 '테'로 나뉘어 있지 않고 음영마다 색이 갈려 있어서
+    (`blender/inspect_kit_faces.py` 로 봤다), 색 칸의 넓이로 고르면 담 면에 나무가 칠해진다.
+    그래서 면 방향과 자리로 나눈다:
+      - 조각이 얇은 쪽(담은 두께, 바닥은 높이)을 향한 면 = 담 면이나 바닥 면 -> 몸통
+      - 바깥 테두리(조각 상자의 겉면)에 닿은 면 -> 몸통
+      - 그 밖(구멍을 두른 안쪽 면) -> 테. 좁은 나무 테나 돌 테가 된다
+    유리만 팔레트 칸으로 가려 덧문으로 바꾼다.
+    """
+    mesh, slots, _ = src
     bm = bmesh.new()
     bm.from_mesh(mesh)
     bm.normal_update()
+    lo = [min(v.co[i] for v in bm.verts) for i in range(3)]
+    hi = [max(v.co[i] for v in bm.verts) for i in range(3)]
+    plane = min(range(3), key=lambda i: hi[i] - lo[i])
     order = []
     for f in bm.faces:
-        mat = role[slots[f.material_index]]
+        c = f.calc_center_median()
+        n = f.normal
+        face_of_wall = max(range(3), key=lambda i: abs(n[i])) == plane
+        on_rim = any(abs(c[i] - lo[i]) < 1e-3 or abs(c[i] - hi[i]) < 1e-3 for i in range(3))
+        if slots[f.material_index] == "glass":
+            mat = mats["shutter"]
+        else:
+            mat = mats[body] if (face_of_wall or on_rim) else mats[trim]
         if mat not in order:
             order.append(mat)
         f.material_index = order.index(mat)
@@ -500,8 +545,45 @@ def look_camera(scene, obj):
     cam.data.ortho_scale = LOOK_RES / LOOK_PX_PER_M
 
 
-def measure(path):
-    """docs/화풍.md 2.3: 매끈한 단색 면의 몫, 밝은 원색의 몫"""
+def sun_direction(scene):
+    """해가 있는 쪽을 가리키는 단위 벡터 (해 빛이 오는 방향의 반대)"""
+    sun = next(o for o in scene.collection.objects if o.type == "LIGHT")
+    return -(sun.matrix_world.to_quaternion() @ Vector((0, 0, -1))).normalized()
+
+
+def make_sunface_material(sun_dir):
+    """면이 해를 바라보는 정도(면 방향과 햇빛 방향의 코사인)를 그대로 밝기로 내보내는 재질.
+
+    이것으로 한 장 더 찍어 '해를 받는 쪽' 픽셀을 가린다 (docs/화풍.md 2.4). 빛을 받지 않는 발광이라
+    그늘이나 하늘빛이 섞이지 않고, 면 방향만 들어온다.
+    """
+    mat = bpy.data.materials.new(PREFIX + "sunface")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    emit = nt.nodes.new("ShaderNodeEmission")
+    geo = nt.nodes.new("ShaderNodeNewGeometry")
+    dot = nt.nodes.new("ShaderNodeVectorMath")
+    dot.operation = "DOT_PRODUCT"
+    dot.inputs[1].default_value = tuple(sun_dir)
+    clamp = nt.nodes.new("ShaderNodeMath")
+    clamp.operation = "MAXIMUM"
+    clamp.inputs[1].default_value = 0.0
+    nt.links.new(geo.outputs["Normal"], dot.inputs[0])
+    nt.links.new(dot.outputs["Value"], clamp.inputs[0])
+    nt.links.new(clamp.outputs["Value"], emit.inputs["Color"])
+    nt.links.new(emit.outputs["Emission"], out.inputs["Surface"])
+    return mat
+
+
+def srgb(x):
+    """선형 밝기를 그림 파일에 적히는 값으로 (Blender 의 '표준' 색 변환과 같다)"""
+    return 12.92 * x if x <= 0.0031308 else 1.055 * x ** (1 / 2.4) - 0.055
+
+
+def measure(path, sun_path=None):
+    """docs/화풍.md 2.3: 매끈한 단색 면의 몫, 밝은 원색의 몫. 2.4: 해를 받는 쪽의 평균 색"""
     img = bpy.data.images.load(path)
     w, h = img.size
     px = np.array(img.pixels[:], dtype=np.float64).reshape(h, w, 4)
@@ -526,7 +608,20 @@ def measure(path):
     sat = np.where(mx > 1e-6, (mx - mn) / np.maximum(mx, 1e-6), 0)
     vivid = (sat > 0.45) & (mx > 0.55)
     n = int(inner.sum())
-    return {"flat": round(float(flat[inner].sum() / n), 3), "vivid": round(float(vivid[inner].sum() / n), 3), "pixels": n}
+    out = {"flat": round(float(flat[inner].sum() / n), 3), "vivid": round(float(vivid[inner].sum() / n), 3), "pixels": n}
+    if sun_path is not None:
+        face = bpy.data.images.load(sun_path)
+        fpx = np.array(face.pixels[:], dtype=np.float64).reshape(h, w, 4)
+        bpy.data.images.remove(face)
+        sunlit = inner & (fpx[..., 0] >= srgb(SUN_FACING_MIN))
+        k = int(sunlit.sum())
+        if k >= 300:
+            r, g, b = (rgb[sunlit].mean(0) ** 1.0).tolist()
+            hue, s, v = colorsys.rgb_to_hsv(r, g, b)
+            out["sun"] = {"hue": round(hue * 360, 1), "sat": round(s, 3), "val": round(v, 3), "pixels": k}
+        else:
+            out["sun"] = None
+    return out
 
 
 def render_to(scene, path):
@@ -535,7 +630,7 @@ def render_to(scene, path):
         bpy.ops.render.render(write_still=True, scene=scene.name)
 
 
-def look_of(scene, obj, all_objs, tag):
+def look_of(scene, obj, all_objs, tag, sunface):
     for o in all_objs:
         o.hide_render = o is not obj
     look_camera(scene, obj)
@@ -543,7 +638,15 @@ def look_of(scene, obj, all_objs, tag):
     scene.render.film_transparent = True
     path = project_path(OUT_DIR, f"{tag}.png")
     render_to(scene, path)
-    return measure(path)
+    # 해를 받는 쪽을 가리려고 재질을 잠깐 바꿔 한 장 더 찍는다
+    keep = list(obj.data.materials)
+    for i in range(len(obj.data.materials)):
+        obj.data.materials[i] = sunface
+    sun_path = project_path(OUT_DIR, f"{tag}_해.png")
+    render_to(scene, sun_path)
+    for i, m in enumerate(keep):
+        obj.data.materials[i] = m
+    return measure(path, sun_path)
 
 
 def tris_of(obj):
@@ -675,6 +778,70 @@ def lineup(scene, grid, path, hide, res_x=1800):
     bpy.data.collections.remove(coll)
 
 
+# ---------------------------------------------------------------- 모래빛 기준
+
+
+def build_albedo_plates(scene, sunface):
+    """반사율을 아는 민무늬 판을 같은 빛으로 찍어, 반사율과 '해를 받는 쪽 밝기' 의 변환표를 만든다.
+
+    사진마다 찍은 밝기가 달라서(기준 사진 일곱 장의 밝기가 0.47~0.82 로 벌어진다) 밝기 목표를
+    사진에 걸 수 없다. 대신 실제 재료의 반사율에 건다 (docs/화풍.md 2.4).
+    """
+    coll = bpy.data.collections.new(PREFIX + "albedo")
+    scene.collection.children.link(coll)
+    rows, objs = [], []
+    for a in (0.15, 0.20, 0.25, 0.30, 0.35, 0.40, 0.45, 0.50, 0.55, 0.60):
+        mat, _, bsdf = principled(f"albedo_{int(a * 100):02d}")
+        bsdf.inputs["Base Color"].default_value = (a, a, a, 1.0)
+        bsdf.inputs["Roughness"].default_value = 0.9
+        bsdf.inputs["Metallic"].default_value = 0.0
+        mat["tile"] = 2.0
+        bm = bmesh.new()
+        add_box(bm, (0.1, 2.0, WALL_ROW), (0, 0, WALL_ROW / 2), 0, 2.0)
+        obj, _ = finish(f"albedo_{int(a * 100):02d}", bm, [mat], coll)
+        objs.append(obj)
+        rows.append({"albedo": a})
+    for rec, obj in zip(rows, objs):
+        m = look_of(scene, obj, objs, "반사율_%02d" % int(rec["albedo"] * 100), sunface)
+        rec["val"] = m["sun"]["val"]
+    for o in objs:
+        bpy.data.objects.remove(o)
+    bpy.data.collections.remove(coll)
+    return rows
+
+
+def build_references(scene, sunface, mats_dir):
+    """모래빛 기준 사진(REFERENCES)을 담 한 장 크기의 판에 붙여 같은 빛, 같은 카메라로 재고 사진을 찍는다.
+
+    조각과 견줄 수 있게 담 조각과 같은 크기(2m x 2.4m, 두께 0.1m)와 같은 한 장 2m 로 붙인다.
+    기준은 사진의 색 자체라서 받은 색 지도만 쓰고 거칠기, 노멀 지도는 쓰지 않는다.
+    """
+    coll = bpy.data.collections.new(PREFIX + "references")
+    scene.collection.children.link(coll)
+    rows, objs = [], []
+    for tex_id, label in REFERENCES:
+        mat, nt, bsdf = principled("ref_" + tex_id)
+        node = nt.nodes.new("ShaderNodeTexImage")
+        img = bpy.data.images.load(project_path(PH_DIR, tex_id, f"{tex_id}_diff_1k.jpg"))
+        img.name = f"{PREFIX}ref_{tex_id}"
+        node.image = img
+        nt.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = 0.9
+        bsdf.inputs["Metallic"].default_value = 0.0
+        mat["tile"] = 2.0
+        bm = bmesh.new()
+        add_box(bm, (0.1, 2.0, WALL_ROW), (0, 0, WALL_ROW / 2), 0, 2.0)
+        obj, _ = finish("ref_" + tex_id, bm, [mat], coll)
+        objs.append(obj)
+        rows.append({"id": tex_id, "name": label})
+    for rec, obj in zip(rows, objs):
+        rec.update(look_of(scene, obj, objs, "기준_" + rec["id"], sunface))
+    lineup(scene, [[(o, f"{r['id']}\n{r['name']}") for o, r in list(zip(objs, rows))[i:i + 4]]
+                   for i in range(0, len(objs), 4)],
+           project_path(DOC_DIR, "모래빛기준.png"), hide=objs, res_x=1400)
+    return rows
+
+
 # ---------------------------------------------------------------- 조립
 
 
@@ -690,6 +857,22 @@ def build():
     os.makedirs(OUT_DIR, exist_ok=True)
     os.makedirs(DOC_DIR, exist_ok=True)
 
+    sunface = make_sunface_material(sun_direction(scene))
+    if REFERENCES_ONLY:
+        plates = build_albedo_plates(scene, sunface)
+        rows = build_references(scene, sunface, TEX_DIR)
+        result = {
+            "note": "blender/kit_byeotgol.py --references 가 만든다. 모래빛 기준이 되는 CC0 사진을 담 한 장 크기 판에 "
+                    "붙여 조각과 같은 빛, 같은 카메라로 재서 해를 받는 쪽의 평균 색을 적는다 (docs/화풍.md 2.4). 출처는 docs/출처.md.",
+            "measure": {"resolution": LOOK_RES, "px_per_m": LOOK_PX_PER_M, "azimuth": LOOK_AZIMUTH,
+                        "elevation": LOOK_ELEVATION, "sunFacingMin": SUN_FACING_MIN},
+            "albedoPlates": plates,
+            "references": rows,
+            "renders": os.path.relpath(OUT_DIR, ROOT),
+        }
+        with open(project_path(DOC_DIR, "모래빛.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=1)
+        return result
     palette = colormap_pixels()
     omats = make_original_materials()
     mats = None if ORIGINALS_ONLY else make_materials()
@@ -724,12 +907,13 @@ def build():
             records[pid] = {"name": label, "source": "직접", "tris": tris_of(obj), "size": size_of(obj), "materials": used}
 
     every = list(originals.values()) + list(repainted.values())
-    orig_look = {kfile: look_of(scene, obj, every, "원래_" + kfile) for kfile, obj in originals.items()}
+    orig_look = {kfile: look_of(scene, obj, every, "원래_" + kfile, sunface) for kfile, obj in originals.items()}
     for pid, rec in records.items():
+        rec["role"] = ROLE[pid]
         if "kenney" in rec:
             rec["original"] = {**orig_look[rec["kenney"]], "tris": tris_of(originals[rec["kenney"]])}
         if pid in repainted:
-            rec["look"] = look_of(scene, repainted[pid], every, pid)
+            rec["look"] = look_of(scene, repainted[pid], every, pid, sunface)
 
     if not ORIGINALS_ONLY:
         # 나란히: Kenney 파일 하나가 한 줄. 왼쪽이 원래 조각, 오른쪽이 그 파일로 다시 칠한 조각들
@@ -754,8 +938,9 @@ def build():
         o.hide_render = False
 
     result = {
-        "note": "blender/kit_byeotgol.py 가 만든다. look 은 다시 칠한(또는 직접 만든) 조각, original 은 Kenney 원래 조각의 겉모습 숫자 (docs/화풍.md 2.3).",
-        "measure": {"resolution": LOOK_RES, "px_per_m": LOOK_PX_PER_M, "azimuth": LOOK_AZIMUTH, "elevation": LOOK_ELEVATION},
+        "note": "blender/kit_byeotgol.py 가 만든다. look 은 다시 칠한(또는 직접 만든) 조각, original 은 Kenney 원래 조각의 겉모습 숫자 (docs/화풍.md 2.3, 2.4). sun 은 해를 받는 쪽의 평균 색.",
+        "measure": {"resolution": LOOK_RES, "px_per_m": LOOK_PX_PER_M, "azimuth": LOOK_AZIMUTH,
+                    "elevation": LOOK_ELEVATION, "sunFacingMin": SUN_FACING_MIN},
         "originalsOnly": ORIGINALS_ONLY,
         "pieces": records,
         "renders": os.path.relpath(OUT_DIR, ROOT),
@@ -769,4 +954,7 @@ def build():
 
 if __name__ == "__main__":
     out = build()
-    print("KIT_RESULT:", json.dumps({k: {kk: v.get(kk) for kk in ("tris", "look", "original")} for k, v in out["pieces"].items()}, ensure_ascii=False))
+    if REFERENCES_ONLY:
+        print("REF_RESULT:", json.dumps({"plates": out["albedoPlates"], "refs": out["references"]}, ensure_ascii=False))
+    else:
+        print("KIT_RESULT:", json.dumps({k: {kk: v.get(kk) for kk in ("tris", "role", "look", "original")} for k, v in out["pieces"].items()}, ensure_ascii=False))

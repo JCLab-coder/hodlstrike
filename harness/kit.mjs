@@ -1,24 +1,27 @@
 // 조각 검사 (기획서 2-2-2): 볕골을 세울 조각이 다 있는지, 몇 개 드는지, 맵 삼각형이 상한 안에 드는지, 다시 칠한 조각에
-// 만화풍(밝은 원색, 매끈한 단색 면)이 남지 않았는지 본다.
+// 만화풍(밝은 원색, 매끈한 단색 면)이 남지 않았는지, 담과 바닥이 해를 받는 쪽에서 모래빛인지 본다.
 //  - 조각의 삼각형과 겉모습 숫자는 blender/kit_byeotgol.py 가 렌더해 잰 docs/조각/조각.json 에서 읽는다.
-//  - 겉모습 기준은 docs/화풍.md 2.3 의 '조각 겉모습 기준표', 맵 삼각형 상한은 2.1 의 '재료 기준표' 의 맵 줄에서 읽는다.
+//  - 겉모습 기준은 docs/화풍.md 2.3 의 '조각 겉모습 기준표', 모래빛 기준은 2.4 의 '모래빛 기준표',
+//    맵 삼각형 상한은 2.1 의 '재료 기준표' 의 맵 줄에서 읽는다. 모래빛 기준의 근거는 docs/조각/모래빛.json.
 //  - 필요한 조각 수는 평면도(maps/byeotgol.json)에서 센다. 세는 규칙은 docs/조각.md 2장.
 //
 //   cd harness && npm run kit            # 표 출력, 하나라도 넘으면 종료 코드 1
 //   cd harness && npm run kit -- --doc   # docs/조각.md 의 조각 수 표도 새로 쓴다
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { ROOT, table } from "./lib.mjs";
 
 const PLAN = join(ROOT, "maps", "byeotgol.json");
 const KIT = join(ROOT, "docs", "조각", "조각.json");
+const SAND = join(ROOT, "docs", "조각", "모래빛.json");
 const STYLE = join(ROOT, "docs", "화풍.md");
 const DOC = join(ROOT, "docs", "조각.md");
 
 const plan = JSON.parse(readFileSync(PLAN, "utf8"));
 const kit = JSON.parse(readFileSync(KIT, "utf8"));
+const sandRef = existsSync(SAND) ? JSON.parse(readFileSync(SAND, "utf8")) : null;
 const style = readFileSync(STYLE, "utf8");
 
 function readTable(md, name) {
@@ -29,8 +32,10 @@ function readTable(md, name) {
 }
 const num = (s) => (s === "-" ? null : Number(s.replace(/[, ]|MB|px/g, "")));
 const LOOK = Object.fromEntries(readTable(style, "조각 겉모습 기준표").map(([, key, min, max]) => [key.replace(/`/g, ""), { min: num(min), max: num(max) }]));
+const SAND_LIMIT = Object.fromEntries(readTable(style, "모래빛 기준표").map(([, key, min, max]) => [key.replace(/`/g, ""), { min: num(min), max: num(max) }]));
 const mapRow = readTable(style, "재료 기준표").find(([name]) => name === "맵");
 if (!LOOK.flat || !LOOK.vivid || !mapRow) throw new Error("docs/화풍.md 의 조각 겉모습 기준표(flat, vivid)나 재료 기준표의 맵 줄이 없다");
+if (!SAND_LIMIT.sun_hue || !SAND_LIMIT.sun_sat || !SAND_LIMIT.sun_val) throw new Error("docs/화풍.md 2.4 의 모래빛 기준표(sun_hue, sun_sat, sun_val)가 없다");
 const TRI_BUDGET = num(mapRow[2]);
 
 // ------------------------------------------------------------ 평면도에서 조각 수 세기
@@ -144,9 +149,41 @@ for (const [id, p] of Object.entries(pieces)) {
 }
 if (kit.originalsOnly) failed++;
 
+// ------------------------------------------------------------ 모래빛 (담과 바닥만, docs/화풍.md 2.4)
+
+const inBand = (v, b) => v !== null && v !== undefined && v >= b.min && v <= b.max;
+const sandOk = (sun) => sun && inBand(sun.hue, SAND_LIMIT.sun_hue) && inBand(sun.sat, SAND_LIMIT.sun_sat) && inBand(sun.val, SAND_LIMIT.sun_val);
+const sandCell = (v, b) => `${v.toFixed(v < 1 ? 3 : 1)}${inBand(v, b) ? "" : " 넘음"}`;
+const sandRows = [];
+for (const r of sandRef?.references ?? []) {
+  sandRows.push([`(기준) ${r.id}`, r.name, r.sun.hue.toFixed(1), r.sun.sat.toFixed(3), r.sun.val.toFixed(3), "견줄 거리"]);
+}
+const sandShown = new Set();
+for (const [, p] of Object.entries(pieces)) {
+  if (!p.original?.sun || p.role === "그 밖" || sandShown.has(p.kenney)) continue;
+  sandShown.add(p.kenney);
+  const s = p.original.sun;
+  sandRows.push([`(원래) ${p.kenney}`, "Kenney 원래", s.hue.toFixed(1), s.sat.toFixed(3), s.val.toFixed(3), sandOk(s) ? "통과" : "넘음 (견줄 거리)"]);
+}
+for (const [id, p] of Object.entries(pieces)) {
+  if (!p.look || p.role === "그 밖") continue;
+  const s = p.look.sun;
+  if (!s) {
+    failed++;
+    sandRows.push([id, p.role, "-", "-", "-", "해를 받는 쪽이 없다"]);
+    continue;
+  }
+  const ok = sandOk(s);
+  if (!ok) failed++;
+  sandRows.push([id, p.role, sandCell(s.hue, SAND_LIMIT.sun_hue), sandCell(s.sat, SAND_LIMIT.sun_sat), sandCell(s.val, SAND_LIMIT.sun_val), ok ? "통과" : "넘음"]);
+}
+
 console.log(`조각 검사: 평면도 ${plan.name}, 조각 ${Object.keys(pieces).length}가지 (${kit.originalsOnly ? "원래 조각만 잰 판" : "다시 칠한 판"})`);
 console.log("\n겉모습 (docs/화풍.md 2.3: 매끈한 단색 면 " + LOOK.flat.max + " 이하, 밝은 원색 " + LOOK.vivid.max + " 이하)");
 console.log(table(["조각", "출처", "매끈한 면", "밝은 원색", "결과"], lookRows));
+const band = (k) => `${SAND_LIMIT[k].min}~${SAND_LIMIT[k].max}`;
+console.log(`\n담과 바닥의 모래빛 (docs/화풍.md 2.4: 해를 받는 쪽의 색상 ${band("sun_hue")}도, 채도 ${band("sun_sat")}, 밝기 ${band("sun_val")})`);
+console.log(table(["조각", "일", "색상", "채도", "밝기", "결과"], sandRows));
 if (!kit.originalsOnly) {
   console.log("\n평면도에서 센 조각 수와 삼각형 어림");
   console.log(table(["조각", "이름", "수", "삼각형", "합", "세는 규칙"], rows));

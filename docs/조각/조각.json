@@ -1,10 +1,11 @@
 {
- "note": "blender/kit_byeotgol.py 가 만든다. look 은 다시 칠한(또는 직접 만든) 조각, original 은 Kenney 원래 조각의 겉모습 숫자 (docs/화풍.md 2.3).",
+ "note": "blender/kit_byeotgol.py 가 만든다. look 은 다시 칠한(또는 직접 만든) 조각, original 은 Kenney 원래 조각의 겉모습 숫자 (docs/화풍.md 2.3, 2.4). sun 은 해를 받는 쪽의 평균 색.",
  "measure": {
   "resolution": 512,
   "px_per_m": 85,
   "azimuth": 35,
-  "elevation": 25
+  "elevation": 25,
+  "sunFacingMin": 0.5
  },
  "originalsOnly": false,
  "pieces": {
@@ -21,16 +22,29 @@
    "materials": [
     "plaster"
    ],
+   "role": "담",
    "original": {
     "flat": 0.915,
     "vivid": 0.0,
     "pixels": 18117,
+    "sun": {
+     "hue": 227.7,
+     "sat": 0.222,
+     "val": 0.796,
+     "pixels": 17389
+    },
     "tris": 10
    },
    "look": {
-    "flat": 0.0,
-    "vivid": 0.0,
-    "pixels": 18117
+    "flat": 0.146,
+    "vivid": 0.016,
+    "pixels": 18117,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.405,
+     "val": 0.77,
+     "pixels": 17389
+    }
    }
   },
   "wall_stone": {
@@ -46,16 +60,29 @@
    "materials": [
     "stone"
    ],
+   "role": "담",
    "original": {
     "flat": 0.915,
     "vivid": 0.0,
     "pixels": 18117,
+    "sun": {
+     "hue": 227.7,
+     "sat": 0.222,
+     "val": 0.796,
+     "pixels": 17389
+    },
     "tris": 10
    },
    "look": {
-    "flat": 0.004,
+    "flat": 0.002,
     "vivid": 0.0,
-    "pixels": 18117
+    "pixels": 18117,
+    "sun": {
+     "hue": 32.7,
+     "sat": 0.191,
+     "val": 0.758,
+     "pixels": 17389
+    }
    }
   },
   "wall_low": {
@@ -71,16 +98,29 @@
    "materials": [
     "stone"
    ],
+   "role": "담",
    "original": {
     "flat": 0.882,
     "vivid": 0.0,
     "pixels": 9058,
+    "sun": {
+     "hue": 227.7,
+     "sat": 0.221,
+     "val": 0.791,
+     "pixels": 8699
+    },
     "tris": 10
    },
    "look": {
-    "flat": 0.005,
+    "flat": 0.003,
     "vivid": 0.0,
-    "pixels": 9058
+    "pixels": 9058,
+    "sun": {
+     "hue": 33.2,
+     "sat": 0.194,
+     "val": 0.775,
+     "pixels": 8699
+    }
    }
   },
   "doorway": {
@@ -97,16 +137,29 @@
     "plaster",
     "timber"
    ],
+   "role": "담",
    "original": {
     "flat": 0.614,
     "vivid": 0.0,
     "pixels": 12413,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.198,
+     "val": 0.818,
+     "pixels": 9135
+    },
     "tris": 64
    },
    "look": {
-    "flat": 0.104,
-    "vivid": 0.0,
-    "pixels": 12413
+    "flat": 0.088,
+    "vivid": 0.009,
+    "pixels": 12413,
+    "sun": {
+     "hue": 30.1,
+     "sat": 0.402,
+     "val": 0.763,
+     "pixels": 9150
+    }
    }
   },
   "door": {
@@ -122,16 +175,29 @@
    "materials": [
     "rust"
    ],
+   "role": "그 밖",
    "original": {
     "flat": 0.696,
     "vivid": 0.63,
     "pixels": 7299,
+    "sun": {
+     "hue": 3.9,
+     "sat": 0.446,
+     "val": 0.831,
+     "pixels": 6424
+    },
     "tris": 188
    },
    "look": {
     "flat": 0.103,
     "vivid": 0.008,
-    "pixels": 7299
+    "pixels": 7299,
+    "sun": {
+     "hue": 19.4,
+     "sat": 0.459,
+     "val": 0.425,
+     "pixels": 6422
+    }
    }
   },
   "window": {
@@ -149,16 +215,29 @@
     "shutter",
     "timber"
    ],
+   "role": "담",
    "original": {
     "flat": 0.827,
     "vivid": 0.0,
     "pixels": 18117,
+    "sun": {
+     "hue": 208.8,
+     "sat": 0.266,
+     "val": 0.942,
+     "pixels": 16208
+    },
     "tris": 98
    },
    "look": {
-    "flat": 0.195,
-    "vivid": 0.0,
-    "pixels": 18117
+    "flat": 0.115,
+    "vivid": 0.012,
+    "pixels": 18117,
+    "sun": {
+     "hue": 29.5,
+     "sat": 0.388,
+     "val": 0.673,
+     "pixels": 16224
+    }
    }
   },
   "arch_door": {
@@ -175,16 +254,29 @@
     "plaster",
     "stone"
    ],
+   "role": "담",
    "original": {
     "flat": 0.64,
     "vivid": 0.0,
     "pixels": 12686,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.203,
+     "val": 0.818,
+     "pixels": 9531
+    },
     "tris": 164
    },
    "look": {
-    "flat": 0.011,
-    "vivid": 0.0,
-    "pixels": 12686
+    "flat": 0.081,
+    "vivid": 0.01,
+    "pixels": 12686,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.402,
+     "val": 0.769,
+     "pixels": 9538
+    }
    }
   },
   "cap": {
@@ -200,16 +292,29 @@
    "materials": [
     "stone"
    ],
+   "role": "담",
    "original": {
     "flat": 0.778,
     "vivid": 0.0,
     "pixels": 4435,
+    "sun": {
+     "hue": 227.6,
+     "sat": 0.223,
+     "val": 0.825,
+     "pixels": 3650
+    },
     "tris": 20
    },
    "look": {
     "flat": 0.001,
     "vivid": 0.0,
-    "pixels": 4435
+    "pixels": 4435,
+    "sun": {
+     "hue": 32.4,
+     "sat": 0.179,
+     "val": 0.779,
+     "pixels": 3655
+    }
    }
   },
   "floor_dirt": {
@@ -225,16 +330,29 @@
    "materials": [
     "dirt"
    ],
+   "role": "바닥",
    "original": {
     "flat": 0.861,
     "vivid": 0.0,
     "pixels": 12588,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.076,
+     "val": 0.968,
+     "pixels": 11906
+    },
     "tris": 12
    },
    "look": {
-    "flat": 0.016,
+    "flat": 0.014,
     "vivid": 0.0,
-    "pixels": 12588
+    "pixels": 12588,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.322,
+     "val": 0.803,
+     "pixels": 11906
+    }
    }
   },
   "floor_tile": {
@@ -250,16 +368,29 @@
    "materials": [
     "tile"
    ],
+   "role": "바닥",
    "original": {
     "flat": 0.861,
     "vivid": 0.0,
     "pixels": 12588,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.076,
+     "val": 0.968,
+     "pixels": 11906
+    },
     "tris": 12
    },
    "look": {
-    "flat": 0.017,
+    "flat": 0.006,
     "vivid": 0.0,
-    "pixels": 12588
+    "pixels": 12588,
+    "sun": {
+     "hue": 35.9,
+     "sat": 0.311,
+     "val": 0.659,
+     "pixels": 11906
+    }
    }
   },
   "floor_stone": {
@@ -275,16 +406,29 @@
    "materials": [
     "stone"
    ],
+   "role": "바닥",
    "original": {
     "flat": 0.861,
     "vivid": 0.0,
     "pixels": 12588,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.076,
+     "val": 0.968,
+     "pixels": 11906
+    },
     "tris": 12
    },
    "look": {
-    "flat": 0.003,
+    "flat": 0.001,
     "vivid": 0.0,
-    "pixels": 12588
+    "pixels": 12588,
+    "sun": {
+     "hue": 32.5,
+     "sat": 0.179,
+     "val": 0.677,
+     "pixels": 11906
+    }
    }
   },
   "floor_metal": {
@@ -300,16 +444,29 @@
    "materials": [
     "rust"
    ],
+   "role": "그 밖",
    "original": {
     "flat": 0.861,
     "vivid": 0.0,
     "pixels": 12588,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.076,
+     "val": 0.968,
+     "pixels": 11906
+    },
     "tris": 12
    },
    "look": {
     "flat": 0.156,
     "vivid": 0.006,
-    "pixels": 12588
+    "pixels": 12588,
+    "sun": {
+     "hue": 18.9,
+     "sat": 0.438,
+     "val": 0.421,
+     "pixels": 11906
+    }
    }
   },
   "corner": {
@@ -324,10 +481,17 @@
    "materials": [
     "plaster"
    ],
+   "role": "담",
    "look": {
-    "flat": 0.0,
-    "vivid": 0.0,
-    "pixels": 4103
+    "flat": 0.218,
+    "vivid": 0.012,
+    "pixels": 4103,
+    "sun": {
+     "hue": 30.1,
+     "sat": 0.407,
+     "val": 0.769,
+     "pixels": 1552
+    }
    }
   },
   "wall_end": {
@@ -342,10 +506,17 @@
    "materials": [
     "stone"
    ],
+   "role": "담",
    "look": {
-    "flat": 0.051,
+    "flat": 0.009,
     "vivid": 0.0,
-    "pixels": 3631
+    "pixels": 3631,
+    "sun": {
+     "hue": 32.9,
+     "sat": 0.193,
+     "val": 0.749,
+     "pixels": 1567
+    }
    }
   },
   "arch": {
@@ -360,10 +531,17 @@
    "materials": [
     "stone"
    ],
+   "role": "담",
    "look": {
-    "flat": 0.019,
+    "flat": 0.008,
     "vivid": 0.0,
-    "pixels": 20745
+    "pixels": 20745,
+    "sun": {
+     "hue": 32.6,
+     "sat": 0.191,
+     "val": 0.743,
+     "pixels": 15633
+    }
    }
   },
   "arcade_roof": {
@@ -378,10 +556,17 @@
    "materials": [
     "timber"
    ],
+   "role": "그 밖",
    "look": {
-    "flat": 0.232,
+    "flat": 0.176,
     "vivid": 0.0,
-    "pixels": 11962
+    "pixels": 11962,
+    "sun": {
+     "hue": 24.2,
+     "sat": 0.227,
+     "val": 0.41,
+     "pixels": 11695
+    }
    }
   },
   "awning": {
@@ -396,10 +581,17 @@
    "materials": [
     "cloth"
    ],
+   "role": "그 밖",
    "look": {
     "flat": 0.218,
     "vivid": 0.0,
-    "pixels": 7893
+    "pixels": 7893,
+    "sun": {
+     "hue": 34.2,
+     "sat": 0.388,
+     "val": 0.582,
+     "pixels": 3558
+    }
    }
   },
   "crate_big": {
@@ -414,10 +606,17 @@
    "materials": [
     "wood"
    ],
+   "role": "그 밖",
    "look": {
-    "flat": 0.143,
+    "flat": 0.115,
     "vivid": 0.0,
-    "pixels": 16138
+    "pixels": 16138,
+    "sun": {
+     "hue": 25.3,
+     "sat": 0.309,
+     "val": 0.498,
+     "pixels": 8867
+    }
    }
   },
   "crate_small": {
@@ -432,10 +631,17 @@
    "materials": [
     "wood"
    ],
+   "role": "그 밖",
    "look": {
-    "flat": 0.207,
+    "flat": 0.158,
     "vivid": 0.0,
-    "pixels": 6836
+    "pixels": 6836,
+    "sun": {
+     "hue": 25.3,
+     "sat": 0.309,
+     "val": 0.498,
+     "pixels": 3712
+    }
    }
   },
   "crate_metal": {
@@ -450,12 +656,19 @@
    "materials": [
     "rust"
    ],
+   "role": "그 밖",
    "look": {
     "flat": 0.151,
     "vivid": 0.004,
-    "pixels": 16138
+    "pixels": 16138,
+    "sun": {
+     "hue": 19.1,
+     "sat": 0.445,
+     "val": 0.419,
+     "pixels": 8867
+    }
    }
   }
  },
- "renders": "harness-output/kit-2026-10-31T22-25-19"
+ "renders": "harness-output/kit-2026-10-31T23-08-01"
 }

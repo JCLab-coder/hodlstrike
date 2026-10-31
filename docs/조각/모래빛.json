@@ -1,0 +1,146 @@
+{
+ "note": "blender/kit_byeotgol.py --references 가 만든다. 모래빛 기준이 되는 CC0 사진을 담 한 장 크기 판에 붙여 조각과 같은 빛, 같은 카메라로 재서 해를 받는 쪽의 평균 색을 적는다 (docs/화풍.md 2.4). 출처는 docs/출처.md.",
+ "measure": {
+  "resolution": 512,
+  "px_per_m": 85,
+  "azimuth": 35,
+  "elevation": 25,
+  "sunFacingMin": 0.5
+ },
+ "albedoPlates": [
+  {
+   "albedo": 0.15,
+   "val": 0.463
+  },
+  {
+   "albedo": 0.2,
+   "val": 0.521
+  },
+  {
+   "albedo": 0.25,
+   "val": 0.571
+  },
+  {
+   "albedo": 0.3,
+   "val": 0.616
+  },
+  {
+   "albedo": 0.35,
+   "val": 0.658
+  },
+  {
+   "albedo": 0.4,
+   "val": 0.696
+  },
+  {
+   "albedo": 0.45,
+   "val": 0.732
+  },
+  {
+   "albedo": 0.5,
+   "val": 0.765
+  },
+  {
+   "albedo": 0.55,
+   "val": 0.797
+  },
+  {
+   "albedo": 0.6,
+   "val": 0.827
+  }
+ ],
+ "references": [
+  {
+   "id": "clay_plaster",
+   "name": "흙 회벽",
+   "flat": 0.946,
+   "vivid": 0.0,
+   "pixels": 18117,
+   "sun": {
+    "hue": 32.4,
+    "sat": 0.363,
+    "val": 0.469,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "clay_block_wall",
+   "name": "흙벽돌 담",
+   "flat": 0.365,
+   "vivid": 0.0,
+   "pixels": 18117,
+   "sun": {
+    "hue": 30.4,
+    "sat": 0.367,
+    "val": 0.528,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "sandstone_cracks",
+   "name": "갈라진 사암 담",
+   "flat": 0.464,
+   "vivid": 0.009,
+   "pixels": 18117,
+   "sun": {
+    "hue": 28.6,
+    "sat": 0.394,
+    "val": 0.82,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "old_sandstone_02",
+   "name": "낡은 사암 담",
+   "flat": 0.315,
+   "vivid": 0.261,
+   "pixels": 18117,
+   "sun": {
+    "hue": 33.2,
+    "sat": 0.443,
+    "val": 0.552,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "sandstone_blocks_05",
+   "name": "사암 블록 담",
+   "flat": 0.007,
+   "vivid": 0.0,
+   "pixels": 18117,
+   "sun": {
+    "hue": 32.7,
+    "sat": 0.194,
+    "val": 0.701,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "mud_cracked_dry_03",
+   "name": "갈라진 마른 흙바닥",
+   "flat": 0.101,
+   "vivid": 0.0,
+   "pixels": 18117,
+   "sun": {
+    "hue": 30.4,
+    "sat": 0.331,
+    "val": 0.815,
+    "pixels": 17389
+   }
+  },
+  {
+   "id": "dense_sand",
+   "name": "다져진 모래 바닥",
+   "flat": 0.545,
+   "vivid": 0.0,
+   "pixels": 18117,
+   "sun": {
+    "hue": 36.8,
+    "sat": 0.263,
+    "val": 0.588,
+    "pixels": 17389
+   }
+  }
+ ],
+ "renders": "harness-output/kit-2026-10-31T22-59-46"
+}
