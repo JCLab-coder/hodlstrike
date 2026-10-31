@@ -99,7 +99,6 @@ KENNEY = [
     ("door", "door-rotate-square-a", "철문 문짝", "rust", "rust", True),
     ("window", "wall-window-square", "창 (덧문)", "plaster", "timber", False),
     ("arch_door", "wall-doorway-round", "아치 문틀", "plaster", "stone", False),
-    ("cap", "border-high", "담 위 갓돌", "stone", "stone", False),
     ("floor_dirt", "floor", "바닥 (다진 흙)", "dirt", "dirt", False),
     ("floor_tile", "floor", "바닥 (닳은 타일)", "tile", "tile", False),
     ("floor_stone", "floor", "바닥 (돌)", "stone", "stone", False),
@@ -108,6 +107,7 @@ KENNEY = [
 # 직접 만드는 조각: id, 이름, 만드는 함수 이름 (아래 build_custom)
 # 장식 조각 (2-2-4). trim_* 은 한 변 1m 짜리 상자로, 세우기가 띠, 난간, 지붕판, 간판, 전깃줄, 덧문으로 늘려 쓴다
 CUSTOM = [
+    ("cap", "담 위 갓돌 2m (담 꼭대기 난간)"),
     ("corner", "모서리 기둥 (한 줄 높이)"),
     ("trim_plaster", "회벽 띠 2m (띠, 난간, 지붕판)"),
     ("trim_stone", "돌 띠 2m (갓돌 띠, 지붕판)"),
@@ -420,11 +420,7 @@ def kenney_repainted(pid, src, body, trim, mats, collection):
     mesh, slots, _ = src
     bm = bmesh.new()
     bm.from_mesh(mesh)
-    # 세트의 기준점 바로잡기: 갓돌은 담 한쪽으로 치우쳐 있어 담 가운데로, 바닥은 윗면이 0.1m 떠 있어 0 으로
-    if pid == "cap":
-        off = -(min(v.co.x for v in bm.verts) + max(v.co.x for v in bm.verts)) / 2
-        for v in bm.verts:
-            v.co.x += off
+    # 세트의 기준점 바로잡기: 바닥은 윗면이 0.1m 떠 있어 0 으로
     if pid.startswith("floor_"):
         off = -max(v.co.z for v in bm.verts)
         for v in bm.verts:
@@ -509,6 +505,13 @@ def build_custom(pid, mats, collection):
                "trim_rust": "rust", "trim_dark": "shutter"}[pid]
         add_box(bm, TRIM, (0, 0, TRIM[2] / 2), 0, mats[mat]["tile"])
         return finish(pid, bm, [mats[mat]], collection)
+    if pid == "cap":
+        # 담 꼭대기 난간. 담(두께 0.1m)보다 양쪽으로 5cm 내밀어 처마처럼 그늘을 떨군다.
+        # 세트의 갓돌(border-high)은 같은 모양에 삼각형이 20개였다. 담 칸마다 하나씩 600개라
+        # 맵 전체 삼각형의 2할을 썼고, 두 번째 UV 때문에 꼭짓점을 나눠 쓸 수 없어 파일이 첫 로딩 상한을
+        # 넘었다. 눈높이에서 보이는 것은 같은 네모 띠여서 상자(삼각형 12개)로 바꿨다 (docs/조각.md)
+        add_box(bm, (0.2, 2.0, 0.5), (0, 0, 0.25), 0, mats["stone"]["tile"])
+        return finish(pid, bm, [mats["stone"]], collection)
     if pid == "gate_frame":
         # 담 한 칸(2m x 한 층)에 가로 0.9m, 높이 2.1m 구멍. 두께 0.2m 로 게임 충돌(DOORWAY_THICKNESS)과 같다
         t, hw, dh = 0.2, 0.45, 2.1

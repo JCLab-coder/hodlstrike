@@ -169,7 +169,10 @@ function checkAssets(kinds) {
     if (k.tris !== null && m.tris > k.tris) fails.push(`삼각형 ${m.tris} > ${k.tris}`);
     if (k.tris === null && m.tris) fails.push("이 줄은 그림만 받는다");
     for (const im of m.images.filter((im) => Number.isNaN(im.w))) fails.push(`${im.name}: 크기를 읽지 못함(${im.type})`);
-    const big = m.images.filter((im) => Math.max(im.w, im.h) > k.tex);
+    // glb 안에 든 라이트맵은 '맵 라이트맵' 줄의 상한으로 잰다. 타일처럼 되풀이할 수 없어 다른 텍스처보다 크다 (docs/화풍.md 2.1)
+    const lightKind = kinds.find((kk) => kk.name.startsWith("맵 라이트맵"));
+    const isLight = (im) => lightKind && /lightmap/i.test(im.name);
+    const big = m.images.filter((im) => Math.max(im.w, im.h) > (isLight(im) ? lightKind.tex : k.tex));
     if (big.length) fails.push(`텍스처 ${big.length}장 > ${k.tex} (${big.slice(0, 2).map((im) => `${im.name} ${im.w}×${im.h}`).join(", ")}${big.length > 2 ? " 등" : ""})`);
     if (m.bytes > k.size * MB) fails.push(`용량 ${(m.bytes / MB).toFixed(2)}MB > ${k.size}MB`);
     rows.push({ file, kind: k.name, tris: m.tris, maxSide, images: m.images.length, bytes: m.bytes, limit: k, fails });

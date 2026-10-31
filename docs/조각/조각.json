@@ -355,44 +355,6 @@
     }
    }
   },
-  "cap": {
-   "name": "담 위 갓돌",
-   "source": "Kenney border-high",
-   "kenney": "border-high",
-   "tris": 20,
-   "size": [
-    0.2,
-    2.0,
-    0.5
-   ],
-   "materials": [
-    "stone"
-   ],
-   "role": "담",
-   "original": {
-    "flat": 0.778,
-    "vivid": 0.0,
-    "pixels": 4435,
-    "sun": {
-     "hue": 227.6,
-     "sat": 0.223,
-     "val": 0.825,
-     "pixels": 3650
-    },
-    "tris": 20
-   },
-   "look": {
-    "flat": 0.001,
-    "vivid": 0.0,
-    "pixels": 4435,
-    "sun": {
-     "hue": 32.3,
-     "sat": 0.177,
-     "val": 0.778,
-     "pixels": 3655
-    }
-   }
-  },
   "floor_dirt": {
    "name": "바닥 (다진 흙)",
    "source": "Kenney floor",
@@ -542,6 +504,31 @@
      "sat": 0.437,
      "val": 0.421,
      "pixels": 11906
+    }
+   }
+  },
+  "cap": {
+   "name": "담 위 갓돌 2m (담 꼭대기 난간)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    0.2,
+    2.0,
+    0.5
+   ],
+   "materials": [
+    "stone"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.001,
+    "vivid": 0.0,
+    "pixels": 4648,
+    "sun": {
+     "hue": 32.4,
+     "sat": 0.178,
+     "val": 0.766,
+     "pixels": 4219
     }
    }
   },
@@ -921,5 +908,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-11-01T00-53-31"
+ "renders": "harness-output/kit-2026-11-01T01-56-31"
 }
