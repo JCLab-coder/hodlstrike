@@ -82,7 +82,7 @@ for (const m of mats) {
   // 바로잡지 않으면 어두운 쪽이 들려 올라가 구운 그늘이 흐릿해진다
   m.lightMap.colorSpace = THREE.SRGBColorSpace;
   m.lightMap.needsUpdate = true;
-  m.lightMapIntensity = 4.0;
+  m.lightMapIntensity = 3.0;
   m.aoMap = null;
 }
 window.__hasLight = !!lightTex;
@@ -92,7 +92,7 @@ window.__mats = [...mats];
 const flatTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
 flatTex.colorSpace = THREE.SRGBColorSpace;
 flatTex.needsUpdate = true;
-let lightPower = 4.0;  // 정답 그림과 밝기를 맞춘 값 (docs/맵.md 3.11 의 눈금 맞추기)
+let lightPower = 3.0;  // 정답 그림과 밝기를 맞춘 값 (docs/맵.md 3.11 의 눈금 맞추기)
 window.__setLight = (on) => {
   for (const m of mats) {
     if (!lightTex) { m.lightMapIntensity = on ? lightPower : 0; m.needsUpdate = true; continue; }
@@ -101,6 +101,32 @@ window.__setLight = (on) => {
     m.needsUpdate = true;
   }
 };
+// 재질 그림: 재질마다 다른 단색으로 칠해 어느 픽셀이 어느 재질인지 알아보게 한다.
+// 정답 그림과 크롬 화면은 같은 자리 같은 크기라, 크롬에서 만든 이 덮개를 정답 그림에도 그대로 쓴다
+const maskOf = new Map();
+const named = [...mats].filter((m) => m.name).sort((a, b) => (a.name < b.name ? -1 : 1));
+named.forEach((m, i) => {
+  const c = new THREE.Color().setRGB((i % 4) * 85 / 255, (Math.floor(i / 4) % 4) * 85 / 255,
+    (Math.floor(i / 16) % 4) * 85 / 255, THREE.SRGBColorSpace);
+  const mm = new THREE.MeshBasicMaterial({ color: c, toneMapped: false });
+  mm.userData.rgb = [(i % 4) * 85, (Math.floor(i / 4) % 4) * 85, (Math.floor(i / 16) % 4) * 85];
+  maskOf.set(m, mm);
+});
+window.__maskPalette = named.map((m) => ({ name: m.name, rgb: maskOf.get(m).userData.rgb }));
+const realMat = new Map();
+window.__matmask = (on) => {
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    if (on) {
+      if (!realMat.has(o)) realMat.set(o, o.material);
+      const src = realMat.get(o);
+      o.material = Array.isArray(src) ? src.map((m) => maskOf.get(m) ?? m) : (maskOf.get(src) ?? src);
+    } else if (realMat.has(o)) {
+      o.material = realMat.get(o);
+    }
+  });
+};
+
 // 거리 그림: 어느 자리가 얼마나 먼지 회색으로 그린다. 멀리 있는 면은 밉맵이 무늬를 지우므로
 // '무늬가 사라졌나' 를 따질 때 빼야 한다 (40m 를 흰색으로 본다)
 const depthMat = new THREE.ShaderMaterial({

@@ -241,14 +241,49 @@ def tinted(nt, color_socket, tint):
     return mix.outputs["Result"]
 
 
+_TINTED_CACHE = {}
+
+
+def tinted_image(src, tint, name):
+    """색 곱하기를 텍스처 그림에 미리 발라 둔다.
+
+    glTF 의 바탕색 곱하기(baseColorFactor)는 1 을 넘을 수 없다. 1 을 넘는 곱하기를 재질 마디로 두면
+    Blender 화면에서는 밝아 보이지만 내보낼 때 **말없이 사라져** 게임에서만 어두워진다
+    (2026-11-01: 닳은 타일, 낡은 나무, 나무 상자가 정답보다 절반 밝기였다. docs/맵.md 3.11).
+    그래서 1 을 넘는 곱하기는 그림에 미리 발라, 재는 것과 내보내는 것을 같게 만든다.
+    """
+    key = (src.name, tuple(round(v, 4) for v in tint))
+    if key in _TINTED_CACHE:
+        return _TINTED_CACHE[key]
+    w, h = src.size
+    px = np.empty(w * h * 4, dtype=np.float32)
+    src.pixels.foreach_get(px)
+    px = px.reshape(-1, 4)
+    # 8비트 그림의 pixels 는 '그림에 적힌 값'(sRGB) 이다. 빛의 세기로 되돌려 곱하고 다시 적는다
+    rgb = px[:, :3]
+    lin = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+    lin = np.clip(lin * np.array(tint, dtype=np.float32), 0.0, 1.0)
+    px[:, :3] = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
+    img = bpy.data.images.new(name, w, h, alpha=False)
+    img.pixels.foreach_set(px.reshape(-1))
+    img.update()
+    _TINTED_CACHE[key] = img
+    return img
+
+
 def make_surface(name, tex_id, tile, tint, extra_tint=None):
     mat, nt, bsdf = principled(name)
     bsdf.inputs["Metallic"].default_value = 0.0
     tex = lambda img: (lambda n: (setattr(n, "image", img), n)[1])(nt.nodes.new("ShaderNodeTexImage"))
-    diff = tex(load_texture(tex_id, "diff", 512, False))
-    color = tinted(nt, diff.outputs["Color"], tint)
-    if extra_tint:
-        color = tinted(nt, color, extra_tint)
+    total = tint if extra_tint is None else tuple(a * b for a, b in zip(tint, extra_tint))
+    src = load_texture(tex_id, "diff", 512, False)
+    if max(total) > 1.0:
+        # 1 을 넘는 곱하기는 그림에 미리 바른다 (내보낼 때 사라지지 않게)
+        diff = tex(tinted_image(src, total, f"{PREFIX}{tex_id}_{name}_diff"))
+        color = diff.outputs["Color"]
+    else:
+        diff = tex(src)
+        color = tinted(nt, diff.outputs["Color"], total)
     nt.links.new(color, bsdf.inputs["Base Color"])
     arm = tex(load_texture(tex_id, "arm", 256, True))
     sep = nt.nodes.new("ShaderNodeSeparateColor")

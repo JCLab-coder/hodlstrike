@@ -45,7 +45,7 @@ WRONG = "--wrong" in ARGS  # 일부러 틀리게 세운다 (세우기 검사가 
 TRUTH = "--truth" in ARGS  # 굽지 않고, 같은 자리를 Cycles 로 제대로 렌더해 '정답 그림' 을 만든다 (harness/maptruth.mjs)
 NOBAKE = "--nobake" in ARGS or WRONG or TRUTH  # 빛을 굽지 않는다 (빨리 돌려 볼 때, 그리고 라이트맵 끈 판을 만들 때)
 LIGHT_RES = 2048  # 라이트맵 한 변 (px)
-LIGHT_SAMPLES = 512
+LIGHT_SAMPLES = 2048
 LIGHT_QUALITY = 94  # 라이트맵은 섬을 모아 담은 한 장이라 JPEG 가 뭉개면 담에 얼룩이 진다. 높게 둔다
 SKY_STRENGTH = 0.385  # 맵 장면의 하늘빛 (조각 장면 0.7 의 0.55배). 낮춰야 해를 받은 담과 그늘이 그 시절처럼 갈린다 (docs/맵.md 3.9)
 TRUTH_SAMPLES = 160  # 정답 그림의 Cycles 표본 수
@@ -470,20 +470,32 @@ def use_gpu(scene):
         scene.cycles.device = "CPU"
 
 
-def strip_normal_maps(materials):
-    """노멀 지도를 뗀다.
+def match_shipped_materials(materials):
+    """내보내는 재질과 같은 상태로 만든다: 노멀 지도를 떼고, 반짝임(스페큘러)을 끈다.
 
     맵은 실시간 빛 없이 라이트맵만으로 그린다 (docs/맵.md 3.11). 실시간 해를 두면 그늘진 담에도 해가 들어
     구운 그늘이 씻기기 때문이다. 실시간 빛이 없으면 노멀 지도는 아무 일도 하지 않으므로, 파일만 키운다.
     굽는 데에도 쓰지 않는다. 라이트맵 한 텍셀이 18cm 인데 거기에 요철을 섞으면 얼룩이 된다.
+
+    반짝임도 끈다. 브라우저에는 맵을 비추는 실시간 빛이 없어 반짝임이 생기지 않는다. 그대로 두면
+    정답 그림에만 해가 비껴 반짝이고, 그 몫은 바탕색이 어두운 것(덧문, 들보, 철문)일수록 크다.
+    2026-11-01 에 그 셋만 정답의 0.6~0.7배로 나온 까닭이었다 (docs/맵.md 3.11 의 재질마다 밝기).
     """
     for mat in materials:
         if mat is None or not mat.use_nodes:
             continue
         nt = mat.node_tree
         bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
-        if bsdf and bsdf.inputs["Normal"].links:
+        if bsdf is None:
+            continue
+        if bsdf.inputs["Normal"].links:
             nt.links.remove(bsdf.inputs["Normal"].links[0])
+        for key in ("Specular IOR Level", "Specular"):
+            if key in bsdf.inputs:
+                for link in list(bsdf.inputs[key].links):
+                    nt.links.remove(link)
+                bsdf.inputs[key].default_value = 0.0
+                break
 
 
 def flat_color_materials(scene):
@@ -525,7 +537,7 @@ def render_truth(scene, plan):
     scene.cycles.use_denoising = True
     use_gpu(scene)
     # 내보내는 재질과 같은 상태로 렌더해야 정답이 된다
-    strip_normal_maps({slot.material for obj in scene.collection.all_objects
+    match_shipped_materials({slot.material for obj in scene.collection.all_objects
                        for slot in getattr(obj, "material_slots", [])})
     was = scene.render.image_settings
     keep = (was.file_format, was.color_mode, was.quality)
@@ -556,7 +568,7 @@ def render_truth(scene, plan):
     return {"shots": out, "samples": TRUTH_SAMPLES, "seconds": round(time.time() - t0, 1)}
 
 
-def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin=2):
+def pack_lightmap_uv(mesh, res, layer_name, scene=None, fine_rects=(), texel_start=0.11, margin=2):
     """두 번째 UV 를 직접 깐다. 같은 평면에 이어 붙은 면을 한 덩이로 묶어, 세상 좌표로 곧게 펴서 담는다.
 
     Blender 의 `uv.lightmap_pack` 은 면의 크기와 상관없이 **같은 크기의 네모**에 담는다. 그래서 담 한 면이
@@ -602,7 +614,12 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin
         ua, va = [i for i in range(3) if i != axis]
         xs = [v.co[ua] for f in group for v in f.verts]
         ys = [v.co[va] for f in group for v in f.verts]
-        groups.append([group, ua, va, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), n0, True])
+        # 지붕이 덮인 자리는 텍셀을 반으로 잘게 쓴다. 살 틈으로 드는 햇살 줄무늬가 가늘어서,
+        # 여느 텍셀로는 뭉개져 정답과 어긋난다 (docs/맵.md 3.11)
+        cx = sum(v.co[0] for f in group for v in f.verts) / sum(len(f.verts) for f in group)
+        cy = sum(v.co[1] for f in group for v in f.verts) / sum(len(f.verts) for f in group)
+        fine = any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in fine_rects)
+        groups.append([group, ua, va, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), n0, True, fine])
 
     # 묻힌 면 (다른 조각 속에 들어가 보이지 않는 면) 은 라이트맵을 깔지 않는다. 섬 하나에 한 텍셀만 준다.
     # 상자 조각은 여섯 면인데 바닥과 뒷면은 담 속이나 땅 속이라 화면에 나오지 않는다. 그 자리를 아끼면
@@ -611,7 +628,7 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin
     if scene is not None:
         deps = bpy.context.evaluated_depsgraph_get()
         for gi in groups:
-            group, _, _, _, _, _, _, n0, _ = gi
+            group, _, _, _, _, _, _, n0, _, _ = gi
             f = group[len(group) // 2]
             origin = f.calc_center_median() + n0 * 0.003
             hit, _, _, _, _, _ = scene.ray_cast(deps, origin, n0, distance=0.06)
@@ -624,9 +641,10 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin
     for _ in range(40):
         boxes = []
         for i, gi in enumerate(groups):
-            w, h, seen_ = gi[5], gi[6], gi[8]
-            bw = (max(1, int(math.ceil(w / texel))) + 2 * margin) if seen_ else 1 + 2 * margin
-            bh = (max(1, int(math.ceil(h / texel))) + 2 * margin) if seen_ else 1 + 2 * margin
+            w, h, seen_, fine = gi[5], gi[6], gi[8], gi[9]
+            t = texel * (0.5 if fine else 1.0)
+            bw = (max(1, int(math.ceil(w / t))) + 2 * margin) if seen_ else 1 + 2 * margin
+            bh = (max(1, int(math.ceil(h / t))) + 2 * margin) if seen_ else 1 + 2 * margin
             boxes.append((bh, bw, i))
         boxes.sort(reverse=True)  # 높은 것부터 선반에 올린다
         place = [None] * len(groups)
@@ -651,11 +669,14 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin
         raise RuntimeError("라이트맵에 다 담지 못했다")
 
     used = 0
-    for i, (group, ua, va, x0, y0, w, h, _, seen_) in enumerate(groups):
+    fine_n = 0
+    for i, (group, ua, va, x0, y0, w, h, _, seen_, fine) in enumerate(groups):
         ox, oy = place[i]
-        sx = 1.0 / texel if seen_ else (1.0 / max(w, 1e-6) if w > 0 else 0.0)
-        sy = 1.0 / texel if seen_ else (1.0 / max(h, 1e-6) if h > 0 else 0.0)
-        used += ((int(math.ceil(w / texel)) + 2 * margin) * (int(math.ceil(h / texel)) + 2 * margin)
+        t = texel * (0.5 if fine else 1.0)
+        fine_n += 1 if fine else 0
+        sx = 1.0 / t if seen_ else (1.0 / max(w, 1e-6) if w > 0 else 0.0)
+        sy = 1.0 / t if seen_ else (1.0 / max(h, 1e-6) if h > 0 else 0.0)
+        used += ((int(math.ceil(w / t)) + 2 * margin) * (int(math.ceil(h / t)) + 2 * margin)
                  if seen_ else (1 + 2 * margin) ** 2)
         for f in group:
             for loop in f.loops:
@@ -664,7 +685,7 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, texel_start=0.11, margin
                 loop[uv].uv = (px / res, py / res)
     bm.to_mesh(mesh)
     bm.free()
-    return {"islands": len(groups), "buried": buried, "texelCm": round(texel * 100, 1),
+    return {"islands": len(groups), "buried": buried, "fine": fine_n, "texelCm": round(texel * 100, 1),
             "fill": round(used / (res * res), 3)}
 
 
@@ -701,7 +722,7 @@ def bake_light(scene, coll):
     mesh.uv_layers[0].name = "UVMap"
     uv2 = mesh.uv_layers.new(name="Lightmap")
     mesh.uv_layers.active = uv2
-    uv_info = pack_lightmap_uv(mesh, LIGHT_RES, uv2.name, scene)
+    uv_info = pack_lightmap_uv(mesh, LIGHT_RES, uv2.name, scene, bake_light.fine_rects)
     t_uv = time.time() - t0
 
     img = bpy.data.images.new(kb.PREFIX + "lightmap", LIGHT_RES, LIGHT_RES, float_buffer=False)
@@ -726,13 +747,14 @@ def bake_light(scene, coll):
         tex.select = True
         nt.nodes.active = tex  # 굽기는 재질마다 '지금 고른 그림' 에 쓴다
 
-    strip_normal_maps(mesh.materials)
+    match_shipped_materials(mesh.materials)
     scene.render.engine = "CYCLES"
     scene.cycles.samples = LIGHT_SAMPLES
     scene.cycles.use_denoising = True
-    # 그 시절 맛: 해를 받은 담은 밝고 그늘은 뚜렷이 어둡다. 빛이 여러 번 튀면 그늘이 메워지므로 한 번만 튀게 한다
-    scene.cycles.max_bounces = 1
-    scene.cycles.diffuse_bounces = 1
+    # 빛이 튀는 횟수는 정답 그림(Cycles 기본값)과 맞춘다. 한 번만 튀게 두었더니 그늘에 잠긴 것들,
+    # 곧 덧문과 들보와 철문이 정답보다 0.6배로 어두웠다 (docs/맵.md 3.11 의 재질마다 밝기)
+    scene.cycles.max_bounces = 4
+    scene.cycles.diffuse_bounces = 4
     use_gpu(scene)
     scene.render.bake.use_pass_direct = True
     scene.render.bake.use_pass_indirect = True
@@ -868,6 +890,8 @@ def build():
     if TRUTH:
         return {"pieces": counts, "tris": tris, "truth": render_truth(scene, plan)}
     os.makedirs(os.path.dirname(GLB_OUT), exist_ok=True)
+    # 지붕이 덮인 자리는 라이트맵을 잘게 깐다
+    bake_light.fine_rects = [tuple(rf["rect"]) for rf in plan.get("roofs", [])]
     light = None if NOBAKE else bake_light(scene, coll)
     export_glb(scene, coll)
     marked = 0 if NOBAKE else mark_lightmap_texcoord(GLB_OUT)

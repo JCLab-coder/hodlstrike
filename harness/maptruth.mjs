@@ -96,6 +96,24 @@ await page.evaluate(() => {
     return o;
   };
 
+  // 재질 덮개로 나눠, 재질마다 정답과 화면의 밝기를 모은다
+  window.__byMaterial = async (truthURL, shotURL, maskURL, palette) => {
+    const A = lum(await load(truthURL)), B = lum(await load(shotURL));
+    const M = await load(maskURL);
+    const out = palette.map((p) => ({ name: p.name, truth: 0, shot: 0, pixels: 0 }));
+    for (let i = 0; i < A.L.length; i++) {
+      const r = M.data[i * 4], g = M.data[i * 4 + 1], b = M.data[i * 4 + 2];
+      for (let k = 0; k < palette.length; k++) {
+        const q = palette[k].rgb;
+        if (r === q[0] && g === q[1] && b === q[2]) {
+          out[k].truth += A.L[i]; out[k].shot += B.L[i]; out[k].pixels++;
+          break;
+        }
+      }
+    }
+    return out;
+  };
+
   window.__compare = async (truthURL, truthColURL, shotURL, shotColURL, depthURL, opt) => {
     const A = lum(await load(truthURL)), B = lum(await load(shotURL));
     const Ac = lum(await load(truthColURL)), Bc = lum(await load(shotColURL));
@@ -199,7 +217,9 @@ await page.evaluate(() => {
   };
 });
 
-const OPT = { shrink: 6, shadeTol: 0.30, cols: 16, rows: 9, detailMin: 0.030, detailKeep: 0.5, nearMeters: 12, darkFloor: 0.012, litFloor: 0.004, inkFloor: 8 };
+const palette = await page.evaluate(() => window.__maskPalette);
+const mats = new Map();
+const OPT = { shrink: 6, shadeTol: 0.30, cols: 16, rows: 9, detailMin: 0.030, detailKeep: 0.5, nearMeters: 12, darkFloor: 0.012, litFloor: 0.004, inkFloor: 8, matPixels: 2000 };
 
 // 눈금 맞추기: 실시간 해와 라이트맵 세기를 바꿔 가며 정답과 가장 가까운 짝을 찾는다
 if (process.argv.includes("--tune")) {
@@ -240,6 +260,17 @@ for (const [name, x, y, yaw] of SHOTS) {
   const depPath = join(out, `크롬_${name}_거리.png`);
   await shoot(x, y, yaw, depPath);
   await page.evaluate(() => window.__depth(false));
+  await page.evaluate(() => window.__matmask(true));
+  const maskPath = join(out, `크롬_${name}_재질.png`);
+  await shoot(x, y, yaw, maskPath);
+  await page.evaluate(() => window.__matmask(false));
+  const byMat = await page.evaluate(([t, s, mk, pal]) => window.__byMaterial(t, s, mk, pal), [
+    dataUrl(join(TRUTH_DIR, `${name}.jpg`), "image/jpeg"), dataUrl(shotPath, "image/png"),
+    dataUrl(maskPath, "image/png"), palette]);
+  byMat.forEach((b) => {
+    const acc = mats.get(b.name) ?? mats.set(b.name, { truth: 0, shot: 0, pixels: 0 }).get(b.name);
+    acc.truth += b.truth; acc.shot += b.shot; acc.pixels += b.pixels;
+  });
   const r = await page.evaluate(([t, tc, s, sc, d, o]) => window.__compare(t, tc, s, sc, d, o), [
     dataUrl(join(TRUTH_DIR, `${name}.jpg`), "image/jpeg"), dataUrl(join(TRUTH_DIR, `${name}_색.jpg`), "image/jpeg"),
     dataUrl(shotPath, "image/png"), dataUrl(colPath, "image/png"), dataUrl(depPath, "image/png"), OPT]);
@@ -273,10 +304,23 @@ check("무늬가 사라진 칸 (여덟 자리 모두)", lostTotal, T.truth_detai
 const bright = per.reduce((s, p) => s + p.shotMean / p.truthMean, 0) / per.length;
 check("화면 밝기 / 정답 밝기", bright, T.truth_bright, "배");
 check(`지붕 아래(${DARK_SHOT}) 바닥과 담 무늬의 너울`, dark.showLevels, T.truth_show, "단계", 2);
+// 재질마다 따로: 여덟 자리를 합쳐 재질마다 정답과 화면의 평균 밝기를 견준다.
+// 자리 평균만 보면 상자 하나가 새카매도 묻힌다 (2026-11-01 저자 판정)
+const matRows = [...mats.entries()]
+  .filter(([, v]) => v.pixels >= OPT.matPixels)
+  .map(([name, v]) => ({ name, ratio: v.shot / v.truth, pixels: v.pixels, truth: v.truth / v.pixels, shot: v.shot / v.pixels }))
+  .sort((a, b) => a.ratio - b.ratio);
+console.log(table(["재질", "본 픽셀", "정답 밝기", "화면 밝기", "화면 / 정답"],
+  matRows.map((r) => [r.name, r.pixels.toLocaleString(), r.truth.toFixed(3), r.shot.toFixed(3), `${r.ratio.toFixed(2)}배`])));
+const offMat = matRows.filter((r) => r.ratio < T.truth_material.min - 1e-9 || r.ratio > T.truth_material.max + 1e-9);
+check(`재질마다 화면 밝기 / 정답 밝기 (가장 벗어난 ${matRows.length ? (offMat[0] ?? matRows[0]).name : "없음"})`,
+  matRows.length ? (offMat.length ? offMat[0].ratio : matRows.reduce((a, r) => (Math.abs(Math.log(r.ratio)) > Math.abs(Math.log(a.ratio)) ? r : a)).ratio) : NaN,
+  T.truth_material, "배");
 console.log(table(["잰 것", "값", "목표 (docs/맵.md 3.11)", "결과"], rows));
 console.log(`\n그림: ${out} (크롬_*.png). 정답 그림은 ${relative(ROOT, TRUTH_DIR)}`);
 writeFileSync(join(out, "결과.json"), JSON.stringify({
   gpu, hasLight, opt: OPT, rows,
   per: per.map(({ diff, ...p }) => p),
+  materials: matRows,
 }, null, 2));
 exitWith(failed ? 1 : 0, "구운 빛이 정답과 다르다");

@@ -227,7 +227,7 @@
     "tris": 64
    },
    "look": {
-    "flat": 0.114,
+    "flat": 0.115,
     "vivid": 0.009,
     "pixels": 16942,
     "sun": {
@@ -425,7 +425,7 @@
     "pixels": 12588,
     "sun": {
      "hue": 35.9,
-     "sat": 0.31,
+     "sat": 0.311,
      "val": 0.659,
      "pixels": 11906
     }
@@ -621,11 +621,11 @@
    ],
    "role": "그 밖",
    "look": {
-    "flat": 0.172,
+    "flat": 0.169,
     "vivid": 0.0,
     "pixels": 4354,
     "sun": {
-     "hue": 24.1,
+     "hue": 24.0,
      "sat": 0.228,
      "val": 0.408,
      "pixels": 1558
@@ -796,12 +796,12 @@
    ],
    "role": "그 밖",
    "look": {
-    "flat": 0.115,
+    "flat": 0.11,
     "vivid": 0.0,
     "pixels": 6468,
     "sun": {
-     "hue": 24.1,
-     "sat": 0.226,
+     "hue": 24.0,
+     "sat": 0.225,
      "val": 0.406,
      "pixels": 3301
     }
@@ -846,13 +846,13 @@
    ],
    "role": "그 밖",
    "look": {
-    "flat": 0.115,
+    "flat": 0.114,
     "vivid": 0.0,
     "pixels": 16138,
     "sun": {
-     "hue": 25.3,
+     "hue": 25.2,
      "sat": 0.309,
-     "val": 0.498,
+     "val": 0.497,
      "pixels": 8867
     }
    }
@@ -871,12 +871,12 @@
    ],
    "role": "그 밖",
    "look": {
-    "flat": 0.158,
+    "flat": 0.153,
     "vivid": 0.0,
     "pixels": 6836,
     "sun": {
-     "hue": 25.3,
-     "sat": 0.309,
+     "hue": 25.2,
+     "sat": 0.308,
      "val": 0.498,
      "pixels": 3712
     }
@@ -908,5 +908,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-11-01T03-09-37"
+ "renders": "harness-output/kit-2026-11-01T03-39-34"
 }
