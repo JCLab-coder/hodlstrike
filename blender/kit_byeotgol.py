@@ -1,0 +1,772 @@
+"""볕골 조각 모음: 맵을 세울 조각을 모아 다시 칠하고, 만화풍이 남았는지 재고, 사진을 찍는다 (기획서 2-2-2).
+
+Kenney Building Kit 의 조각은 가져와 실사 CC0 텍스처로 다시 칠하고, 세트에 없는 조각만 직접 만든다.
+모든 조각은 평면도의 2m 칸에 맞물린다 (담 한 줄 2m x 2.4m, 바닥 2m x 2m).
+
+실행 (어느 쪽이든 같은 결과가 나온다):
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/kit_byeotgol.py
+  /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup --python blender/kit_byeotgol.py -- --originals
+  MCP: runpy.run_path("<프로젝트>/blender/kit_byeotgol.py", run_name="__main__")
+
+--originals 를 주면 Kenney 원래 조각(세트의 팔레트 그대로)만 렌더해 재고 다시 칠하지 않는다.
+
+지키는 것:
+- 프로젝트 폴더 밖의 파일은 읽거나 쓰지 않는다. 모든 경로는 project_path() 를 거친다.
+- 인터넷에 접속하지 않는다. 텍스처는 미리 받아 둔 assets/imported/ 의 원본을 쓴다.
+- 이 스크립트가 만드는 데이터는 모두 이름이 "kb_" 로 시작하고 "kit_byeotgol" 장면에만 놓인다.
+  다시 실행하면 그것들만 지우고 새로 만든다.
+
+만드는 것:
+- assets/textures/<텍스처>_{diff,arm,nor_gl}_{512,256}.jpg : 받은 1k 텍스처를 줄인 것 (이미 있으면 그대로 쓴다)
+- assets/kit_byeotgol.blend   : 조각 모음 원본. 조각마다 컬렉션 하나(kb_piece_<id>), 원점에 놓여 있다
+- docs/조각/조각.json          : 조각마다 출처, 크기, 삼각형, 재질, 겉모습 숫자(원래 조각의 숫자도)
+- docs/조각/늘어놓은.png       : 다시 칠한 조각과 직접 만든 조각을 모두 늘어놓은 사진
+- docs/조각/나란히.png         : Kenney 원래 조각(왼쪽)과 다시 칠한 조각(오른쪽)
+- harness-output/kit-<시각>/  : 조각 하나씩 잰 렌더 (겉모습 숫자를 잰 그림)
+겉모습 숫자를 재는 방법은 docs/화풍.md 2.3, 조각 목록과 맞물리는 규칙은 docs/조각.md, 텍스처 출처는 docs/출처.md 에 있다.
+"""
+
+import json
+import math
+import os
+import sys
+import time
+
+import bmesh
+import bpy
+import numpy as np
+from mathutils import Matrix, Vector
+
+ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+
+def project_path(*parts):
+    path = os.path.realpath(os.path.join(ROOT, *parts))
+    if not path.startswith(ROOT + os.sep):
+        raise RuntimeError(f"프로젝트 폴더 밖 경로는 쓰지 않는다: {path}")
+    return path
+
+
+ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+ORIGINALS_ONLY = "--originals" in ARGS
+
+KIT_DIR = project_path("assets", "imported", "kenney_building-kit", "glb")
+COLORMAP = project_path(KIT_DIR, "Textures", "colormap.png")
+PH_DIR = project_path("assets", "imported", "polyhaven")
+TEX_DIR = project_path("assets", "textures")
+DOC_DIR = project_path("docs", "조각")
+BLEND_OUT = project_path("assets", "kit_byeotgol.blend")
+OUT_DIR = project_path("harness-output", "kit-" + time.strftime("%Y-%m-%dT%H-%M-%S"))
+
+PREFIX = "kb_"
+SCENE_NAME = "kit_byeotgol"
+WALL_ROW = 2.4  # 담 한 줄의 높이 (Kenney 벽 조각)
+
+# 재질: (Poly Haven 텍스처 id, 한 장이 덮는 길이 m, 색 곱하기)
+# 한 장이 덮는 길이는 2m 칸의 약수로 둬서 조각을 이어 놓아도 이음매에서 무늬가 끊기지 않는다.
+# 텍스처는 docs/화풍.md 2.3 의 겉모습 기준(매끈한 단색 면)을 지나야 한다. 떨어져 바꾼 것은 docs/출처.md 에 적었다.
+SURFACES = {
+    "plaster": ("worn_cracked_plaster", 2.0, (1.26, 1.09, 0.88)),  # 모래빛 회벽 (갈라진 회칠)
+    "stone": ("rustic_stone_wall", 2.0, (1.0, 0.95, 0.86)),  # 낡은 돌
+    "dirt": ("dry_ground_rocks", 2.0, (1.0, 1.0, 1.0)),  # 다진 흙 바닥 (잔돌 섞인 마른 흙)
+    "tile": ("old_mosaic_floor", 2.0, (1.0, 1.0, 1.0)),  # 닳은 타일
+    "rust": ("rust_coarse_01", 1.0, (1.0, 1.0, 1.0)),  # 녹슨 철판
+    "timber": ("weathered_planks", 2.0, (1.0, 0.92, 0.82)),  # 낡은 나무 (지붕, 문틀, 덧문)
+}
+WOOD_TINT = (1.75, 1.56, 1.3)  # 나무 상자: 지붕 판자보다 밝은 나무
+CLOTH_TINT = (1.0, 0.86, 0.68)  # 천막: 바랜 흙빛 (원색이 되지 않게 채도를 낮게)
+SHUTTER_TINT = (0.55, 0.45, 0.38)  # 창의 덧문: 어두운 나무
+
+# Kenney 에서 골라 다시 칠하는 조각: id, Kenney 파일, 이름, 몸통 재질, 테두리 재질, 문을 닫을지
+# 몸통 = 조각에서 가장 넓게 칠해진 팔레트 색의 면, 테두리 = 나머지 팔레트 색의 면. 유리는 덧문으로 바꾼다.
+KENNEY = [
+    ("wall", "wall", "담 한 줄 (회벽)", "plaster", "plaster", False),
+    ("wall_stone", "wall", "담 한 줄 (돌)", "stone", "stone", False),
+    ("wall_low", "wall-low", "낮은 담 (몸만 가림)", "stone", "stone", False),
+    ("doorway", "wall-doorway-square", "문틀", "plaster", "timber", False),
+    ("door", "door-rotate-square-a", "철문 문짝", "rust", "rust", True),
+    ("window", "wall-window-square", "창 (덧문)", "plaster", "timber", False),
+    ("arch_door", "wall-doorway-round", "아치 문틀", "plaster", "stone", False),
+    ("cap", "border-high", "담 위 갓돌", "stone", "stone", False),
+    ("floor_dirt", "floor", "바닥 (다진 흙)", "dirt", "dirt", False),
+    ("floor_tile", "floor", "바닥 (닳은 타일)", "tile", "tile", False),
+    ("floor_stone", "floor", "바닥 (돌)", "stone", "stone", False),
+    ("floor_metal", "floor", "바닥 (녹슨 철판)", "rust", "rust", False),
+]
+# 직접 만드는 조각: id, 이름, 만드는 함수 이름 (아래 build_custom)
+CUSTOM = [
+    ("corner", "모서리 기둥 (한 줄 높이)"),
+    ("wall_end", "담 끝 (낮은 담의 끝 기둥)"),
+    ("arch", "아치 (2m 골목을 가로지름)"),
+    ("arcade_roof", "시장 골목 나무 지붕 (2m x 2m)"),
+    ("awning", "시장 골목 천막 (2m x 2m)"),
+    ("crate_big", "나무 상자 1.2m"),
+    ("crate_small", "나무 상자 0.8m"),
+    ("crate_metal", "쇠 상자 1.2m"),
+]
+
+# 겉모습 재기 (docs/화풍.md 2.3)
+LOOK_RES = 512
+LOOK_PX_PER_M = 85
+LOOK_AZIMUTH = 35
+LOOK_ELEVATION = 25
+
+
+# ---------------------------------------------------------------- 정리와 장면
+
+
+def clear_previous():
+    scene = bpy.data.scenes.get(SCENE_NAME)
+    if scene is not None:
+        bpy.data.scenes.remove(scene)
+    for coll in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.images,
+                 bpy.data.collections, bpy.data.cameras, bpy.data.lights, bpy.data.worlds, bpy.data.curves):
+        for block in [b for b in coll if b.name.startswith(PREFIX)]:
+            coll.remove(block)
+
+
+def make_scene():
+    scene = bpy.data.scenes.new(SCENE_NAME)
+    scene.unit_settings.system = "METRIC"
+    engines = [e.identifier for e in bpy.types.RenderSettings.bl_rna.properties["engine"].enum_items]
+    scene.render.engine = "BLENDER_EEVEE_NEXT" if "BLENDER_EEVEE_NEXT" in engines else "BLENDER_EEVEE"
+    scene.eevee.taa_render_samples = 16
+    scene.view_settings.view_transform = "Standard"
+    scene.view_settings.look = "None"
+    scene.render.image_settings.file_format = "PNG"
+    scene.render.image_settings.color_mode = "RGBA"
+    world = bpy.data.worlds.new(PREFIX + "world")
+    nt = world.node_tree
+    bg = nt.nodes.get("Background") or nt.nodes.new("ShaderNodeBackground")
+    bg.inputs["Color"].default_value = (0.55, 0.6, 0.68, 1.0)
+    bg.inputs["Strength"].default_value = 0.7
+    out = nt.nodes.get("World Output") or nt.nodes.new("ShaderNodeOutputWorld")
+    nt.links.new(bg.outputs["Background"], out.inputs["Surface"])
+    scene.world = world
+    sun = bpy.data.lights.new(PREFIX + "sun", "SUN")
+    sun.energy = 3.0
+    sun.angle = math.radians(2)
+    sun_obj = bpy.data.objects.new(PREFIX + "sun", sun)
+    sun_obj.rotation_euler = (math.radians(50), 0.0, math.radians(LOOK_AZIMUTH + 200))
+    scene.collection.objects.link(sun_obj)
+    return scene
+
+
+# ---------------------------------------------------------------- 텍스처와 재질
+
+
+def load_texture(tex_id, kind, size, non_color, src=None):
+    """1k 원본을 size 로 줄여 assets/textures 에 저장하고 불러온다. 이미 있으면 그것을 쓴다."""
+    dst = project_path(TEX_DIR, f"{tex_id}_{kind}_{size}.jpg")
+    if not os.path.exists(dst):
+        img = bpy.data.images.load(src or project_path(PH_DIR, tex_id, f"{tex_id}_{kind}_1k.jpg"))
+        img.name = f"{PREFIX}tmp_{tex_id}_{kind}"
+        if non_color:
+            img.colorspace_settings.name = "Non-Color"
+        img.scale(size, size)
+        img.filepath_raw = dst
+        img.file_format = "JPEG"
+        img.save()
+        bpy.data.images.remove(img)
+    img = bpy.data.images.load(dst)
+    img.name = f"{PREFIX}{tex_id}_{kind}_{size}"
+    if non_color:
+        img.colorspace_settings.name = "Non-Color"
+    return img
+
+
+def principled(name):
+    mat = bpy.data.materials.new(PREFIX + name)
+    nt = mat.node_tree
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
+    mat.use_backface_culling = False
+    return mat, nt, bsdf
+
+
+def tinted(nt, color_socket, tint):
+    mix = nt.nodes.new("ShaderNodeMix")
+    mix.data_type = "RGBA"
+    mix.blend_type = "MULTIPLY"
+    mix.inputs["Factor"].default_value = 1.0
+    mix.inputs["B"].default_value = (*tint, 1.0)
+    nt.links.new(color_socket, mix.inputs["A"])
+    return mix.outputs["Result"]
+
+
+def make_surface(name, tex_id, tile, tint, extra_tint=None):
+    mat, nt, bsdf = principled(name)
+    bsdf.inputs["Metallic"].default_value = 0.0
+    tex = lambda img: (lambda n: (setattr(n, "image", img), n)[1])(nt.nodes.new("ShaderNodeTexImage"))
+    diff = tex(load_texture(tex_id, "diff", 512, False))
+    color = tinted(nt, diff.outputs["Color"], tint)
+    if extra_tint:
+        color = tinted(nt, color, extra_tint)
+    nt.links.new(color, bsdf.inputs["Base Color"])
+    arm = tex(load_texture(tex_id, "arm", 256, True))
+    sep = nt.nodes.new("ShaderNodeSeparateColor")
+    nt.links.new(arm.outputs["Color"], sep.inputs["Color"])
+    nt.links.new(sep.outputs["Green"], bsdf.inputs["Roughness"])
+    nor = tex(load_texture(tex_id, "nor_gl", 256, True))
+    nmap = nt.nodes.new("ShaderNodeNormalMap")
+    nt.links.new(nor.outputs["Color"], nmap.inputs["Color"])
+    nt.links.new(nmap.outputs["Normal"], bsdf.inputs["Normal"])
+    mat["tile"] = tile
+    return mat
+
+
+def make_cloth():
+    """천막: 성긴 삼베(한 장 2m). 고운 천은 겉모습 기준의 '매끈한 단색 면' 에 걸린다 (docs/출처.md)."""
+    mat, nt, bsdf = principled("cloth")
+    node = nt.nodes.new("ShaderNodeTexImage")
+    node.image = load_texture("hessian_230", "diff", 512, False)
+    nt.links.new(tinted(nt, node.outputs["Color"], CLOTH_TINT), bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.95
+    mat["tile"] = 2.0
+    return mat
+
+
+def make_materials():
+    mats = {name: make_surface(name, tex_id, tile, tint) for name, (tex_id, tile, tint) in SURFACES.items()}
+    tex_id, tile, tint = SURFACES["timber"]
+    mats["shutter"] = make_surface("shutter", tex_id, tile, tint, SHUTTER_TINT)
+    mats["wood"] = make_surface("wood", tex_id, tile, tint, WOOD_TINT)
+    mats["cloth"] = make_cloth()
+    return mats
+
+
+def make_original_materials():
+    """Kenney 원래 겉모습: 팔레트 그림 한 장(가장 가까운 픽셀로 읽음)과 푸른 유리"""
+    mat, nt, bsdf = principled("orig_colormap")
+    node = nt.nodes.new("ShaderNodeTexImage")
+    img = bpy.data.images.load(COLORMAP)
+    img.name = PREFIX + "colormap"
+    node.image = img
+    node.interpolation = "Closest"
+    nt.links.new(node.outputs["Color"], bsdf.inputs["Base Color"])
+    bsdf.inputs["Roughness"].default_value = 0.8
+    glass, _, gb = principled("orig_glass")
+    gb.inputs["Base Color"].default_value = (0.45, 0.65, 0.85, 1.0)
+    gb.inputs["Roughness"].default_value = 0.2
+    return {"colormap": mat, "glass": glass}
+
+
+# ---------------------------------------------------------------- Kenney 조각 불러오기
+
+
+def world_matrix(obj):
+    m = obj.matrix_basis.copy()
+    if obj.parent is not None:
+        m = world_matrix(obj.parent) @ obj.matrix_parent_inverse @ m
+    return m
+
+
+def colormap_pixels():
+    img = bpy.data.images.load(COLORMAP)
+    w, h = img.size
+    px = np.array(img.pixels[:], dtype=np.float32).reshape(h, w, 4)
+    bpy.data.images.remove(img)
+    return px
+
+
+def import_kenney(name, close_door, palette, scene):
+    """Kenney glb 하나를 메시 하나로 합친다. 면마다 '칸' 을 단다: 팔레트 색(r,g,b 를 16 단계로) 또는 'glass'.
+
+    돌려주는 값: (Mesh, 칸 이름 목록, 칸마다 넓이)
+    """
+    before = {c: set(getattr(bpy.data, c)) for c in ("objects", "meshes", "materials", "images")}
+    with bpy.context.temp_override(scene=scene, view_layer=scene.view_layers[0], collection=scene.collection):
+        bpy.ops.import_scene.gltf(filepath=project_path(KIT_DIR, name + ".glb"))
+    new = {c: [b for b in getattr(bpy.data, c) if b not in before[c]] for c in before}
+    if close_door:
+        for obj in new["objects"]:
+            if obj.name.startswith("door") and obj.type == "MESH":
+                obj.rotation_mode = "QUATERNION"
+                obj.rotation_quaternion = (1, 0, 0, 0)
+
+    h, w = palette.shape[:2]
+    slots, areas = [], {}
+    bm = bmesh.new()
+    for obj in sorted(new["objects"], key=lambda o: o.name):
+        if obj.type != "MESH":
+            continue
+        tmp = obj.data.copy()
+        tmp.transform(world_matrix(obj))
+        if tmp.uv_layers.active is not None:
+            keep = tmp.uv_layers.active.name
+            for other in [l.name for l in tmp.uv_layers if l.name != keep]:
+                tmp.uv_layers.remove(tmp.uv_layers[other])
+            tmp.uv_layers[keep].name = "UVMap"
+        part = bmesh.new()
+        part.from_mesh(tmp)
+        uv = part.loops.layers.uv.active
+        for f in part.faces:
+            mname = (tmp.materials[f.material_index].name if tmp.materials else "colormap").split(".")[0]
+            if mname == "glass":
+                key = "glass"
+            else:
+                u = sum(l[uv].uv.x for l in f.loops) / len(f.loops)
+                v = sum(l[uv].uv.y for l in f.loops) / len(f.loops)
+                c = palette[min(h - 1, max(0, int(v % 1.0 * h))), min(w - 1, max(0, int(u % 1.0 * w)))]
+                key = "c" + "".join(f"{int(x * 15 + 0.5):x}" for x in c[:3])
+            if key not in slots:
+                slots.append(key)
+            f.material_index = slots.index(key)
+            areas[key] = areas.get(key, 0.0) + f.calc_area()
+        merged = bpy.data.meshes.new(PREFIX + "tmp_part")
+        part.to_mesh(merged)
+        part.free()
+        bm.from_mesh(merged)
+        bpy.data.meshes.remove(merged)
+        bpy.data.meshes.remove(tmp)
+    mesh = bpy.data.meshes.new(f"{PREFIX}tmp_src_{name}")
+    bm.to_mesh(mesh)
+    bm.free()
+    for obj in new["objects"]:
+        bpy.data.objects.remove(obj)
+    for c in ("meshes", "materials", "images"):
+        for block in new[c]:
+            if block.name in getattr(bpy.data, c):
+                getattr(bpy.data, c).remove(block)
+    return mesh, slots, areas
+
+
+def box_uv(bm, faces, tile, local_size=None):
+    """면이 향하는 축으로 투영해 UV 를 단다. tile 은 텍스처 한 장이 덮는 길이(m). local_size 를 주면 면마다 한 장."""
+    uv = bm.loops.layers.uv.verify()
+    for f in faces:
+        n = f.normal
+        axis = max(range(3), key=lambda i: abs(n[i]))
+        for loop in f.loops:
+            co = loop.vert.co
+            u, v = (co.x, co.y) if axis == 2 else (co.y, co.z) if axis == 0 else (co.x, co.z)
+            loop[uv].uv = (u / local_size + 0.5, v / local_size + 0.5) if local_size else (u / tile, v / tile)
+
+
+def piece_object(name, mesh, collection):
+    obj = bpy.data.objects.new(PREFIX + name, mesh)
+    collection.objects.link(obj)
+    return obj
+
+
+def kenney_original(pid, src, omats, collection):
+    mesh, slots, _ = src
+    m = mesh.copy()
+    m.name = PREFIX + "orig_" + pid
+    m.materials.clear()
+    for key in slots:
+        m.materials.append(omats["glass"] if key == "glass" else omats["colormap"])
+    return piece_object("orig_" + pid, m, collection)
+
+
+def kenney_repainted(pid, src, body, trim, mats, collection):
+    mesh, slots, areas = src
+    paint = [k for k in slots if k != "glass"]
+    main = max(paint, key=lambda k: areas[k]) if paint else None
+    role = {k: (mats["shutter"] if k == "glass" else mats[body] if k == main else mats[trim]) for k in slots}
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    bm.normal_update()
+    order = []
+    for f in bm.faces:
+        mat = role[slots[f.material_index]]
+        if mat not in order:
+            order.append(mat)
+        f.material_index = order.index(mat)
+        f.smooth = False
+        box_uv(bm, [f], mat["tile"])
+    m = bpy.data.meshes.new(PREFIX + pid)
+    bm.to_mesh(m)
+    bm.free()
+    for mat in order:
+        m.materials.append(mat)
+    return piece_object(pid, m, collection), sorted({mat.name[len(PREFIX):] for mat in order})
+
+
+# ---------------------------------------------------------------- 직접 만드는 조각
+
+
+def add_box(bm, size, center, mat_index, tile=None, local=False):
+    part = bmesh.new()
+    bmesh.ops.create_cube(part, size=1.0)
+    bmesh.ops.scale(part, vec=size, verts=part.verts)
+    bmesh.ops.translate(part, vec=Vector(center), verts=part.verts)
+    part.normal_update()
+    box_uv(part, part.faces, tile, local_size=max(size) if local else None)
+    for f in part.faces:
+        f.material_index = mat_index
+    tmp = bpy.data.meshes.new(PREFIX + "tmp_box")
+    part.to_mesh(tmp)
+    part.free()
+    bm.from_mesh(tmp)
+    bpy.data.meshes.remove(tmp)
+
+
+def finish(pid, bm, materials, collection):
+    m = bpy.data.meshes.new(PREFIX + pid)
+    bm.normal_update()
+    for f in bm.faces:
+        f.smooth = False
+    bm.to_mesh(m)
+    bm.free()
+    for mat in materials:
+        m.materials.append(mat)
+    return piece_object(pid, m, collection), sorted(mat.name[len(PREFIX):] for mat in materials)
+
+
+def build_custom(pid, mats, collection):
+    bm = bmesh.new()
+    if pid == "corner":
+        # 담 두 줄이 만나는 모서리에 서는 기둥. 담 두께(0.1)보다 굵어 모서리 틈을 덮는다
+        add_box(bm, (0.24, 0.24, WALL_ROW), (0, 0, WALL_ROW / 2), 0, mats["plaster"]["tile"])
+        return finish(pid, bm, [mats["plaster"]], collection)
+    if pid == "wall_end":
+        # 낮은 담(1.2m)의 끝: 담보다 조금 높은 돌기둥과 머릿돌
+        add_box(bm, (0.32, 0.32, 1.3), (0, 0, 0.65), 0, mats["stone"]["tile"])
+        add_box(bm, (0.4, 0.4, 0.08), (0, 0, 1.34), 0, mats["stone"]["tile"])
+        return finish(pid, bm, [mats["stone"]], collection)
+    if pid == "arch":
+        # 2m 골목을 가로지르는 돌 아치: 양쪽 담에 걸쳐 2.4m 에서 솟아 4.8m 담 꼭대기까지. 두께 0.4m, 아래는 7각
+        n = 7
+        prof = [(-1.0 + 2.0 * i / n, 2.4 + 0.75 * math.sin(math.pi * i / n)) for i in range(n + 1)]
+        top = 2 * WALL_ROW
+        verts_f, verts_b = [], []
+        for x0 in (-0.2, 0.2):
+            ring = [bm.verts.new((x0, y, z)) for y, z in prof] + [bm.verts.new((x0, 1.0, top)), bm.verts.new((x0, -1.0, top))]
+            (verts_f if x0 < 0 else verts_b).extend(ring)
+        k = len(verts_f)
+        bm.faces.new(verts_f)
+        bm.faces.new(list(reversed(verts_b)))
+        for i in range(k):
+            j = (i + 1) % k
+            bm.faces.new((verts_f[i], verts_f[j], verts_b[j], verts_b[i]))
+        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bm.normal_update()
+        box_uv(bm, bm.faces, mats["stone"]["tile"])
+        return finish(pid, bm, [mats["stone"]], collection)
+    if pid == "arcade_roof":
+        # 2m 골목 위 3.0m: 담에서 담으로 건너지른 들보 둘과 그 위 판자 지붕
+        for y in (-0.6, 0.6):
+            add_box(bm, (2.0, 0.14, 0.16), (0, y, 3.0), 0, mats["timber"]["tile"])
+        add_box(bm, (2.0, 2.0, 0.05), (0, 0, 3.105), 0, mats["timber"]["tile"])
+        return finish(pid, bm, [mats["timber"]], collection)
+    if pid == "awning":
+        # 2m 골목 위 천막: 한쪽 담(3.3m)에서 맞은쪽 담(2.9m)으로 처지며 걸린 천. 앞뒤 2m.
+        # 골목을 따라 2/3m 마다 줄로 묶어 그 사이가 처진다 (물결). 칸 끝(y = ±1)에서는 처짐이 0 이라
+        # 천막을 이어 놓아도 맞물린다. 평평한 천은 햇빛을 고르게 받아 만화 같은 단색 면이 된다 (docs/화풍.md 2.3).
+        nx, ny, scallops, sag = 6, 12, 3, 0.13
+        grid = []
+        for i in range(nx + 1):
+            x = -1.0 + 2.0 * i / nx
+            span = 3.3 - 0.4 * i / nx - 0.18 * math.sin(math.pi * i / nx)
+            hang = sag * math.sin(math.pi * i / nx) ** 0.5 if 0 < i < nx else 0.0
+            row = []
+            for j in range(ny + 1):
+                y = -1.0 + 2.0 * j / ny
+                row.append(bm.verts.new((x, y, span - hang * (1 - math.cos(2 * math.pi * scallops * j / ny)) / 2)))
+            grid.append(row)
+        for i in range(nx):
+            for j in range(ny):
+                bm.faces.new((grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1]))
+        bm.normal_update()
+        uv = bm.loops.layers.uv.verify()
+        for f in bm.faces:
+            for loop in f.loops:
+                loop[uv].uv = ((loop.vert.co.x + 1) / 2, (loop.vert.co.y + 1) / 2)
+        return finish(pid, bm, [mats["cloth"]], collection)
+    if pid in ("crate_big", "crate_small", "crate_metal"):
+        s = 0.8 if pid == "crate_small" else 1.2
+        mat = mats["rust"] if pid == "crate_metal" else mats["wood"]
+        add_box(bm, (s, s, s), (0, 0, s / 2), 0, local=True)
+        return finish(pid, bm, [mat], collection)
+    raise ValueError(pid)
+
+
+# ---------------------------------------------------------------- 겉모습 재기
+
+
+def look_camera(scene, obj):
+    deps = bpy.context.evaluated_depsgraph_get()
+    pts = [obj.matrix_world @ Vector(c) for c in obj.bound_box]
+    center = sum(pts, Vector()) / 8
+    cam = scene.camera
+    az, el = math.radians(LOOK_AZIMUTH), math.radians(LOOK_ELEVATION)
+    d = Vector((-math.sin(az) * math.cos(el), -math.cos(az) * math.cos(el), math.sin(el)))
+    cam.location = center + d * 30
+    cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
+    cam.data.type = "ORTHO"
+    cam.data.ortho_scale = LOOK_RES / LOOK_PX_PER_M
+
+
+def measure(path):
+    """docs/화풍.md 2.3: 매끈한 단색 면의 몫, 밝은 원색의 몫"""
+    img = bpy.data.images.load(path)
+    w, h = img.size
+    px = np.array(img.pixels[:], dtype=np.float64).reshape(h, w, 4)
+    bpy.data.images.remove(img)
+    mask = px[..., 3] > 0.99
+    inner = mask.copy()
+    for _ in range(2):
+        inner = inner & np.roll(inner, 1, 0) & np.roll(inner, -1, 0) & np.roll(inner, 1, 1) & np.roll(inner, -1, 1)
+    rgb = px[..., :3]
+    lum = rgb @ np.array([0.2126, 0.7152, 0.0722])
+    # 5x5 둘레의 평균과 표준편차 (적분 그림)
+    def box5(a):
+        p = np.pad(a, 2, mode="edge")
+        c = np.cumsum(np.cumsum(p, 0), 1)
+        c = np.pad(c, ((1, 0), (1, 0)))
+        return (c[5:, 5:] - c[:-5, 5:] - c[5:, :-5] + c[:-5, :-5]) / 25.0
+    mean = box5(lum)
+    std = np.sqrt(np.maximum(box5(lum * lum) - mean * mean, 0))
+    flat = (std / (mean + 0.05)) < 0.02
+    mx = rgb.max(-1)
+    mn = rgb.min(-1)
+    sat = np.where(mx > 1e-6, (mx - mn) / np.maximum(mx, 1e-6), 0)
+    vivid = (sat > 0.45) & (mx > 0.55)
+    n = int(inner.sum())
+    return {"flat": round(float(flat[inner].sum() / n), 3), "vivid": round(float(vivid[inner].sum() / n), 3), "pixels": n}
+
+
+def render_to(scene, path):
+    scene.render.filepath = path
+    with bpy.context.temp_override(scene=scene):
+        bpy.ops.render.render(write_still=True, scene=scene.name)
+
+
+def look_of(scene, obj, all_objs, tag):
+    for o in all_objs:
+        o.hide_render = o is not obj
+    look_camera(scene, obj)
+    scene.render.resolution_x = scene.render.resolution_y = LOOK_RES
+    scene.render.film_transparent = True
+    path = project_path(OUT_DIR, f"{tag}.png")
+    render_to(scene, path)
+    return measure(path)
+
+
+def tris_of(obj):
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
+
+
+def size_of(obj):
+    pts = [Vector(c) for c in obj.bound_box]
+    lo = Vector(map(min, *pts))
+    hi = Vector(map(max, *pts))
+    return [round(v, 2) for v in (hi - lo)]
+
+
+# ---------------------------------------------------------------- 사진
+
+
+LINEUP_EL = 36  # 사진 카메라의 높이 각도
+LINEUP_YAW = -24  # 조각을 돌려 놓는 각도: 넓은 면이 카메라를 보되 옆면도 조금 보이게
+LINEUP_LABEL = 1.5  # 이름을 적을 자리 (m). 두 줄짜리 이름도 들어간다
+
+
+def local_bounds(mesh, yaw):
+    """메시를 yaw 만큼 돌렸을 때의 상자. 돌려 놓고 자리를 잡는 데 쓴다."""
+    m = Matrix.Rotation(yaw, 4, "Z")
+    pts = [m @ v.co for v in mesh.vertices]
+    return Vector(map(min, *pts)), Vector(map(max, *pts))
+
+
+def lineup(scene, grid, path, hide, res_x=1800):
+    """조각들을 격자로 늘어놓고 비스듬히 위에서 한 장 찍는다.
+
+    grid: 줄마다 [(조각, 이름), ...] (빈 칸은 None). 조각은 저마다
+      - 긴 쪽이 가로로 오게 돌리고 (담이 옆날만 보이지 않게)
+      - 다시 LINEUP_YAW 만큼 비스듬히 돌려 넓은 면과 옆면이 함께 보이게
+      - 바닥에 내려놓고 칸 가운데에 맞춘다 (원점에 세운 그대로 두면 서로 겹친다)
+    줄 간격은 뒷줄 조각의 머리가 앞줄 이름을 덮지 않을 만큼 둔다.
+    hide: 이 장면의 조각 모두. 늘어놓는 것은 인스턴스라 원본은 모두 숨긴다.
+    """
+    for o in hide:
+        o.hide_render = True
+    obl = math.radians(LINEUP_YAW)
+    placed = {}
+    for row in grid:
+        for cell in row:
+            if cell is None or cell[0] in placed:
+                continue
+            obj = cell[0]
+            lo, hi = local_bounds(obj.data, 0.0)
+            yaw = obl + (math.pi / 2 if (hi.y - lo.y) > (hi.x - lo.x) + 1e-6 else 0.0)
+            placed[obj] = (yaw, *local_bounds(obj.data, yaw))
+    cell_w = max(hi.x - lo.x for _, lo, hi in placed.values()) + 0.9
+    el = math.radians(LINEUP_EL)
+    # 화면 위아래는 y*sin(el) + z*cos(el) 로 쌓인다. 앞줄 이름이 뒷줄 조각의 머리에 덮이지 않으려면
+    # 줄 간격 > 그 줄 조각의 키*cot(el) + 앞뒤 줄 깊이의 반씩 + 이름 자리. 줄마다 따로 잰다
+    def span(row, i):
+        vals = [(hi[i] - lo[i]) for cell in row if cell is not None for _, lo, hi in [placed[cell[0]]]]
+        return max(vals)
+
+    depths = [span(r, 1) for r in grid]
+    tops = [span(r, 2) for r in grid]
+    ys = [0.0]
+    for r in range(1, len(grid)):
+        gap = tops[r] * math.cos(el) / math.sin(el) + (depths[r - 1] + depths[r]) / 2 + LINEUP_LABEL + 0.35
+        ys.append(ys[-1] - gap)
+    cols = max(len(r) for r in grid)
+    rows = len(grid)
+
+    coll = bpy.data.collections.new(PREFIX + "lineup_" + os.path.basename(path).split(".")[0])
+    scene.collection.children.link(coll)
+    label_mat, _, lb = principled("label")
+    lb.inputs["Base Color"].default_value = (0.05, 0.05, 0.05, 1)
+    made = []
+    for r, row in enumerate(grid):
+        for c, cell in enumerate(row):
+            if cell is None:
+                continue
+            obj, label = cell
+            yaw, lo, hi = placed[obj]
+            cx, cy = c * cell_w, ys[r]
+            inst = bpy.data.objects.new(PREFIX + "inst_" + obj.name, obj.data)
+            inst.rotation_euler = (0, 0, yaw)
+            inst.location = (cx - (lo.x + hi.x) / 2, cy - (lo.y + hi.y) / 2, -lo.z)
+            coll.objects.link(inst)
+            made.append(inst)
+            curve = bpy.data.curves.new(PREFIX + "label_" + obj.name, "FONT")
+            curve.body = label
+            curve.size = 0.3
+            curve.align_x = "CENTER"
+            curve.align_y = "TOP"
+            curve.materials.append(label_mat)
+            t = bpy.data.objects.new(PREFIX + "label_" + obj.name, curve)
+            t.location = (cx, cy - depths[r] / 2 - 0.45, 0.01)
+            coll.objects.link(t)
+            made.append(t)
+    # 바닥판 (밝은 회색)
+    ground_mat, _, gb = principled("ground")
+    gb.inputs["Base Color"].default_value = (0.62, 0.62, 0.6, 1)
+    gm = bpy.data.meshes.new(PREFIX + "ground")
+    bm = bmesh.new()
+    back = ys[0] + depths[0] / 2 + 1.5
+    front = ys[-1] - depths[-1] / 2 - LINEUP_LABEL - 0.8
+    add_box(bm, (cols * cell_w + 2, back - front, 0.02), ((cols - 1) * cell_w / 2, (back + front) / 2, -0.02), 0, 1.0)
+    bm.to_mesh(gm)
+    bm.free()
+    gm.materials.append(ground_mat)
+    g = bpy.data.objects.new(PREFIX + "ground_" + coll.name, gm)
+    coll.objects.link(g)
+    made.append(g)
+
+    # 화면의 위아래는 y*sin(el) + z*cos(el) 로 쌓인다. 맨 뒷줄 머리부터 맨 앞줄 이름까지가 담겨야 한다
+    sky = depths[0] / 2 * math.sin(el) + tops[0] * math.cos(el)
+    floorline = (ys[-1] - depths[-1] / 2 - LINEUP_LABEL) * math.sin(el)
+    width = cols * cell_w + 1.6
+    height = sky - floorline + 0.6
+    cam = scene.camera
+    cam.data.type = "ORTHO"
+    cam.data.sensor_fit = "HORIZONTAL"
+    cam.data.ortho_scale = width
+    center = Vector(((cols - 1) * cell_w / 2, (sky + floorline) / 2 / math.sin(el), 0.0))
+    d = Vector((0, -math.cos(el), math.sin(el)))
+    cam.location = center + d * 80
+    cam.rotation_euler = (-d).to_track_quat("-Z", "Y").to_euler()
+    scene.render.resolution_x = res_x
+    scene.render.resolution_y = int(round(res_x * height / width))
+    scene.render.film_transparent = False
+    render_to(scene, path)
+    for o in made:
+        bpy.data.objects.remove(o)
+    bpy.data.collections.remove(coll)
+
+
+# ---------------------------------------------------------------- 조립
+
+
+def build():
+    clear_previous()
+    scene = make_scene()
+    cam = bpy.data.objects.new(PREFIX + "camera", bpy.data.cameras.new(PREFIX + "camera"))
+    scene.collection.objects.link(cam)
+    scene.camera = cam
+    window = bpy.context.window
+    if window is not None:
+        window.scene = scene
+    os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(DOC_DIR, exist_ok=True)
+
+    palette = colormap_pixels()
+    omats = make_original_materials()
+    mats = None if ORIGINALS_ONLY else make_materials()
+    root = bpy.data.collections.new(PREFIX + "pieces")
+    scene.collection.children.link(root)
+    originals_coll = bpy.data.collections.new(PREFIX + "originals")
+    scene.collection.children.link(originals_coll)
+
+    sources = {}
+    records = {}
+    originals = {}
+    repainted = {}
+    for pid, kfile, label, body, trim, close in KENNEY:
+        if kfile not in sources:
+            sources[kfile] = import_kenney(kfile, close, palette, scene)
+        if kfile not in originals:
+            originals[kfile] = kenney_original(kfile, sources[kfile], omats, originals_coll)
+        rec = {"name": label, "source": f"Kenney {kfile}", "kenney": kfile}
+        if not ORIGINALS_ONLY:
+            coll = bpy.data.collections.new(PREFIX + "piece_" + pid)
+            root.children.link(coll)
+            obj, used = kenney_repainted(pid, sources[kfile], body, trim, mats, coll)
+            repainted[pid] = obj
+            rec.update({"tris": tris_of(obj), "size": size_of(obj), "materials": used})
+        records[pid] = rec
+    if not ORIGINALS_ONLY:
+        for pid, label in CUSTOM:
+            coll = bpy.data.collections.new(PREFIX + "piece_" + pid)
+            root.children.link(coll)
+            obj, used = build_custom(pid, mats, coll)
+            repainted[pid] = obj
+            records[pid] = {"name": label, "source": "직접", "tris": tris_of(obj), "size": size_of(obj), "materials": used}
+
+    every = list(originals.values()) + list(repainted.values())
+    orig_look = {kfile: look_of(scene, obj, every, "원래_" + kfile) for kfile, obj in originals.items()}
+    for pid, rec in records.items():
+        if "kenney" in rec:
+            rec["original"] = {**orig_look[rec["kenney"]], "tris": tris_of(originals[rec["kenney"]])}
+        if pid in repainted:
+            rec["look"] = look_of(scene, repainted[pid], every, pid)
+
+    if not ORIGINALS_ONLY:
+        # 나란히: Kenney 파일 하나가 한 줄. 왼쪽이 원래 조각, 오른쪽이 그 파일로 다시 칠한 조각들
+        grid = []
+        for kfile, obj in originals.items():
+            mine = [(repainted[k[0]], k[0]) for k in KENNEY if k[1] == kfile]
+            for i in range(0, len(mine), 2):  # 한 파일에서 여럿을 칠했으면 두 개씩 줄을 나눈다
+                head = (obj, f"{kfile}\n(Kenney 원래)") if i == 0 else None
+                row = [head] + mine[i:i + 2]
+                grid.append(row + [None] * (3 - len(row)))
+        lineup(scene, grid, project_path(DOC_DIR, "나란히.png"), hide=every, res_x=1200)
+        # 늘어놓은: 다시 칠한 조각과 직접 만든 조각 모두
+        pieces = [(repainted[pid], pid) for pid in records if pid in repainted]
+        cols = 5
+        grid = [pieces[i:i + cols] for i in range(0, len(pieces), cols)]
+        grid[-1] += [None] * (cols - len(grid[-1]))
+        lineup(scene, grid, project_path(DOC_DIR, "늘어놓은.png"), hide=every, res_x=1800)
+
+    for mesh in [m for m in bpy.data.meshes if m.name.startswith(PREFIX + "tmp_")]:
+        bpy.data.meshes.remove(mesh)
+    for o in every:
+        o.hide_render = False
+
+    result = {
+        "note": "blender/kit_byeotgol.py 가 만든다. look 은 다시 칠한(또는 직접 만든) 조각, original 은 Kenney 원래 조각의 겉모습 숫자 (docs/화풍.md 2.3).",
+        "measure": {"resolution": LOOK_RES, "px_per_m": LOOK_PX_PER_M, "azimuth": LOOK_AZIMUTH, "elevation": LOOK_ELEVATION},
+        "originalsOnly": ORIGINALS_ONLY,
+        "pieces": records,
+        "renders": os.path.relpath(OUT_DIR, ROOT),
+    }
+    with open(project_path(DOC_DIR, "조각.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=1)
+    if not ORIGINALS_ONLY:
+        bpy.data.libraries.write(BLEND_OUT, {scene}, path_remap="RELATIVE_ALL", compress=True)
+    return result
+
+
+if __name__ == "__main__":
+    out = build()
+    print("KIT_RESULT:", json.dumps({k: {kk: v.get(kk) for kk in ("tris", "look", "original")} for k, v in out["pieces"].items()}, ensure_ascii=False))

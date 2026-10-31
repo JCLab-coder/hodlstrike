@@ -9,6 +9,7 @@
     "spray": "node spray.mjs",
     "art": "node art.mjs",
     "mapplan": "node mapplan.mjs",
+    "kit": "node kit.mjs",
     "viewmodels": "node viewmodels.mjs",
     "actions": "node actions.mjs",
     "sway": "node sway.mjs",

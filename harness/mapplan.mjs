@@ -360,6 +360,24 @@ for (const lm of plan.landmarks ?? []) {
   must(`덩어리 ${lm.name}: 배치의 덩어리 칸`, ok, ok ? "같음" : "배치에서 길인 칸이 있다");
 }
 
+// 바닥 재질 구역은 길 위에, 건물 높이 구역은 덩어리 위에. 쓰는 재질은 materials.kinds 에 있어야 한다
+const cellsAll = ([x0, y0, x1, y1], f) => {
+  for (let y = y0 + 1; y < y1; y += plan.module) for (let x = x0 + 1; x < x1; x += plan.module) if (!f(x, y)) return false;
+  return true;
+};
+const kinds = Object.keys(plan.materials?.kinds ?? {});
+must(`바닥 기본 재질 ${plan.materials?.default?.floor}: 재질 표에 있다`, kinds.includes(plan.materials?.default?.floor), kinds.join(", "));
+for (const fl of plan.floors ?? []) {
+  // 구역 안의 이름 붙인 덩어리(가게, 우물집 같은 작은 건물)는 괜찮다
+  const inLandmark = (x, y) => (plan.landmarks ?? []).some((lm) => x > lm.rect[0] && x < lm.rect[2] && y > lm.rect[1] && y < lm.rect[3]);
+  const ok = cellsAll(fl.rect, (x, y) => !inBlock(x, y) || inLandmark(x, y)) && kinds.includes(fl.material);
+  must(`바닥 ${fl.name}: 길 위(작은 건물은 괜찮음), 재질 표에 있음`, ok, ok ? fl.material : "덩어리에 걸치거나 재질 표에 없음");
+}
+for (const ht of plan.heights ?? []) {
+  const ok = cellsAll(ht.rect, inBlock) && Number.isInteger(ht.rows) && ht.rows >= 1;
+  must(`높이 ${ht.name}: 덩어리 위`, ok, ok ? `${ht.rows}줄` : "길에 걸치거나 줄 수가 이상함");
+}
+
 // 시작 자리는 팀마다 다섯, 시작 영역 안, 서로 몸이 겹치지 않음
 for (const team of ["attack", "defend"]) {
   const spots = teamSpawns(team);
@@ -724,7 +742,7 @@ function drawSvg() {
   const Y = (y) => (P + (H - y) * S).toFixed(1);
   const out = [];
   const width = W * S + 2 * P + PANEL;
-  const shown = rows.filter(([label]) => !/^(담이|덩어리 |지붕 |.*자리 다섯)/.test(label)).length;
+  const shown = rows.filter(([label]) => !/^(담이|덩어리 |지붕 |바닥 |높이 |.*자리 다섯)/.test(label)).length;
   const height = Math.ceil(Math.max(H * S + 2 * P, P + 4 + 17 * 13 + 14 + shown * 15.5 + 20));
   out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" font-family="Apple SD Gothic Neo, Noto Sans KR, sans-serif" font-size="12">`);
   out.push(`<rect width="100%" height="100%" fill="#f7f3ea"/>`);
@@ -862,7 +880,7 @@ function drawSvg() {
   key("url(#roof)", "지붕 덮인 길", "box");
   py += 8;
   for (const [label, value, target, result] of rows) {
-    if (/^(담이|덩어리 |지붕 |.*자리 다섯)/.test(label)) continue;
+    if (/^(담이|덩어리 |지붕 |바닥 |높이 |.*자리 다섯)/.test(label)) continue;
     const bad = result !== "통과";
     out.push(`<text x="${px}" y="${py}" font-size="11.5" fill="${bad ? "#c0392b" : "#3b2f20"}">${esc(label)}</text>`);
     out.push(`<text x="${px + PANEL - 30}" y="${py}" font-size="11.5" text-anchor="end" fill="${bad ? "#c0392b" : "#3b2f20"}" font-weight="700">${esc(value)} <tspan font-weight="400" fill="#8a7d66">(${esc(target)})</tspan></text>`);
