@@ -66,7 +66,9 @@ OUT_DIR = project_path("harness-output", "kit-" + time.strftime("%Y-%m-%dT%H-%M-
 
 PREFIX = "kb_"
 SCENE_NAME = "kit_byeotgol"
-WALL_ROW = 2.4  # 담 한 줄의 높이 (Kenney 벽 조각)
+WALL_ROW = 3.0  # 담 한 줄 = 한 층의 높이 (m). docs/맵.md 3.6: 중동 마을 안뜰집 두세 층을 한 층 3m 로 본다
+KIT_ROW = 2.4  # Kenney 벽 조각이 원래 가진 높이
+KEEP_BELOW = 2.1  # 이 높이 아래는 그대로 두고 그 위만 늘인다 (문과 창 구멍의 크기를 지키려고)
 
 # 재질: (Poly Haven 텍스처 id, 한 장이 덮는 길이 m, 색 곱하기)
 # 한 장이 덮는 길이는 2m 칸의 약수로 둬서 조각을 이어 놓아도 이음매에서 무늬가 끊기지 않는다.
@@ -403,6 +405,13 @@ def kenney_repainted(pid, src, body, trim, mats, collection):
     mesh, slots, _ = src
     bm = bmesh.new()
     bm.from_mesh(mesh)
+    # 한 층을 KIT_ROW(2.4m) 에서 WALL_ROW(3.0m) 로 늘인다. 문과 창 구멍은 그대로 두려고
+    # KEEP_BELOW 아래는 손대지 않고 그 위(민무늬 담)만 늘인다
+    if abs(max(v.co.z for v in bm.verts) - KIT_ROW) < 1e-3 and WALL_ROW != KIT_ROW:
+        k = (WALL_ROW - KEEP_BELOW) / (KIT_ROW - KEEP_BELOW)
+        for v in bm.verts:
+            if v.co.z > KEEP_BELOW:
+                v.co.z = KEEP_BELOW + (v.co.z - KEEP_BELOW) * k
     bm.normal_update()
     lo = [min(v.co[i] for v in bm.verts) for i in range(3)]
     hi = [max(v.co[i] for v in bm.verts) for i in range(3)]

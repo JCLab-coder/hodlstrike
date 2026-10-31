@@ -39,7 +39,7 @@ const TURN_DEG = 30; // 갈래 구간에서 이보다 크게 방향이 바뀌면
 const WIDTH_CAP = 12; // 길 폭은 이보다 넓으면 이 값으로 친다 (마당)
 const PEEK_RANGE = 6; // 병목 앞 이 거리 안에서 지점 안을 엿보는 정도를 잰다
 const PEEK_NEAR = 1; // 문턱에서는 어느 문이든 안이 다 보이므로 병목 앞 이 거리부터 잰다
-const CLUSTER_END = 6; // 양 끝이 각각 이만큼 안에 있는 직선은 한 갈래 (m)
+const CLUSTER_END = 12; // 양 끝이 각각 이만큼 안에 있는 직선은 한 갈래 (m)
 const HEAD_PX = (d) => (1080 * (0.28 / (2 * d * Math.tan(((VIEW.fov / 2) * Math.PI) / 180)))); // 맨눈 머리 픽셀
 
 // ------------------------------------------------------------ 목표 표 읽기
@@ -63,12 +63,13 @@ function readTargets(md, name) {
 const md = readFileSync(DOC, "utf8");
 const T = {
   ...readTargets(md, "도착 시간 목표"), ...readTargets(md, "시야 목표"), ...readTargets(md, "병목과 지점 목표"),
-  ...readTargets(md, "갈래 성격 목표"), ...readTargets(md, "지점 성격 목표"),
+  ...readTargets(md, "갈래 성격 목표"), ...readTargets(md, "지점 성격 목표"), ...readTargets(md, "크기 목표"),
 };
 const need = ["defend_site", "attack_site", "attack_lane", "site_gap", "attack_site_diff", "mid", "mid_gap", "defend_rotate",
   "longest_line", "spot_sight", "sniper_range", "sniper_lines", "spawn_sight", "choke_width", "site_area",
   "open_sight", "open_width", "open_turns", "open_roof", "tight_sight", "tight_width", "tight_turns", "tight_roof",
-  "wide_area", "wide_cover", "tight_area", "tight_cover", "tight_entry", "tight_peek"];
+  "wide_area", "wide_cover", "tight_area", "tight_cover", "tight_entry", "tight_peek",
+  "map_side", "walk_area", "mid_area", "wall_height", "tall_height", "tight_canyon"];
 for (const k of need) if (!T[k]) throw new Error(`docs/맵.md 의 목표 표에 '${k}' 줄이 없다`);
 
 // ------------------------------------------------------------ 배치에서 담 뽑기
@@ -345,6 +346,8 @@ const sec = (d) => d / speed;
 const teamSpawns = (team) => plan.spawns.filter((s) => s.team === team).map((s) => s.at);
 const area = (id) => plan.areas.find((a) => a.id === id);
 const rectCenter = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2];
+// 그 자리의 덩어리가 몇 층인지 (heights 구역 밖은 wallRows)
+const rowsAt = (x, y) => (plan.heights ?? []).find((h) => x > h.rect[0] && x < h.rect[2] && y > h.rect[1] && y < h.rect[3])?.rows ?? (plan.wallRows ?? 2);
 
 // 담이 배치와 같은지
 const derived = wallsFromLayout(plan);
@@ -558,19 +561,32 @@ for (const lr of laneRoutes) {
   };
   const turns = countTurns(path, (p) => inRect(p, spawnRect) || inRect(p, lr.site.rect) || beyond(p));
   let width = 0;
+  let sideH = 0;
+  let sideN = 0;
   let sightMax = 0;
+  let sightAt = null;
   let roof = 0;
   seg.forEach(([x, y, dx, dy], i) => {
-    width += Math.min(WIDTH_CAP, ray(x, y, -dy, dx, WIDTH_CAP) + ray(x, y, dy, -dx, WIDTH_CAP));
+    const left = ray(x, y, -dy, dx, WIDTH_CAP);
+    const right = ray(x, y, dy, -dx, WIDTH_CAP);
+    width += Math.min(WIDTH_CAP, left + right);
+    for (const [d, s2] of [[left, 1], [right, -1]]) {
+      if (d >= WIDTH_CAP) continue; // 마당이라 담이 없다
+      const bx = x + -dy * s2 * (d + 0.3);
+      const by = y + dx * s2 * (d + 0.3);
+      sideH += rowsAt(bx, by) * (plan.rowHeight ?? 2.4);
+      sideN++;
+    }
     if (roofs.some((rf) => inRect([x, y], rf.rect))) roof += 0.5;
     if (i % 2 === 0) {
       for (let a = 0; a < 360; a += 1) {
         const r = (a * Math.PI) / 180;
-        sightMax = Math.max(sightMax, ray(x, y, Math.cos(r), Math.sin(r)));
+        const d = ray(x, y, Math.cos(r), Math.sin(r));
+        if (d > sightMax) { sightMax = d; sightAt = [x, y, x + Math.cos(r) * d, y + Math.sin(r) * d]; }
       }
     }
   });
-  laneStats.push({ ...lr, path, seg, chokeAt, turns, width: seg.length ? width / seg.length : 0, sight: sightMax, roof, length: seg.length * 0.5 });
+  laneStats.push({ ...lr, path, seg, chokeAt, turns, width: seg.length ? width / seg.length : 0, sight: sightMax, sightAt, sideH: sideN ? sideH / sideN : NaN, roof, length: seg.length * 0.5 });
 }
 const charName = { open: "트인 갈래", tight: "좁은 갈래" };
 for (const kind of ["open", "tight"]) {
@@ -584,6 +600,27 @@ for (const kind of ["open", "tight"]) {
     check(`${who}: 지붕 덮인 길이`, l.roof, T[`${kind}_roof`], "m", 0);
   }
 }
+// ------------------------------------------------------------ 크기 (docs/맵.md 3.6)
+
+{
+  const rowH = plan.rowHeight ?? 2.4;
+  const wallH = (plan.wallRows ?? 2) * rowH;
+  const tallH = Math.max(wallH, ...(plan.heights ?? []).map((h) => h.rows * rowH));
+  let free = 0;
+  for (let k = 0; k < walkBlocked.length; k++) if (!walkBlocked[k]) free++;
+  const walkArea = free * WALK_CELL * WALK_CELL;
+  const midArea = cellsIn(mid.rect).length * WALK_CELL * WALK_CELL;
+  check("맵 테두리의 짧은 변", Math.min(W, H), T.map_side, "m", 0);
+  check("몸이 설 수 있는 바닥 전체", walkArea, T.walk_area, "m²", 0);
+  check(`가운데 ${mid.name}: 넓이`, midArea, T.mid_area, "m²", 0);
+  check("담 높이", wallH, T.wall_height, "m", 1);
+  check("가장 높은 건물", tallH, T.tall_height, "m", 1);
+  const tight = laneStats.filter((l) => l.ch.character === "tight");
+  const tightW = tight.length ? tight.reduce((a, l) => a + l.width, 0) / tight.length : NaN;
+  const tightH = tight.length ? tight.reduce((a, l) => a + l.sideH, 0) / tight.length : NaN;
+  check("좁은 갈래의 담 높이 / 길 폭", tightH / tightW, T.tight_canyon, "", 2);
+}
+
 const siteName = { wide: "넓은 지점", tight: "좁은 지점" };
 for (const kind of ["wide", "tight"]) {
   const sites = plan.sites.filter((s) => s.character === kind);
@@ -705,7 +742,7 @@ check("두 시작 영역 사이에 보이는 짝", spawnLines, T.spawn_sight, "�
 console.log(`평면도 검사: ${plan.name} (${MAP_FILE.replace(ROOT, "")}), 달리기 ${speed}m/s, 눈 높이 ${EYE}m`);
 console.log(table(["항목", "잰 값", "목표 (docs/맵.md)", "결과"], rows));
 console.log(`\n참고: 맨눈 머리 크기 ${T.sniper_range.min}m ${HEAD_PX(T.sniper_range.min).toFixed(1)}px, 가장 긴 직선 ${longest.len.toFixed(1)}m 에서 ${HEAD_PX(longest.len).toFixed(1)}px`);
-console.log("\n갈래마다: " + laneStats.map((l) => `${l.site.name} ${l.ch.lane}(${l.ch.character ?? "-"}) 시야 ${l.sight.toFixed(1)}m, 폭 ${l.width.toFixed(1)}m, 꺾임 ${l.turns}, 지붕 ${l.roof.toFixed(0)}m, 구간 ${l.length.toFixed(0)}m`).join(" / "));
+console.log("\n갈래마다: " + laneStats.map((l) => `${l.site.name} ${l.ch.lane}(${l.ch.character ?? "-"}) 시야 ${l.sight.toFixed(1)}m, 폭 ${l.width.toFixed(1)}m, 꺾임 ${l.turns}, 지붕 ${l.roof.toFixed(0)}m, 구간 ${l.length.toFixed(0)}m, 가장 긴 시야 ${l.sightAt ? `(${l.sightAt.map((v) => v.toFixed(0)).join(", ")})` : "-"}`).join(" / "));
 const xy = ([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`;
 console.log("저격 직선: " + clusters.map((c) => `${c.len.toFixed(1)}m ${xy(c.p)}-${xy(c.q)}`).join(", "));
 console.log("주요 자리마다 가장 긴 시야: " + spotRows.map(([n, d]) => `${n} ${d.toFixed(1)}m`).join(", "));

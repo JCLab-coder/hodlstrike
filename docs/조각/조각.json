@@ -17,7 +17,7 @@
    "size": [
     0.1,
     2.0,
-    2.4
+    3.0
    ],
    "materials": [
     "plaster"
@@ -36,14 +36,14 @@
     "tris": 10
    },
    "look": {
-    "flat": 0.146,
-    "vivid": 0.016,
-    "pixels": 18117,
+    "flat": 0.156,
+    "vivid": 0.014,
+    "pixels": 22646,
     "sun": {
      "hue": 30.2,
-     "sat": 0.405,
-     "val": 0.77,
-     "pixels": 17389
+     "sat": 0.406,
+     "val": 0.771,
+     "pixels": 21733
     }
    }
   },
@@ -55,7 +55,7 @@
    "size": [
     0.1,
     2.0,
-    2.4
+    3.0
    ],
    "materials": [
     "stone"
@@ -76,12 +76,12 @@
    "look": {
     "flat": 0.002,
     "vivid": 0.0,
-    "pixels": 18117,
+    "pixels": 22646,
     "sun": {
-     "hue": 32.7,
-     "sat": 0.191,
-     "val": 0.758,
-     "pixels": 17389
+     "hue": 32.9,
+     "sat": 0.193,
+     "val": 0.767,
+     "pixels": 21733
     }
    }
   },
@@ -131,7 +131,7 @@
    "size": [
     0.2,
     2.0,
-    2.4
+    3.0
    ],
    "materials": [
     "plaster",
@@ -151,14 +151,14 @@
     "tris": 64
    },
    "look": {
-    "flat": 0.088,
+    "flat": 0.114,
     "vivid": 0.009,
-    "pixels": 12413,
+    "pixels": 16942,
     "sun": {
-     "hue": 30.1,
-     "sat": 0.402,
-     "val": 0.763,
-     "pixels": 9150
+     "hue": 30.2,
+     "sat": 0.404,
+     "val": 0.767,
+     "pixels": 13418
     }
    }
   },
@@ -208,7 +208,7 @@
    "size": [
     0.2,
     2.0,
-    2.4
+    3.0
    ],
    "materials": [
     "plaster",
@@ -229,14 +229,14 @@
     "tris": 98
    },
    "look": {
-    "flat": 0.115,
-    "vivid": 0.012,
-    "pixels": 18117,
+    "flat": 0.134,
+    "vivid": 0.011,
+    "pixels": 22646,
     "sun": {
-     "hue": 29.5,
-     "sat": 0.388,
-     "val": 0.673,
-     "pixels": 16224
+     "hue": 29.7,
+     "sat": 0.392,
+     "val": 0.694,
+     "pixels": 20568
     }
    }
   },
@@ -248,7 +248,7 @@
    "size": [
     0.2,
     2.0,
-    2.4
+    3.0
    ],
    "materials": [
     "plaster",
@@ -268,14 +268,14 @@
     "tris": 164
    },
    "look": {
-    "flat": 0.081,
-    "vivid": 0.01,
-    "pixels": 12686,
+    "flat": 0.112,
+    "vivid": 0.009,
+    "pixels": 17212,
     "sun": {
      "hue": 30.2,
-     "sat": 0.402,
-     "val": 0.769,
-     "pixels": 9538
+     "sat": 0.404,
+     "val": 0.771,
+     "pixels": 13769
     }
    }
   },
@@ -476,21 +476,21 @@
    "size": [
     0.24,
     0.24,
-    2.4
+    3.0
    ],
    "materials": [
     "plaster"
    ],
    "role": "담",
    "look": {
-    "flat": 0.218,
-    "vivid": 0.012,
-    "pixels": 4103,
+    "flat": 0.216,
+    "vivid": 0.011,
+    "pixels": 5117,
     "sun": {
-     "hue": 30.1,
-     "sat": 0.407,
+     "hue": 30.2,
+     "sat": 0.408,
      "val": 0.769,
-     "pixels": 1552
+     "pixels": 1920
     }
    }
   },
@@ -526,21 +526,21 @@
    "size": [
     0.4,
     2.0,
-    2.4
+    3.6
    ],
    "materials": [
     "stone"
    ],
    "role": "담",
    "look": {
-    "flat": 0.008,
+    "flat": 0.006,
     "vivid": 0.0,
-    "pixels": 20745,
+    "pixels": 31837,
     "sun": {
      "hue": 32.6,
-     "sat": 0.191,
-     "val": 0.743,
-     "pixels": 15633
+     "sat": 0.192,
+     "val": 0.742,
+     "pixels": 24319
     }
    }
   },
@@ -670,5 +670,5 @@
    }
   }
  },
- "renders": "harness-output/kit-2026-10-31T23-08-01"
+ "renders": "harness-output/kit-2026-10-31T23-49-41"
 }
