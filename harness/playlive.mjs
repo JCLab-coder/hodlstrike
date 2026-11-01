@@ -226,9 +226,27 @@ function grayFrames(frameDir, count) {
   const n = SMALL[0] * SMALL[1];
   return Array.from({ length: Math.min(count, r.stdout.length / n) }, (_, i) => r.stdout.subarray(i * n, (i + 1) * n));
 }
+// 두 장의 차이 (픽셀 밝기 차이의 평균). 화면이 멈추지 않았는지 보는 데 쓴다
 const diff = (a, b) => {
   let s = 0;
   for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]);
+  return s / a.length;
+};
+// 튐 지수가 쓰는 차이: 장마다 평균 밝기를 뺀 뒤 잰다. 평균을 빼는 까닭은 화면 전체가 한꺼번에 밝아지거나 어두워지는 것
+// (수류탄 폭발 섬광, 섬광탄, 맞았을 때 붉은 화면)은 '튀는 것' 이 아니라 게임이 그리려는 것이기 때문이다. 손과 총이 튀면
+// 화면의 일부만 바뀌므로 평균을 빼도 그대로 남는다. (2026-11-01: 고르지 않은 주기 판에서 50ms 멈춤 뒤 장 하나에 폭발
+// 섬광이 통째로 들어 튐 지수 14.63 이 나왔다. 볕골의 공격 시작 자리는 담에 둘려 있어 던진 수류탄이 코앞에서 터진다)
+const localDiff = (a, b) => {
+  let ma = 0;
+  let mb = 0;
+  for (let i = 0; i < a.length; i++) {
+    ma += a[i];
+    mb += b[i];
+  }
+  ma /= a.length;
+  mb /= b.length;
+  let s = 0;
+  for (let i = 0; i < a.length; i++) s += Math.abs(a[i] - ma - (b[i] - mb));
   return s / a.length;
 };
 export function popIndex(g) {
@@ -236,13 +254,13 @@ export function popIndex(g) {
     let best = 0;
     for (let k = 1; k <= 3; k++) {
       if (i - k < 0 || i + k >= g.length) continue;
-      best = Math.max(best, Math.min(diff(g[i], g[i - k]), diff(g[i], g[i + k])) - diff(g[i - k], g[i + k]));
+      best = Math.max(best, Math.min(localDiff(g[i], g[i - k]), localDiff(g[i], g[i + k])) - localDiff(g[i - k], g[i + k]));
     }
     return best;
   });
 }
 
-function makeVideo(frameDir, times, out) {
+export function makeVideo(frameDir, times, out) {
   // 받은 장의 실제 시각 간격을 그대로 둔 영상
   const list = times.map((t, i) => `file '${join(frameDir, String(i + 1).padStart(5, "0") + ".jpg")}'\nduration ${Math.max(0.001, (times[i + 1] ?? t + 0.016) - t).toFixed(4)}`).join("\n");
   writeFileSync(join(frameDir, "..", "장목록.txt"), list + `\nfile '${join(frameDir, String(times.length).padStart(5, "0") + ".jpg")}'\n`);
@@ -330,7 +348,9 @@ async function runOnce(browser, page, url, mode, dir) {
   const maxPop = Math.max(...pop);
   // 화면이 멈추지 않았는지: 구간마다 그 구간 첫 장과 가장 많이 달라진 장의 차이 (튐 지수가 0 인 것이 '고르게 움직여서' 인지
   // '멈춰서' 인지 가른다. 2026-10-11 고르지 않은 주기 판이 시작 안내에 멈춘 채 튐 지수 0 으로 통과할 뻔했다)
-  const alive = segs.map((s) => {
+  // '(시작 전)' 은 마우스를 잠그기 전이라 게임이 시작 안내를 띄운 채 멈춰 있는 것이 맞다. 그래서 이 구간만 뺀다
+  // (시작 안내에 멈춘 채 끝나는 판은 마우스 잠금 확인과 나머지 구간이 잡는다. 2026-11-01)
+  const alive = segs.filter((s) => s !== "(시작 전)").map((s) => {
     const idx = frames.filter((f) => f.seg === s).map((f) => f.i - 1);
     return { seg: s, change: idx.length ? Math.max(...idx.map((i) => diff(g[i], g[idx[0]]))) : 0 };
   });

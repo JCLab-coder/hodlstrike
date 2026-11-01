@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 
 import { build, serveStatic } from "./playlive.mjs";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 export const LONG_MS = 50; // 처음 쓰는 동안 이보다 오래 걸린 장이 없어야 한다
 
@@ -87,33 +88,33 @@ async function diagRun(url, id, throttle = THROTTLE) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${watchPage})()` });
   if (throttle > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: throttle });
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   const d = DIAG[id];
-  await page.evaluate(({ d }) => {
+  await page.evaluate(({ d, place, wallY, x0 }) => {
     const h = window.__harness;
     h.pause();
     h.setShooting(false);
     h.resetTargets();
-    // perf.mjs 와 같은 장면: 군인 다섯을 남쪽 담 앞에, 플레이어는 북쪽에서 가운데 군인을 본다 (칼은 가까이)
+    // perf.mjs 와 같은 장면: 군인 다섯을 가운데 마당 남쪽 담 앞에, 플레이어는 북쪽에서 가운데 군인을 본다 (칼은 가까이)
     ["target_01", "target_02", "target_03", "target_04", "target_05"].forEach((tid, k) => {
-      h.moveTarget(tid, { x: 3 + k, y: 1.4, yaw: 0 });
+      h.moveTarget(tid, { x: x0 + k, y: wallY + 1.35, yaw: 0 });
       h.setTargetHp(tid, 1e9);
     });
-    h.placePlayer({ x: 5, y: d.near ? 2.3 : 4.6, yaw: 180, pitch: 0 });
+    h.placePlayer(place);
     h.step(90);
     for (let k = 0; k < (d.holes ?? 0); k++) {
       h.setAmmo(30);
-      h.aimAt([2.2 + (k % 15) * 0.4, 0.05, 1.95 + Math.floor(k / 15) * 0.09]);
+      h.aimAt([x0 - 0.8 + (k % 15) * 0.4, wallY, 1.95 + Math.floor(k / 15) * 0.09]);
       h.shoot();
       h.step(8);
     }
     if (d.holes) h.step(60);
-    h.aimAt([5, 1.4, 1.35]);
+    h.aimAt([place.x, wallY + 1.35, 1.35]);
     h.step(1);
     h.resume();
-  }, { d });
+  }, { d, place: yard(5, d.near ? 2.3 : 4.6, { yaw: 180, pitch: 0 }), wallY: 36.05, x0: 50 }); // 가운데 마당 (첫 블록 5, 2.3 / 5, 4.6)
   await sleep(1500); // 불러온 뒤 가라앉게
   const texBefore = await page.evaluate(() => window.__harness.textures?.() ?? []);
   const watching = await page.evaluate(() => typeof window.__harness.watchFirsts === "function" && window.__harness.watchFirsts(true));

@@ -13,6 +13,7 @@
 
 import { VIEW } from "../client/src/config.js";
 import { VIEWPORT } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 // 쏘는 동안 화면 한 장(60Hz) 사이 움직임의 상한 (docs/화풍.md 3.1, docs/하네스.md '만들다 생긴 문제').
 // 2026-10-10 '총을 쏠 때 갑자기 너무 튄다' 를 재서 정했다. 고치기 전 값은 이 상한을 넘었다 (괄호).
@@ -49,7 +50,7 @@ export const REFERENCE = [
 // 한 장면을 sub 장/틱으로 잰다. sway: 흔들림을 켜는지
 export async function measure(page, scene, sub, sway, viewKick = true) {
   return page.evaluate(
-    ({ scene, sub, sway, viewKick, planSrc }) => {
+    ({ scene, sub, sway, viewKick, planSrc, place }) => {
       const h = window.__harness;
       const plan = new Function("i", `return (${planSrc})(i)`);
       h.setShooting(false);
@@ -60,7 +61,7 @@ export async function measure(page, scene, sub, sway, viewKick = true) {
       // 한 발마다 화면 튐(2026-10-11, 저자가 정한 0.4~1.8°)은 한 틱에 가장 크게 튀는 것이 목적이라 여기서 끈다. 여기는
       // 나눠 그린 시점 반동만 잰다. 화면 튐의 크기와 길이, 탄에 영향 없음은 harness/recoil.mjs 가 잰다
       h.setViewPunch?.(false);
-      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 }); // 마당에서 북쪽을 본다
+      h.placePlayer(place); // 가운데 마당에서 북쪽을 본다 (첫 블록 마당의 5, 2)
       if (scene.prepare) {
         h.selectSlot(scene.prepare);
         h.step(1);
@@ -90,14 +91,14 @@ export async function measure(page, scene, sub, sway, viewKick = true) {
       }
       return { frames, shots };
     },
-    { scene: { ...scene, plan: null }, sub, sway, viewKick, planSrc: scene.plan.toString() },
+    { scene: { ...scene, plan: null }, sub, sway, viewKick, planSrc: scene.plan.toString(), place: yard(5, 2, { yaw: 0, pitch: 0 }) },
   );
 }
 
 // 장면을 처음부터 다시 돌려 tick 틱째(0 이면 쏘기 전) 화면을 그려 찍는다
 export async function photo(page, scene, tick, path) {
   await page.evaluate(
-    async ({ scene, tick, planSrc }) => {
+    async ({ scene, tick, planSrc, place }) => {
       const h = window.__harness;
       const plan = new Function("i", `return (${planSrc})(i)`);
       h.setShooting(false);
@@ -106,7 +107,7 @@ export async function photo(page, scene, tick, path) {
       h.setSway(true);
       h.setViewKick(true);
       h.setViewPunch?.(true);
-      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 });
+      h.placePlayer(place);
       if (scene.prepare) {
         h.selectSlot(scene.prepare);
         h.step(1);
@@ -120,7 +121,7 @@ export async function photo(page, scene, tick, path) {
       }
       await h.frame();
     },
-    { scene: { ...scene, plan: null }, tick, planSrc: scene.plan.toString() },
+    { scene: { ...scene, plan: null }, tick, planSrc: scene.plan.toString(), place: yard(5, 2, { yaw: 0, pitch: 0 }) },
   );
   await page.screenshot({ path });
 }

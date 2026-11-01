@@ -6,7 +6,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { exitWith, launch, makeOutDir, openHarness, startServer, plan, table } from "./lib.mjs";
+import { place, SPOTS, yard } from "./spots.mjs";
 
 const server = await startServer(5192);
 const { browser, page, consoleErrors } = await launch();
@@ -15,13 +16,17 @@ const H = (fn, a) => page.evaluate(fn, a);
 const CLIP = { x: 440, y: 160, width: 400, height: 400 };
 const rows = [];
 
+// 자리는 harness/spots.mjs 에서 (첫 블록에서 볕골로 옮긴 표가 거기 있다). verify.mjs 의 '맞은 자리' 단계와 같은 자리다.
 // 담과 문은 면을 따라(옆으로), 바닥은 동서로, 상자는 면을 따라 아홉 발을 3x3 으로 흩어 쏜다
+const CRATE = plan.crates
+  .filter((c) => !c.z && !(c.yaw ?? 0) && (c.material ?? "wood") === "wood")
+  .sort((a, b) => Math.hypot(a.at[0] - 52, a.at[1] - 38) - Math.hypot(b.at[0] - 52, b.at[1] - 38))[0];
 const SCENES = [
-  { id: "stone", name: "담 (돌, 회벽)", place: { x: 5, y: 1.3, yaw: 180 }, aim: [5, 0.05, 1.4], spread: [[1, 0, 0], [0, 0, 1]] },
-  { id: "floor", name: "바닥 (돌)", place: { x: 5, y: 3, yaw: 0 }, aim: [5, 4.2, 0], spread: [[1, 0, 0], [0, 1, 0]] },
-  { id: "wood", name: "나무 상자", place: { x: 3, y: 2.6, yaw: 0 }, aim: [3, 3.4, 0.6], spread: [[1, 0, 0], [0, 0, 1]] },
-  { id: "metal", name: "쇠 상자", place: { x: 4.4, y: 3.0, yaw: 0 }, aim: [4.25, 3.9, 0.45], spread: [[0.98, 0.17, 0], [0, 0, 1]] },
-  { id: "door", name: "쇠 문", place: { x: 7.5, y: 13, yaw: 90 }, aim: [6.1, 13, 1.1], spread: [[0, 1, 0], [0, 0, 1]] },
+  { id: "stone", name: "담 (돌, 회벽)", place: yard(5, 1.3, { yaw: 180 }), aim: [52, 36.05, 1.4], spread: [[1, 0, 0], [0, 0, 1]] },
+  { id: "floor", name: "바닥 (돌)", place: place(SPOTS.floorStone), aim: [SPOTS.floorStone.at[0], SPOTS.floorStone.at[1] + 1.2, 0], spread: [[1, 0, 0], [0, 1, 0]] },
+  { id: "wood", name: "나무 상자", place: { x: CRATE.at[0], y: CRATE.at[1] - CRATE.size / 2 - 0.8, yaw: 0 }, aim: [CRATE.at[0], CRATE.at[1] - CRATE.size / 2, 0.6], spread: [[1, 0, 0], [0, 0, 1]] },
+  { id: "metal", name: "바닥 (녹슨 철판)", place: place(SPOTS.floorMetal), aim: [SPOTS.floorMetal.at[0], SPOTS.floorMetal.at[1] + 1.2, 0], spread: [[1, 0, 0], [0, 1, 0]] },
+  { id: "door", name: "쇠 문", place: place(SPOTS.door), aim: [SPOTS.door.at[0], SPOTS.door.at[1] + 1.3, 1.1], spread: [[1, 0, 0], [0, 0, 1]] },
 ];
 
 try {
@@ -65,24 +70,24 @@ try {
     rows.push([sc.name, `재질 ${first.material}, 튀는 것 ${first.particles}개, 구멍 ${holes}개`]);
   }
 
-  // 벽 하나에 계속 쏘기
-  const wall = await H(async () => {
+  // 벽 하나에 계속 쏘기 (가운데 마당 남쪽 담. 첫 블록에서는 마당 5, 3 에서 남쪽 담 y = 0.05 였다)
+  const wall = await H(async ({ place, wallY, x0 }) => {
     const h = window.__harness;
     h.resetWeapon();
     h.clearImpacts();
-    h.placePlayer({ x: 5, y: 3, yaw: 180, pitch: 0 });
+    h.placePlayer(place);
     h.step(30);
     for (let k = 0; k < 330; k++) {
       h.setAmmo(30);
-      h.aimAt([3 + (k % 22) * 0.18, 0.05, 0.6 + Math.floor(k / 22) * 0.22]);
+      h.aimAt([x0 + (k % 22) * 0.18, wallY, 0.6 + Math.floor(k / 22) * 0.22]);
       h.shoot();
       h.step(7);
     }
-    h.aimAt([5, 0.05, 1.8]);
+    h.aimAt([place.x, wallY, 1.8]);
     h.step(20);
     await h.frame();
     return { holes: h.state().impacts.holes.length, shots: h.state().stats.shots, ...h.state().render };
-  });
+  }, { place: yard(5, 3, { yaw: 180 }), wallY: 36.05, x0: 50 });
   await page.screenshot({ path: join(out, "벽 하나에 계속.png") });
   rows.push(["벽 하나에 계속 쏘기", `${wall.shots}발, 남은 구멍 ${wall.holes}개, 그리기 호출 ${wall.calls}, 삼각형 ${wall.triangles}`]);
 

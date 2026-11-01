@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 
 import * as CONFIG from "../client/src/config.js";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
+import { place, SPOTS } from "./spots.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -42,18 +43,18 @@ const CASES = [
 async function runCase(browser, url, c) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
-  await page.evaluate(() => {
+  await page.evaluate((spot) => {
     const h = window.__harness;
     h.pause();
     h.setShooting(false);
     h.resetTargets();
-    h.placePlayer({ x: 1.0, y: 2.5, yaw: 270, pitch: 0 }); // 마당 서쪽에서 동쪽을 본다 (상자와 담이 길에 없다)
+    h.placePlayer(spot); // 동쪽 큰길에서 북쪽을 본다, 앞이 30m 트였다 (첫 블록 마당 1.0, 2.5. harness/spots.mjs 의 run)
     h.step(10);
     h.resume();
-  });
+  }, place(SPOTS.run));
   await page.mouse.click(CX, CY);
   await sleep(500);
   for (const k of c.keys) {
@@ -66,21 +67,23 @@ async function runCase(browser, url, c) {
     await page.mouse.up({ button: "right" });
     await sleep(400);
   }
-  const held = await page.evaluate(() => ({ id: window.__harness.state().weapon.id, scoped: window.__harness.state().weapon.scoped, x: window.__harness.state().player.x }));
+  const held = await page.evaluate(() => ({ id: window.__harness.state().weapon.id, scoped: window.__harness.state().weapon.scoped, x: window.__harness.state().player.x, y: window.__harness.state().player.y }));
   await page.keyboard.down("KeyW");
   const track = [];
   const t0 = Date.now();
+  // 간 거리로 잰다 (첫 블록에서는 동쪽으로 달려 x 만 보았다. 볕골 동쪽 큰길에서는 북쪽으로 달린다)
   while (Date.now() - t0 < 3000) {
-    const x = await page.evaluate(() => window.__harness.state().player.x);
-    track.push([performance.now(), x]);
-    if (x > held.x + 7.5) break;
+    const p = await page.evaluate(() => ({ x: window.__harness.state().player.x, y: window.__harness.state().player.y }));
+    const gone = Math.hypot(p.x - held.x, p.y - held.y);
+    track.push([performance.now(), gone]);
+    if (gone > 7.5) break;
     await sleep(4);
   }
   await page.keyboard.up("KeyW");
   await page.close();
   // 3m, 7m 를 지난 때 (사이 값으로)
   const cross = (d) => {
-    const goal = held.x + d;
+    const goal = d;
     for (let i = 1; i < track.length; i++)
       if (track[i][1] >= goal) {
         const [ta, xa] = track[i - 1];

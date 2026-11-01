@@ -26,6 +26,7 @@ import { shotSpread } from "../client/src/sim/weapon.js";
 import { readLook, readTargets } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
+import { place, SPOTS } from "./spots.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -130,7 +131,9 @@ function reticleStrips(frameDir, from) {
   const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-start_number", String(from), "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${RETICLE}:${RETICLE}:${CX - RETICLE / 2}:${CY - RETICLE / 2}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = r.stdout.length / (RETICLE * RETICLE);
-  // 화면 전송 그림에는 십자선을 숨긴 장이 없으므로, 밝기 100 아래를 십자선이 덮은 픽셀로 본다 (모래 벽 밝기 180 넘음).
+  // 화면 전송 그림에는 십자선을 숨긴 장이 없으므로, 배경보다 많이 어두운 픽셀을 십자선이 덮은 것으로 본다. 금은 배경 밝기의
+  // 절반이다 (첫 블록의 모래 벽은 밝기 180 을 넘어 100 으로 고정해도 됐지만, 구운 빛을 쓰는 볕골의 담은 75쯤이라 벽까지
+  // 십자선으로 잡혔다. 2026-11-01 에 배경 밝기로 금을 정하게 고쳤다)
   // 조준경이 덮인 장만 잰다: 오린 그림의 네 모서리(가운데에서 424px)는 조준경 둥근 테두리(44vh, 317px) 밖이라 검다. 흔들림으로
   // 한 모서리는 테두리 안에 들 수 있어 셋 넘게 검으면 덮인 것이다 (쏘느라 확대가 풀린 장에서 총과 군인의 어두운 곳을 십자선으로
   // 잡았다, 2026-10-11)
@@ -144,7 +147,12 @@ function reticleStrips(frameDir, from) {
     };
     const e = RETICLE - 8;
     if ([corner(0, 0), corner(e, 0), corner(0, e), corner(e, e)].filter(Boolean).length < 3) return { gap: null, center: null, arms: [] };
-    for (let k = 0; k < cov.length; k++) cov[k] = g[k] < 100 ? 1 : 0;
+    // 배경 밝기: 조준경 안(가운데 300px 네모)의 가운데값. 십자선은 그 절반보다 어둡다
+    const mid = [];
+    for (let y = RETICLE / 2 - 150; y < RETICLE / 2 + 150; y += 3) for (let x = RETICLE / 2 - 150; x < RETICLE / 2 + 150; x += 3) mid.push(g[y * RETICLE + x]);
+    mid.sort((a, b) => a - b);
+    const thr = Math.max(20, Math.min(100, mid[mid.length >> 1] * 0.5));
+    for (let k = 0; k < cov.length; k++) cov[k] = g[k] < thr ? 1 : 0;
     return measureReticle(cov);
   });
 }
@@ -164,7 +172,7 @@ function strips(frameDir) {
 
 // ------------------------------------------------------------ 배포 빌드를 사람처럼
 
-// 무기 하나: 새 페이지에서 시작 자리(2, 1.5, 북쪽을 봄)부터.
+// 무기 하나: 새 페이지에서 게임이 세우는 공격 시작 자리(볕골은 42, 8, 북쪽을 봄)부터. 사람처럼 키와 마우스만 쓴다
 async function liveWeapon(browser, url, id, dir) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
@@ -215,18 +223,20 @@ async function liveWeapon(browser, url, id, dir) {
     await k.up("KeyC");
     mark(prefix + "일어남");
     await sleep(600);
-    // 시작 자리(2, 1.5)에서 북쪽으로 뛰고 남쪽으로 걸어 돌아온다 (동쪽으로 뛰면 작은 쇠 상자에 막힌다)
+    // 공격 시작 자리에서 왼쪽(서쪽)으로 뛰고 오른쪽으로 걸어 돌아온다. 볕골의 시작 자리는 담에 둘린 좁은 자리라
+    // 앞으로는 3.9m 밖에 못 가 0.8초를 다 뛰지 못한다 (옆으로는 8m 넘게 트였다). 퍼짐은 빠르기로 정해지므로
+    // 어느 쪽으로 뛰든 같고, 보는 쪽(북쪽 4m 담)이 그대로라 화면 배경도 내내 같은 담이다
     mark(prefix + "뛰기");
-    await k.down("KeyW");
+    await k.down("KeyA");
     await sleep(800);
-    await k.up("KeyW");
+    await k.up("KeyA");
     mark(prefix + "뛰다 멈춤");
     await sleep(900);
     mark(prefix + "걷기");
     await k.down("ShiftLeft");
-    await k.down("KeyS");
+    await k.down("KeyD");
     await sleep(1000);
-    await k.up("KeyS");
+    await k.up("KeyD");
     await k.up("ShiftLeft");
     mark(prefix + "걷다 멈춤");
     await sleep(600);
@@ -281,9 +291,9 @@ async function liveWeapon(browser, url, id, dir) {
     mark("서기");
     await sleep(900);
     mark("뛰기");
-    await k.down("KeyW");
+    await k.down("KeyA");
     await sleep(800);
-    await k.up("KeyW");
+    await k.up("KeyA");
     mark("뛰다 멈춤");
     await sleep(600);
   }
@@ -562,10 +572,13 @@ export function judgeLook({ show, hide }, gap, look, label) {
   return { label, bg, arms: out };
 }
 
-// 둘러보며 밝은 모래 벽, 그늘, 하늘을 고른다 (조준선을 숨긴 가운데 60px 의 평균 밝기와 빛깔, 고른지)
+// 둘러보며 밝은 담, 그늘, 하늘을 고른다 (조준선을 숨긴 가운데 60px 의 평균 밝기와 빛깔, 고른지)
 async function findBackdrops(page) {
-  const want = { "밝은 모래 벽": null, 그늘: null, 하늘: null };
-  const spots = [[2, 1.5], [6.5, 10.05], [5, 5], [8, 13], [14, 18], [17, 12]];
+  // 밝은 담의 금(135): 볕골은 빛을 구워 담이 첫 블록(밝기 185 넘음)보다 어둡다. 2026-11-01 에 여섯 자리를 돌며 재니
+  // 가장 밝은 고른 담이 140.6 이었다 (동쪽 큰길에서 북서쪽 담). 하늘 238, 그늘 15
+  const want = { "밝은 담": null, 그늘: null, 하늘: null };
+  // 볕골에서 둘러볼 자리 (첫 블록에서는 마당과 골목 여섯 곳이었다. harness/spots.mjs)
+  const spots = [SPOTS.run.at, SPOTS.wall10.at, [52, 41], [16, 27], [78, 66], [40, 88]];
   await setCrossVisible(page, false);
   for (const [x, y] of spots) {
     for (const pitch of [0, 35]) {
@@ -593,7 +606,7 @@ async function findBackdrops(page) {
         if (sd > 18) continue;
         const v = { x, y, yaw, pitch, mean: +mean.toFixed(1), blue: +blue.toFixed(1) };
         if (!want.하늘 && pitch > 0 && blue > 20 && mean > 140) want.하늘 = v;
-        else if (!want["밝은 모래 벽"] && pitch === 0 && blue < 0 && mean >= 185) want["밝은 모래 벽"] = v;
+        else if (!want["밝은 담"] && pitch === 0 && blue < 0 && mean >= 135) want["밝은 담"] = v;
         else if (!want.그늘 && pitch === 0 && mean <= 120) want.그늘 = v;
       }
     }
@@ -641,26 +654,26 @@ async function lookChecks(page, out, add) {
     await page.screenshot({ path: file, clip: { x: CX - 60, y: CY - 60, width: 120, height: 120 } });
     crops.push([file, `${label} (배경 밝기 ${v.mean})`]);
   }
-  // 칼의 점: 밝은 모래 벽 앞
-  if (backs["밝은 모래 벽"]) {
+  // 칼의 점: 밝은 담 앞
+  if (backs["밝은 담"]) {
     await page.evaluate(({ x, y, yaw, pitch }) => {
       const h = window.__harness;
       h.placePlayer({ x, y, yaw, pitch });
       h.look(yaw, pitch);
       h.selectSlot(3);
-    }, backs["밝은 모래 벽"]);
+    }, backs["밝은 담"]);
     await page.evaluate(() => window.__harness.step(40));
     const sh = await showHide(page);
-    const r = judgeLook(sh, 0, look, "밝은 모래 벽");
+    const r = judgeLook(sh, 0, look, "밝은 담");
     let best = 0;
     for (let y = CY - 3; y < CY + 3; y++) for (let x = CX - 3; x < CX + 3; x++) {
       const i = ((y - (CY - BOX)) * 2 * BOX + (x - (CX - BOX))) * 3;
       best = Math.max(best, Math.abs(luma(sh.show[i], sh.show[i + 1], sh.show[i + 2]) - luma(sh.hide[i], sh.hide[i + 1], sh.hide[i + 2])));
     }
-    add(`칼의 점 밝은 모래 벽(배경 밝기 ${r.bg.toFixed(0)}): 점이나 테두리가 배경과 밝기 차이 ${look.contrastMin} 이상`, best >= look.contrastMin, best.toFixed(0));
+    add(`칼의 점 밝은 담(배경 밝기 ${r.bg.toFixed(0)}): 점이나 테두리가 배경과 밝기 차이 ${look.contrastMin} 이상`, best >= look.contrastMin, best.toFixed(0));
     const file = join(out, "잘보이기_칼의_점.png");
     await page.screenshot({ path: file, clip: { x: CX - 60, y: CY - 60, width: 120, height: 120 } });
-    crops.push([file, "칼의 점 (밝은 모래 벽)"]);
+    crops.push([file, "칼의 점 (밝은 담)"]);
     await page.evaluate(() => window.__harness.selectSlot(1));
     await page.evaluate(() => window.__harness.step(60));
   }
@@ -671,8 +684,8 @@ async function lookChecks(page, out, add) {
       h.releaseAll();
       h.resetWeapon();
       h.resetTargets();
-      h.placePlayer({ x: 5, y: 4.6, yaw: 180, pitch: 0 });
-      h.moveTarget("target_01", { x: 5, y: 1.4, yaw: 0 });
+      h.placePlayer({ x: 52, y: 40.6, yaw: 180, pitch: 0 }); // 가운데 마당 (첫 블록 5, 4.6)
+      h.moveTarget("target_01", { x: 52, y: 37.4, yaw: 0 });
       h.setTargetHp("target_01", 1e9);
       h.step(60);
       h.aimPart("target_01", "body");
@@ -720,7 +733,7 @@ async function dev(out, browser, url) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   const H_ = (fn, arg) => page.evaluate(fn, arg);
@@ -757,11 +770,11 @@ async function dev(out, browser, url) {
     const where = r.st.weapon.scoped ? `조준경 십자선, 가운데에서 ${r.got.center?.join(", ") ?? "-"}px, 초록 조준선 ${r.got.green ?? "없음"}` : "조준선";
     add(`${weaponName} ${r.label}: 화면 틈과 sim 퍼짐(${want.deg.toFixed(2)}°)을 옮긴 ${want.px.toFixed(1)}px 이 1px 안`, drawn !== null && Math.abs(drawn - want.px) <= 1 && !(r.st.weapon.scoped && r.got.green != null), `화면 ${drawn ?? "안 보임"}px (${where}, 조준선이 적은 틈 ${r.cross.gap}px)`);
   };
-  const spawn = () => H_(() => {
+  const spawn = () => H_((spawn_) => {
     const h = window.__harness;
     h.releaseAll();
-    h.placePlayer({ x: 2, y: 1.5, yaw: 0, pitch: 0 });
-  });
+    h.placePlayer(spawn_); // 마당 남쪽 담에서 7.35m (첫 블록 2, 1.5. harness/spots.mjs 의 wallClose)
+  }, place(SPOTS.wallClose));
   for (const id of ["rifle", "pistol", "sniper"]) {
     const name = WEAPONS[id].name;
     await H_(() => window.__harness.resetWeapon());
@@ -839,13 +852,13 @@ async function dev(out, browser, url) {
       if (between) await step(between);
     }
   };
-  const wall = (yaw = 180) => H_((yaw) => {
+  const wall = (yaw = SPOTS.wall10.yaw) => H_(({ yaw, at }) => {
     const h = window.__harness;
     h.releaseAll();
     h.resetWeapon();
-    h.placePlayer({ x: 6.5, y: 10.05, yaw, pitch: 0 });
+    h.placePlayer({ x: at[0], y: at[1], yaw, pitch: 0 }); // 담에서 10m (첫 블록 6.5, 10.05)
     h.setViewKick(false);
-  }, yaw);
+  }, { yaw, at: SPOTS.wall10.at });
   await H_(() => window.__harness.clearImpacts());
   await wall();
   await step(70);

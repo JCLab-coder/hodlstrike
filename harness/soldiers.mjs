@@ -1,5 +1,6 @@
 // 두 팀 군인을 게임 화면에서 찍는다: 팀마다 앞, 옆, 뒤(3m), 방어구를 입은 모습과 벗은 모습, 그리고 30m 에서 보이는 크기.
-// 맵 안에서 가장 길게 떨어져도 20m 남짓이라, 15m 에서 찍은 화면을 가로세로 절반으로 줄여 30m 에서의 크기(키 28px 쯤)로 본다.
+// 15m 에서 찍은 화면을 가로세로 절반으로 줄여 30m 에서의 크기(키 29px 쯤)로 본다 (첫 블록은 20m 라 30m 를 뗄 수 없었다.
+// 볕골은 뗄 수 있지만 1, 2편의 숫자와 견주려고 같은 방법을 쓴다).
 // 그때 두 팀 군인 픽셀의 평균 색과 그 차이(ΔE)도 잰다. 판정 상자와 겉모습이 맞는지는 단위 시험(client/test/target_view.test.js),
 // 머리가 벽 앞에서 보이는지는 verify 가 본다. 군인을 바꿨을 때 이것으로 눈으로 본다.
 //   cd harness && npm run soldiers                                         # harness-output/soldiers-<시각>/
@@ -9,12 +10,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { AWAY, AWAY_PAIR, SPOTS } from "./spots.mjs";
 
 const server = await startServer(5189);
 const { browser, page, consoleErrors } = await launch();
 const out = makeOutDir("soldiers");
 const H = (fn, a) => page.evaluate(fn, a);
 const rows = [];
+// 볕골 평면도는 다섯 과녁을 모두 수비 팀 하나(적호)로 둔다. 두 팀을 찍으려고 겉모습만 하네스로 갈아 세운다
+// (window.__harness.setTeam, 판정과 규칙은 팀과 상관없다)
 const TEAM = { wolf: { id: "target_02", name: "청랑" }, tiger: { id: "target_03", name: "적호" } };
 
 async function hud(hidden) {
@@ -27,41 +31,48 @@ async function hud(hidden) {
 
 try {
   await openHarness(page, server.url);
-  await H(() => window.__harness.setShooting(false));
+  await H(() => {
+    const h = window.__harness;
+    h.setShooting(false);
+    h.setTeam(["target_02"], "wolf");
+    h.setTeam(["target_03"], "tiger");
+  });
   await hud(true);
   // 1) 팀마다 앞, 옆, 뒤와 방어구 입음, 벗음 (마당, 3m)
   for (const [team, t] of Object.entries(TEAM)) {
     for (const [gearName, gear] of [["장비", { vest: true, helmet: true }], ["맨몸", { vest: false, helmet: false }]]) {
       for (const [label, yaw] of [["앞", 180], ["옆", 90], ["뒤", 0]]) {
-        await H(async ({ id, gear, yaw }) => {
+        await H(async ({ id, gear, yaw, away, place, player }) => {
           const h = window.__harness;
           h.resetTargets();
-          for (const o of ["target_01", "target_02", "target_03", "target_04", "target_05"]) if (o !== id) h.moveTarget(o, { x: 19, y: 19.5 });
-          h.moveTarget(id, { x: 5, y: 5.2, yaw });
+          ["target_01", "target_02", "target_03", "target_04", "target_05"].forEach((o, k) => o !== id && h.moveTarget(o, { x: away[k][0], y: away[k][1] }));
+          h.moveTarget(id, { x: place[0], y: place[1], yaw });
           h.setGear([id], gear);
-          h.placePlayer({ x: 5, y: 2.2, yaw: 0, pitch: -6 });
+          h.placePlayer({ x: player[0], y: player[1], yaw: 0, pitch: -6 });
           h.step(2);
           await h.frame();
-        }, { id: t.id, gear, yaw });
+        }, { id: t.id, gear, yaw, away: AWAY, place: [52, 41.2], player: [52, 38.2] }); // 가운데 마당 (첫 블록 5, 5.2 와 5, 2.2)
         await page.screenshot({ path: join(out, `${team}-${gearName}-${label}.png`), clip: { x: 440, y: 40, width: 400, height: 560 } });
       }
     }
   }
 
-  // 2) 30m 크기: 북쪽 길에서 두 팀을 15m 떨어뜨려 나란히 세우고, 화면을 절반으로 줄인다
+  // 2) 30m 크기: 동쪽 큰길에서 두 팀을 15m 떨어뜨려 나란히 세우고, 화면을 절반으로 줄인다
+  // (첫 블록에서는 북쪽 길 1, 16.65 에서 동쪽을 보았다. harness/spots.mjs 의 pair)
   const far = async (present) =>
-    H(async (present) => {
+    H(async ({ present, spot, away }) => {
       const h = window.__harness;
       h.resetTargets();
-      for (const o of ["target_01", "target_04", "target_05"]) h.moveTarget(o, { x: 0.5, y: 0.5 });
-      // 북쪽 길 남쪽 줄 (상자 crate_06, 07 을 피한다). 동쪽을 보면 왼쪽이 북쪽이라 적호(북)가 왼쪽, 청랑(남)이 오른쪽
-      h.moveTarget("target_02", present ? { x: 16, y: 16.35, yaw: 90 } : { x: 0.5, y: 1.5 });
-      h.moveTarget("target_03", present ? { x: 16, y: 16.95, yaw: 90 } : { x: 0.5, y: 2.5 });
+      ["target_01", "target_04", "target_05"].forEach((o, k) => h.moveTarget(o, { x: away[k][0], y: away[k][1] }));
+      // 북쪽을 보면 왼쪽이 서쪽이라 적호(서)가 왼쪽, 청랑(동)이 오른쪽
+      const y = spot.at[1] + 15;
+      h.moveTarget("target_03", present ? { x: spot.at[0] - 0.3, y, yaw: 180 } : { x: away[3][0], y: away[3][1] });
+      h.moveTarget("target_02", present ? { x: spot.at[0] + 0.3, y, yaw: 180 } : { x: away[4][0], y: away[4][1] });
       h.setGear(["target_02", "target_03"], { vest: true, helmet: true });
-      h.placePlayer({ x: 1, y: 16.65, yaw: -90, pitch: 0 });
+      h.placePlayer({ x: spot.at[0], y: spot.at[1], yaw: spot.yaw, pitch: 0 });
       h.step(2);
       await h.frame();
-    }, present);
+    }, { present, spot: SPOTS.pair, away: AWAY_PAIR });
   await far(true);
   const withS = await page.screenshot();
   await far(false);

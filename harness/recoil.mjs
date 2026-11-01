@@ -21,6 +21,7 @@ import * as CONFIG from "../client/src/config.js";
 import { readRecoil } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, startServer, table, VIEWPORT } from "./lib.mjs";
+import { place, SPOTS, yard, ypt } from "./spots.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -228,6 +229,12 @@ function judgeLive(runs, T) {
   const add = (label, ok, got) => checks.push({ label, ok: !!ok, got: String(got) });
   const tol = (deg) => 0.25 + 0.15 * deg;
   const at = (r, t) => r.frames.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+  // 그때의 오름: 둘레 ±25ms(장 서넛)의 가운데값. 한 장만 보면 조각 맞추기의 흔들림이 그대로 값이 된다
+  // (2026-11-01: 저격총 첫 발이 판마다 2.21~2.69° 로 흔들려 상한에 걸쳤다. 같은 판 안에서도 이웃 장이 ±0.3° 다)
+  const riseAt = (r, t, win = 0.025) => {
+    const near = r.frames.filter((f) => Math.abs(f.t - t) <= win).map((f) => f.rise).sort((a, b) => a - b);
+    return near.length ? near[Math.floor(near.length / 2)] : at(r, t).rise;
+  };
   const within = (r, t0, t1) => r.frames.filter((f) => f.t >= t0 && f.t <= t1);
   const L = runs.loose;
   const rifle = T.weapons.rifle;
@@ -260,7 +267,7 @@ function judgeLive(runs, T) {
       continue;
     }
     const t0 = r.shots[0];
-    const shown = at(r, t0 + 0.1).rise;
+    const shown = riseAt(r, t0 + 0.1);
     const got = shown + T.weapons[id].recover * Math.max(0, t0 + 0.1 - (r.release + 1 / 60));
     rows.push([`${WEAPONS[id].name} 첫 발`, `${want}°`, `${got.toFixed(2)}° (화면 ${shown.toFixed(2)}°)`, `${(got - want >= 0 ? "+" : "") + (got - want).toFixed(2)}°`, `${((got / want) * 100).toFixed(0)}%`]);
     add(`${WEAPONS[id].name} 첫 발 오름 ${want}° (±${tol(want).toFixed(2)}°)`, Math.abs(got - want) <= tol(want), `${got.toFixed(2)}° (0.1초에 화면 ${shown.toFixed(2)}° + 그때까지 돌아온 양)`);
@@ -297,7 +304,7 @@ async function dev(out, browser, url, T) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await page.evaluate(() => {
     const h = window.__harness;
@@ -310,11 +317,11 @@ async function dev(out, browser, url, T) {
   // 화면 튐: 한 발 쏘고 반 틱마다 카메라 위아래 각도를 읽는다. 켠 판 - 끈 판 = 튐. 탄과 조준은 두 판이 같아야 한다
   const shotOnce = (slot, punch) =>
     page.evaluate(
-      ({ slot, punch }) => {
+      ({ slot, punch, place }) => {
         const h = window.__harness;
         h.releaseAll();
         h.resetWeapon();
-        h.placePlayer({ x: 2, y: 1.5, yaw: 0, pitch: 0 });
+        h.placePlayer(place); // 동쪽 큰길 (첫 블록 2, 1.5. harness/spots.mjs 의 run)
         if (slot) h.selectSlot(slot);
         h.step(100);
         if (h.setViewPunch) h.setViewPunch(punch);
@@ -331,7 +338,7 @@ async function dev(out, browser, url, T) {
         if (h.setViewPunch) h.setViewPunch(true);
         return { shot: shot && { aim: shot.aim }, curve, aimAfter };
       },
-      { slot, punch },
+      { slot, punch, place: place(SPOTS.run) },
     );
   const rows = [];
   for (const [id, slot] of [["rifle", 0], ["pistol", 2], ["sniper", 1]]) {
@@ -353,15 +360,15 @@ async function dev(out, browser, url, T) {
   console.log(table(["무기", "표", "잰 튐", "가장 큰 때", "돌아온 때"], rows));
 
   // 맞았을 때: 플레이어 곁(4.5m)에 폭발 수류탄을 터뜨린다. 시점 튐 = min(많아야, 피해/10 × 0.6°), 0.4초 동안 걷는 빠르기 0.65배
-  const hurt = await page.evaluate(() => {
+  const hurt = await page.evaluate(({ place, blast }) => {
     const h = window.__harness;
     h.releaseAll();
     h.resetWeapon();
     h.resetHealth();
-    h.placePlayer({ x: 3, y: 2, yaw: 0, pitch: 0 });
+    h.placePlayer(place); // 가운데 마당 (첫 블록 3, 2)
     h.step(30);
     const before = h.probe(1).aim;
-    h.detonate("frag", [7, 2, 0.1]); // 동쪽 4m, 사이에 아무것도 없다
+    h.detonate("frag", blast); // 동쪽 4m, 사이에 아무것도 없다
     const evs = h.step(1);
     const hit = evs.find((e) => e.type === "playerHit");
     const after = h.probe(1).aim;
@@ -376,7 +383,7 @@ async function dev(out, browser, url, T) {
       p = q;
     }
     return { hit, before, after, steps };
-  });
+  }, { place: yard(3, 2, { yaw: 0, pitch: 0 }), blast: ypt(7, 2, 0.1) });
   const H_ = T.hurt;
   if (!hurt.hit) add("맞았을 때: 수류탄에 맞았다", false, "playerHit 없음");
   else {

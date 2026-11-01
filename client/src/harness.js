@@ -25,7 +25,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, vmViews, renderInfo, textureList, handleEvent }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, rebuildTargets, vmViews, renderInfo, textureList, handleEvent }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -348,12 +348,31 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
     // 맵에 그 재질의 면이 멀리서 보이는 곳에 없을 때 거리마다 재려고 둔다 (harness/holes.mjs). 다시 열면 없어진다.
     // at: 판 가운데 [x, y, z] (평면도), facing: 판이 보는 쪽 "west" | "east" | "south" | "north", size: 한 변 (m)
     addTestPanel({ at, facing = "west", size = 0.8, material = "stone" }) {
-      const look = { stone: "mb_sand_wall", wood: "mb_wood", metal: "mb_metal" }[material];
-      const tile = { stone: 2.0, wood: 1.5, metal: 1.0 }[material]; // 맵에서 텍스처 한 장이 덮는 길이 (blender/build_map_block.py)
+      // 맵마다 재질 이름이 다르다 (볕골은 kb_*, 첫 블록은 mb_*). 뒤의 수는 텍스처 한 장이 덮는 길이 (m)
+      const LOOK = {
+        stone: [["kb_stone", 2.0], ["mb_sand_wall", 2.0]],
+        wood: [["kb_wood", 2.0], ["mb_wood", 1.5]],
+        metal: [["kb_rust", 1.0], ["mb_metal", 1.0]],
+      }[material];
       let mat = null;
+      let tile = LOOK[0][1];
       scene.traverse((o) => {
-        if (!mat && o.isMesh) mat = [o.material].flat().find((m) => m.name === look) ?? null;
+        if (mat || !o.isMesh) return;
+        for (const [name, t] of LOOK) {
+          const found = [o.material].flat().find((m) => m && m.name === name);
+          if (found) {
+            mat = found;
+            tile = t;
+            return;
+          }
+        }
       });
+      // 볕골의 맵 재질은 구운 빛(라이트맵)을 쓴다. 시험 판에는 라이트맵 UV 가 없어 그대로 쓰면 새까맣게 나온다.
+      // 그래서 무늬와 색만 가져와 해가 비추는 재질로 바꾼다. 시험 판은 군인처럼 맵에 없는 물체라 실시간 빛을 받는다
+      // (첫 블록의 시험 판도 해가 비추는 재질이었다. harness/holelib.mjs 의 구멍 크기를 두 맵에서 같게 재려고)
+      if (mat && mat.lightMap) {
+        mat = new THREE.MeshStandardMaterial({ map: mat.map, color: mat.color.clone(), roughness: 1, metalness: 0 });
+      }
       const ew = facing === "west" || facing === "east";
       const t = 0.1;
       const geo = new THREE.BoxGeometry(ew ? t : size, size, ew ? size : t);
@@ -522,6 +541,14 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         }
         if (helmet !== undefined) t.helmet = helmet;
       }
+    },
+
+    // 과녁의 팀 겉모습을 바꾼다 (wolf 청랑, tiger 적호). 평면도는 다섯을 모두 수비 팀 하나로 두므로,
+    // 두 팀을 나란히 찍는 그림 검사(harness/soldiers.mjs, docs/화풍.md 3.3)가 이것으로 겉모습을 갈아 세운다.
+    // 판정 상자와 규칙은 팀과 상관없다. 과녁 그림을 다시 만들므로 자세와 쓰러짐은 처음으로 돌아간다
+    setTeam(ids, team) {
+      for (const t of game.targets) if (!ids || ids.includes(t.id)) t.team = team;
+      rebuildTargets();
     },
 
     // 손과 총의 흔들림을 켜고 끈다 (화면에만 있는 것을 증명하려고 켠 판과 끈 판을 대 본다)

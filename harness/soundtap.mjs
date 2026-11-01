@@ -16,14 +16,18 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { buildColliders, rayBoxes } from "../client/src/sim/collision.js";
+import { rayBox } from "../client/src/sim/raycast.js";
 import { build, serveStatic } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { lineShare, measure, onsetOf, similarity, differ, wav } from "./soundlib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
 const CLIENT_DIR = resolve(opt("--client", CLIENT));
 const LABEL = opt("--label", "지금");
+// --block: 첫 블록(시험장)에서 같은 것을 재어 견준다 (docs/하네스.md 41장의 '견줄 바탕')
+const BLOCK = args.includes("--block");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CX = VIEWPORT.width / 2;
 const CY = VIEWPORT.height / 2;
@@ -109,6 +113,27 @@ export function audioTap(opts = {}) {
   const note = (kind, e) => tap.presses.push({ kind, code: e.code ?? `mouse${e.button}`, t: e.timeStamp, label: tap.label, repeat: !!e.repeat });
   window.addEventListener("keydown", (e) => note("key", e), true);
   window.addEventListener("mousedown", (e) => note("mouse", e), true);
+}
+
+// 무기 자체의 소리를 재려고, 평면도의 시작 자리 가운데 **앞이 가장 트인 곳**에서 녹음한다. 하늘을 보고 쏘아도 각이
+// 45도까지라, 앞이 좁으면 탄이 가까운 담이나 모서리에 맞고 그 '맞은 소리' 가 총소리 꼬리에 섞여 소리가 어두워진다
+// (2026-11-01: 볕골 첫 시작 자리는 앞이 3.9m 라 45도 탄이 5.5m 앞 모서리에 맞아 권총 무게중심이 4453Hz 파일에
+// 견주어 943Hz 로 잡혔다. 앞이 15.9m 인 자리에서는 탄이 날아가 4202~4617Hz 다. 첫 블록은 앞이 6.5m 에 담이 낮아
+// 45도 탄이 넘어갔다)
+function openSpawn() {
+  const boxes = buildColliders(plan);
+  const ahead = (sp) => {
+    const r = ((sp.yaw ?? 0) * Math.PI) / 180;
+    const dir = [-Math.sin(r), Math.cos(r), 0];
+    const from = [sp.at[0], sp.at[1], 1.6];
+    let best = 60;
+    for (const b of rayBoxes(boxes, from, dir, 60)) {
+      const h = rayBox(from, dir, b, 60);
+      if (h && h.dist < best) best = h.dist;
+    }
+    return best;
+  };
+  return plan.spawns.reduce((a, b) => (ahead(b) > ahead(a) ? b : a)).id;
 }
 
 // ------------------------------------------------------------ 사람처럼 하기
@@ -479,14 +504,17 @@ export async function record(clientDir, label, out) {
     await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})({ dry: true })` });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
-    await page.goto(stat.url);
+    await page.goto(stat.url + (BLOCK ? "?map=block" : `?spawn=${openSpawn()}`));
     await page.waitForFunction(() => document.querySelector("#status")?.textContent.includes("클릭"), null, { timeout: 60_000 });
     const gpu = await liveGpu(page);
     await page.mouse.click(CX, CY);
     await page.waitForFunction(() => window.__tap.ready, null, { timeout: 10_000 });
-    // 하늘을 본다 (마우스를 위로 545px, 1.2 rad): 탄이 아무 데도 맞지 않아 맞은 자리 소리가 총소리에 섞이지 않는다.
-    // 벽에 쏘면 세 총에 같은 돌 맞는 소리가 섞여 총끼리의 차이를 흐렸다 (2026-10-12). 탄피 소리는 남는다
-    for (let k = 1; k <= 20; k++) await page.mouse.move(CX, CY - (545 * k) / 20);
+    // 하늘을 본다: 탄이 아무 데도 맞지 않아 맞은 자리 소리가 총소리에 섞이지 않는다. 벽에 쏘면 세 총에 같은 돌 맞는
+    // 소리가 섞여 총끼리의 차이를 흐렸다 (2026-10-12). 탄피 소리는 남는다.
+    // 올라가는 각은 화면 높이에 걸린다: 하네스의 마우스는 화면 안의 자리로만 옮길 수 있어, 가운데(360px)에서 위로
+    // 올릴 수 있는 것은 360px, 곧 0.79rad(45도)까지다 (2026-11-01에 알았다. 전에는 545px 를 옮긴다고 적었지만
+    // 화면 끝에서 잘렸다). 그래서 45도로 쏴도 탄이 날아가는 자리에서 녹음한다 (openSpawn)
+    for (let k = 1; k <= 20; k++) await page.mouse.move(CX, CY - (CY * k) / 20);
     await sleep(1200);
     const info = await play(page);
     await sleep(500);

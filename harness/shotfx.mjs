@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 const server = await startServer(5193);
 const { browser, page, consoleErrors } = await launch();
@@ -41,8 +42,9 @@ try {
     }, { weaponSlots, place });
   const frameAfter = (n) => H(async (n) => { const h = window.__harness; h.step(n); await h.frame(); return h.state().shotfx; }, n);
 
+  // 자리는 모두 가운데 마당 (첫 블록 마당의 5, 2 를 옮긴 자리. harness/spots.mjs)
   // 1) 소총 불꽃 여섯 발: 쏜 틱의 장, 총구 둘레만
-  await prep([], { x: 5, y: 2, yaw: 0, pitch: 0 });
+  await prep([], yard(5, 2, { yaw: 0, pitch: 0 }));
   const flashes = [];
   for (let i = 0; i < 6; i++) {
     await H(() => window.__harness.shoot());
@@ -54,7 +56,7 @@ try {
   rows.push(["소총 불꽃 여섯 발", flashes.map((f) => (f ? `그림${f.variant} ${((f.rotation * 180) / Math.PI).toFixed(0)}도 ${f.scale.toFixed(2)}m` : "없음")).join(", ")]);
 
   // 2) 탄피가 튀어 나가는 장들: 한 발 뒤 2, 4, 6, 8, 10, 13틱
-  await prep([], { x: 5, y: 2, yaw: 0, pitch: -12 });
+  await prep([], yard(5, 2, { yaw: 0, pitch: -12 }));
   await H(() => { window.__harness.shoot(); window.__harness.step(1); });
   let done = 1;
   for (const t of [2, 4, 6, 8, 10, 13]) {
@@ -64,7 +66,7 @@ try {
   }
 
   // 3) 연사 30발 끝: 총구 연기, 그리고 오른쪽 아래를 보아 바닥의 탄피
-  await prep([], { x: 5, y: 2, yaw: 0, pitch: -5 });
+  await prep([], yard(5, 2, { yaw: 0, pitch: -5 }));
   await H(() => window.__harness.hold(["fire"], 190));
   await frameAfter(190);
   const smoke = await frameAfter(12);
@@ -75,13 +77,13 @@ try {
   rows.push(["연사 30발 끝", `연기 ${smoke.puffs}덩이, 바닥 탄피 ${ground.live.filter((x) => x.resting).length}개 (그린 것 ${ground.shells.rifle})`]);
 
   // 4) 권총과 저격총
-  await prep([2], { x: 5, y: 2, yaw: 0, pitch: -8 });
+  await prep([2], yard(5, 2, { yaw: 0, pitch: -8 }));
   await H(() => window.__harness.shoot());
   const pf = await frameAfter(1);
   await shot("권총 불꽃");
   await frameAfter(6);
   await shot("권총 탄피", { x: 640, y: 160, width: 640, height: 560 });
-  await prep([1], { x: 5, y: 2, yaw: 0, pitch: -8 });
+  await prep([1], yard(5, 2, { yaw: 0, pitch: -8 }));
   await H(() => window.__harness.shoot());
   const sf = await frameAfter(1);
   await shot("저격총 불꽃");
@@ -99,10 +101,10 @@ try {
   rows.push(["권총, 저격총 불꽃", `권총 그림${pf.flash?.variant} ${pf.flash?.scale.toFixed(2)}m, 저격총 그림${sf.flash?.variant} ${sf.flash?.scale.toFixed(2)}m`]);
 
   // 5) 오래 쏘기: 탄창 다섯 번. 그리는 양과 한 장 그리는 시간 (화면 없는 크롬의 소프트웨어 그리기라 절대값보다 처음과 끝의 비를 본다)
-  const perf = await H(async () => {
+  const perf = await H(async (place) => {
     const h = window.__harness;
     h.resetWeapon();
-    h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: -20 });
+    h.placePlayer(place);
     h.step(60);
     const timeFrames = async () => {
       const t = performance.now();
@@ -120,7 +122,7 @@ try {
       h.step(125);
     }
     return r;
-  });
+  }, yard(5, 2, { yaw: 0, pitch: -20 }));
   for (const p of perf) rows.push([`오래 쏘기: ${p.label}`, `탄피 ${p.shells}개, 그리기 호출 ${p.calls}, 삼각형 ${p.triangles}, 모양 ${p.geometries}, 텍스처 ${p.textures}, 한 장 ${p.ms.toFixed(1)}ms`]);
 
   await sheet("불꽃 모음", flashes.map((_, i) => `불꽃-${i}`), 3, 320, 240, flashes.map((f, i) => `${i + 1}발: 그림 ${f?.variant}`));

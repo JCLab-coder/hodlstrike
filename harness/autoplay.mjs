@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runHeadless } from "../client/src/bot/headless.js";
-import { build, serveStatic } from "./playlive.mjs";
+import { build, makeVideo, serveStatic } from "./playlive.mjs";
 import { exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, registerFrames, ROOT, setPhase, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
@@ -82,10 +82,23 @@ export function findStuck(ticks) {
   return out;
 }
 
-// 시험용 끼임 자리: 샛골목 문(14, 9)을 막는 닫힌 문짝. 평면도에는 열린 문이라 플레이어는 지나갈 수 있다고 안다
-export const TRAP = [{ cx: 14, cy: 9, hx: 0.05, hy: 0.45, yaw: 0, zMin: 0, zMax: 2.1, material: "metal" }];
-// 기록이 그 문을 지나갔는지 (문 너비 안에서 x = 14 를 건넜다)
-export const crossesGate = (ticks) => ticks.some((t, i) => i && (t[1] - 14) * (ticks[i - 1][1] - 14) <= 0 && t[1] !== ticks[i - 1][1] && Math.abs(t[2] - 9) < 0.45);
+// 시험용 끼임 자리: 평면도의 병목 하나를 막는, 평면도에 없는 널문. 플레이어는 평면도대로 지나갈 수 있다고 안다.
+// 첫 블록에서는 샛골목 문(14, 9)을 문짝으로 막았다. 볕골에는 열린 문이 없어 가장 좁은 병목(시장 골목 끝)을 막는다
+const narrowest = [...(plan.chokepoints ?? [])].sort((a, b) => Math.hypot(a.to[0] - a.from[0], a.to[1] - a.from[1]) - Math.hypot(b.to[0] - b.from[0], b.to[1] - b.from[1]))[0]
+  ?? { from: [13.55, 9], to: [14.45, 9] };
+const GATE = {
+  cx: (narrowest.from[0] + narrowest.to[0]) / 2,
+  cy: (narrowest.from[1] + narrowest.to[1]) / 2,
+  hx: Math.max(0.05, Math.abs(narrowest.to[0] - narrowest.from[0]) / 2),
+  hy: Math.max(0.05, Math.abs(narrowest.to[1] - narrowest.from[1]) / 2),
+};
+export const TRAP = [{ ...GATE, yaw: 0, zMin: 0, zMax: 2.1, material: "metal" }];
+// 기록이 그 자리를 지나갔는지 (널문 너비 안에서 가로지르는 선을 건넜다)
+export const crossesGate = (ticks) => {
+  const across = GATE.hx > GATE.hy ? 1 : 0; // 1 이면 y 를 건넌다
+  const [line, side, half] = across ? [GATE.cy, GATE.cx, GATE.hx] : [GATE.cx, GATE.cy, GATE.hy];
+  return ticks.some((t, i) => i && (t[1 + across] - line) * (ticks[i - 1][1 + across] - line) <= 0 && t[1 + across] !== ticks[i - 1][1 + across] && Math.abs(t[2 - across] - side) < half);
+};
 export const nearTrap = ([x, y]) => Math.min(...TRAP.map((b) => Math.hypot(Math.max(0, Math.abs(x - b.cx) - b.hx), Math.max(0, Math.abs(y - b.cy) - b.hy))));
 
 export function searchStuck(runs, extraBoxes = []) {
@@ -115,7 +128,9 @@ export function searchStuck(runs, extraBoxes = []) {
 
 // ------------------------------------------------------------ 배포 빌드 한 판 (실제 시계)
 
-async function browserRun(goal, seed, maxSeconds = 180) {
+// 한 판을 지켜보는 가장 긴 시간. 볕골(96m)에서 hunt 로 다섯을 모두 쓰러뜨리는 데 Node 로 189초가 걸린다
+// (첫 블록 20m 에서는 42초였다). 넉넉히 300초까지 기다린다
+async function browserRun(goal, seed, maxSeconds = plan.size[0] > 40 ? 300 : 180, videoDir = null) {
   const dist = mkdtempSync(join(tmpdir(), "hodlstrike-autoplay-"));
   await build(join(ROOT, "client"), dist);
   const stat = await serveStatic(dist, 5315);
@@ -126,10 +141,24 @@ async function browserRun(goal, seed, maxSeconds = 180) {
     await page.addInitScript({ content: `(${pointerLockStandIn})()` });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    // 맵은 첫 블록(시험장). 이 검사의 자리와 군인 수가 그 평면도의 것이다 (볕골에서 다시 도는 것은 2-2-7, 기획서 2-2-6)
-    await page.goto(`${stat.url}?map=block&play=${encodeURIComponent(goal)}&seed=${seed}`);
+    // 맵은 게임과 같은 볕골이다 (2-2-7 에서 옮겼다)
+    await page.goto(`${stat.url}?play=${encodeURIComponent(goal)}&seed=${seed}`);
     await page.waitForFunction(() => document.querySelector("#status")?.textContent.includes("클릭"), null, { timeout: 60_000 });
     const gpu = await liveGpu(page);
+    // 한 판 동안 크롬이 그린 화면을 한 장도 빼지 않고 받아 영상으로 묶는다 (playlive 와 같은 길)
+    let cdp = null;
+    const times = [];
+    if (videoDir) {
+      mkdirSync(join(videoDir, "장"), { recursive: true });
+      registerFrames(join(videoDir, "장"), join(videoDir, "한판_화면.webm"));
+      cdp = await page.context().newCDPSession(page);
+      cdp.on("Page.screencastFrame", async (f) => {
+        times.push(f.metadata.timestamp);
+        writeFileSync(join(videoDir, "장", String(times.length).padStart(5, "0") + ".jpg"), Buffer.from(f.data, "base64"));
+        await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+      });
+      await cdp.send("Page.startScreencast", { format: "jpeg", quality: 80, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 });
+    }
     await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
     const t0 = Date.now();
     await page.waitForFunction(() => window.__autoplay?.startTick !== null && window.__autoplay?.startTick !== undefined, null, { timeout: 30_000 });
@@ -140,7 +169,17 @@ async function browserRun(goal, seed, maxSeconds = 180) {
     const realSeconds = (Date.now() - t0) / 1000;
     await sleep(300);
     const log = await page.evaluate(() => window.__autoplay);
-    return { log, gpu, errors, realSeconds };
+    let video = null;
+    if (cdp) {
+      await cdp.send("Page.stopScreencast");
+      await sleep(200);
+      await cdp.detach();
+      if (times.length) {
+        video = join(videoDir, "한판_화면.webm");
+        makeVideo(join(videoDir, "장"), times, video);
+      }
+    }
+    return { log, gpu, errors, realSeconds, video, frames: times.length };
   } finally {
     await browser.close();
     stat.stop();
@@ -165,7 +204,7 @@ function compareLogs(a, b) {
 
 // ------------------------------------------------------------ 내려다본 기록 그림
 
-const S = 30; // 1m 당 픽셀
+const S = plan.size[0] > 40 ? 12 : 30; // 1m 당 픽셀 (볕골 96m 는 12, 첫 블록 20m 는 30)
 const PAD = 24;
 const PANEL = 380;
 const [W, H] = plan.size;
@@ -181,12 +220,16 @@ function planLayer() {
     const [x0, y0, x1, y1] = a.rect;
     out.push(`<rect x="${X(x0)}" y="${Y(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="#ece2cc"/>`);
   }
-  for (const b of plan.buildings) {
+  // 건물 덩어리: 네모로 적은 평면도(buildings)거나 글자 배치(layout, 한 글자가 module 칸)
+  for (const b of plan.buildings ?? []) {
     const [x0, y0, x1, y1] = b.rect;
     out.push(`<rect x="${X(x0)}" y="${Y(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="#b8a888"/>`);
   }
+  (plan.layout ?? []).forEach((row, r) => [...row].forEach((ch, c) => {
+    if (ch !== ".") out.push(`<rect x="${X(c * plan.module)}" y="${Y(H - r * plan.module)}" width="${plan.module * S}" height="${plan.module * S}" fill="#b8a888"/>`);
+  }));
   out.push(`<defs><pattern id="roof" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#6b4f2a22"/><line x1="0" y1="0" x2="0" y2="7" stroke="#6b4f2a" stroke-width="1.5"/></pattern></defs>`);
-  for (const c of plan.canopies ?? []) {
+  for (const c of [...(plan.canopies ?? []), ...(plan.roofs ?? [])]) {
     const [x0, y0, x1, y1] = c.rect;
     out.push(`<rect x="${X(x0)}" y="${Y(y1)}" width="${(x1 - x0) * S}" height="${(y1 - y0) * S}" fill="url(#roof)"/>`);
   }
@@ -285,7 +328,7 @@ function playSvg(log, { upTo = Infinity, onlyPath = false, title = "클로드 �
   let py = PAD + 4;
   const text = (s, opts = "") => (out.push(`<text x="${px}" y="${py}" ${opts}>${s}</text>`), (py += 17));
   text(title, `font-size="20" font-weight="700" fill="#3b2f20"`);
-  text(`${plan.name ?? "시험 골목"} ${W}m × ${H}m`, `fill="#6b5d48"`);
+  text(`${plan.name ?? "맵"} ${W}m × ${H}m`, `fill="#6b5d48"`);
   const lastTick = ticks.at(-1)?.[0] ?? t0;
   text(`목표 ${log.goal}, 씨앗 ${log.seed}, ${((lastTick - t0) / TICK_RATE).toFixed(1)}초`, `fill="#6b5d48"`);
   py += 6;
@@ -328,7 +371,7 @@ function stuckSvg(real, trap, runs) {
   text(`wander ${runs}판 (판마다 60초), 같은 씨앗으로 두 번`, `fill="#6b5d48"`);
   text(`끼임: 이동 키를 누르는데 ${STUCK.seconds}초 동안 ${STUCK.meters}m 안`, `fill="#6b5d48"`);
   py += 6;
-  text(`<tspan fill="#c0392b">●</tspan> 시험 골목 그대로: 끼임 ${real.found.length}번`);
+  text(`<tspan fill="#c0392b">●</tspan> ${plan.name} 그대로: 끼임 ${real.found.length}번`);
   text(`<tspan fill="#7a3fa0">●</tspan> 샛골목 문을 모르는 문짝으로 막은 판: ${trap.found.length}번`);
   text(`<tspan fill="#7a3fa0">■</tspan> 시험용 끼임 자리 (플레이어는 모른다)`);
   text("원 크기: 그 1m 칸에서 끼인 판 수", `fill="#6b5d48"`);
@@ -441,9 +484,10 @@ async function main() {
 
   phase = setPhase("배포 빌드 한 판 (실제 시계)");
   // 1) 배포 빌드, 실제 시계
-  const b = await browserRun(GOAL, SEED);
+  const b = await browserRun(GOAL, SEED, undefined, out);
   writeFileSync(join(out, "브라우저-기록.json"), JSON.stringify(b.log));
   add("배포 빌드 콘솔 오류 없음", b.errors.length === 0, b.errors.join(" / ") || 0);
+  if (b.video) console.log(`배포 빌드 한 판 영상 ${b.frames}장: ${b.video}`);
   const bTicks = b.log.ticks.length;
   phase = setPhase("Node 로 다시 돌리기");
   // 2) Node, 같은 시드와 목표 (마우스가 잠긴 틱까지 아무것도 누르지 않고)
@@ -474,9 +518,9 @@ async function main() {
   const caught = passing.filter((p) => p.stuck.some((s) => nearTrap(s.at) <= T.trapMeters));
   add(`끼임 찾기 확인: 시험용 끼임 자리를 ${T.trapMeters}m 안에서 찾는다 (그 문을 지났을 판의 ${T.trapShare * 100}% 넘게)`, passing.length >= 10 && caught.length / passing.length > T.trapShare, `${caught.length}/${passing.length}판 (${((caught.length / Math.max(1, passing.length)) * 100).toFixed(1)}%), 시험 판 ${trap.per.length}`);
   const realNear = real.found.filter((f) => nearTrap(f.at) <= T.trapMeters).length;
-  add("끼임 찾기 확인: 끼임 자리가 없는 시험 골목에서는 그 자리에서 끼임을 찾지 않는다", realNear === 0, realNear);
+  add("끼임 찾기 확인: 끼임 자리가 없는 판에서는 그 자리에서 끼임을 찾지 않는다", realNear === 0, realNear);
   writeFileSync(join(out, "끼임.json"), JSON.stringify({ stuck: STUCK, trap: { spots: trap.spots, passing: passing.length, caught: caught.length }, real: { runs: RUNS, simSeconds: real.simSeconds, wall: real.wall, spots: real.spots, found: real.found } }, null, 1));
-  console.log(`시험 골목 wander ${RUNS}판 (sim ${real.simSeconds.toFixed(0)}초, ${real.wall.toFixed(1)}초에): 끼임 ${real.found.length}번`);
+  console.log(`${plan.name} wander ${RUNS}판 (sim ${real.simSeconds.toFixed(0)}초, ${real.wall.toFixed(1)}초에): 끼임 ${real.found.length}번`);
   console.log(table(["1m 칸", "자리", "번", "판", "모두 초"], real.spots.slice(0, 15).map((s) => [s.cell, s.at.join(", "), String(s.count), String(s.runs), String(s.seconds)])));
 
   phase = setPhase("기록 그림");

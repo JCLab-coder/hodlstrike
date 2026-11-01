@@ -8,8 +8,8 @@ import { createGame, stepGame } from "../sim/game.js";
 import { stateSink } from "./driver.js";
 import { createSession } from "./session.js";
 
-export function runHeadless({ plan, goal, seed = 1, gameSeed = 1, startTick = 0, maxTicks = 60 * 60, extraBoxes = [], until = (log) => log.done }) {
-  const game = createGame(plan, gameSeed);
+export function runHeadless({ plan, goal, seed = 1, gameSeed = 1, spawnId = null, startTick = 0, maxTicks = 60 * 60, extraBoxes = [], until = (log) => log.done }) {
+  const game = createGame(plan, gameSeed, spawnId);
   for (const b of extraBoxes) addCollider(game.boxes, b);
   const input = createInputState(game.player.yaw);
   while (game.tick < startTick) afterTickInput(input, stepGame(game, takeTickInput(input)), game.player);

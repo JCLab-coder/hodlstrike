@@ -15,8 +15,10 @@ import { VIEWPORT } from "./lib.mjs";
 
 export const DISTANCES = [3, 6, 10];
 export const MATERIALS = ["stone", "wood", "metal"];
-const PANEL_X = 19.85; // 판 가운데 (앞면은 x = 19.8, 서쪽을 본다)
-const PANEL_Y = { stone: 16.8, wood: 18.0, metal: 19.2 };
+// 판 셋을 세우는 자리: 가운데 마당 동쪽 (앞면은 x = 53.8, 서쪽을 본다). 서쪽으로 10m 까지 트여 있어
+// 3m, 6m, 10m 에서 설 수 있다 (첫 블록에서는 19.85, 16.8~19.2 였다. harness/spots.mjs 의 옮긴 표)
+const PANEL_X = 53.85;
+const PANEL_Y = { stone: 38.5, wood: 39.7, metal: 40.9 };
 const PANEL_Z = 1.55;
 const WINDOW = 160; // 화면 가운데에서 재는 네모 한 변 (px)
 

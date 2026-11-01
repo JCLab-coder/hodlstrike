@@ -8,6 +8,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { exitWith, launch, makeOutDir, openHarness, startServer, table } from "./lib.mjs";
+import { place, SPOTS } from "./spots.mjs";
 
 const server = await startServer(5187);
 const { browser, page, consoleErrors } = await launch();
@@ -56,16 +57,18 @@ const put = (name, what, value, raw) => {
 try {
   await openHarness(page, server.url);
   await H(() => window.__harness.setShooting(false));
-  const east = { x: 1, y: 2, yaw: -90, pitch: 0 }; // 마당 남쪽 줄의 서쪽 끝에서 동쪽을 본다 (상자 없이 8.5m 트였다)
+  // 달리기 자리 (harness/spots.mjs 의 run). 첫 블록에서는 마당 남쪽 줄의 서쪽 끝에서 동쪽을 보았다 (8.5m 트임).
+  // 볕골 동쪽 큰길은 앞이 30m 트여 같은 조건이다
+  const spot = place(SPOTS.run);
 
   // 서 있기 (숨 쉬기)
-  const stand = await scene("서 있기", 480, { place: east, keys: "[]" });
+  const stand = await scene("서 있기", 480, { place: spot, keys: "[]" });
   put("서 있기", "아래위 폭", mm(rng(pos(stand, 1))), rng(pos(stand, 1)));
   put("서 있기", "앞 들기 폭", dg(rng(rot(stand, 0))), rng(rot(stand, 0)));
 
   // 걸음 흔들림: 움직이기 시작하고 30틱 뒤부터 60틱
   for (const [name, keys, speed] of [["그냥 움직이기", '["forward"]', "5.0m/s"], ["Shift 걷기", '["forward","walk"]', "2.2m/s"], ["앉아 걷기", '["forward","crouch"]', "1.6m/s"]]) {
-    const rows = (await scene(name, 100, { place: east, keys })).slice(30, 90);
+    const rows = (await scene(name, 100, { place: spot, keys })).slice(30, 90);
     put(`${name} (${speed})`, "아래위 폭", mm(rng(pos(rows, 1))), rng(pos(rows, 1)));
     put(`${name} (${speed})`, "좌우 폭", mm(rng(pos(rows, 0))), rng(pos(rows, 0)));
     put(`${name} (${speed})`, "기울기 폭", dg(rng(rot(rows, 2))), rng(rot(rows, 2)));
@@ -73,19 +76,19 @@ try {
   }
 
   // 멈추기: 90틱 움직이다 놓고, 걸음 흔들림 크기가 10% 아래로 가는 틱
-  const stop = await scene("멈추기", 150, { place: east, keys: 'i < 90 ? ["forward"] : []' });
+  const stop = await scene("멈추기", 150, { place: spot, keys: 'i < 90 ? ["forward"] : []' });
   const settle = stop.findIndex((r) => r.i >= 90 && r.sway.amp < 0.1) - 90;
   put("멈추기", "키를 놓고 10% 아래까지", `${settle}틱 (${(settle / 60).toFixed(2)}초)`, settle);
 
   // 시점을 빨리 돌리기: 20틱 동안 한 틱에 3도씩 왼쪽으로, 그다음 멈춤
-  const turn = await scene("시점 돌리기", 80, { place: east, keys: "[]", turn: "i < 20 ? 3 : 0" });
+  const turn = await scene("시점 돌리기", 80, { place: spot, keys: "[]", turn: "i < 20 ? 3 : 0" });
   const lag = rot(turn, 1);
   const back = turn.findIndex((r) => r.i >= 20 && Math.abs(r.sway.rot[1]) < 0.1) - 20;
   put("시점 돌리기 (180도/초)", "총이 늦는 각도 끝", dg(Math.min(...lag)), Math.min(...lag));
   put("시점 돌리기 (180도/초)", "멈추고 따라오기 (0.1도 안)", `${back}틱`, back);
 
   // 점프
-  const jump = await scene("점프", 120, { place: east, keys: 'i === 2 ? ["jump"] : []' });
+  const jump = await scene("점프", 120, { place: spot, keys: 'i === 2 ? ["jump"] : []' });
   const landI = jump.findIndex((r, k) => k > 3 && r.grounded && !jump[k - 1].grounded);
   const airMin = Math.min(...pos(jump.slice(0, landI), 1));
   const landMin = Math.min(...pos(jump.slice(landI, landI + 20), 1));
@@ -93,13 +96,13 @@ try {
   put("점프", "착지에서 가장 깊이", mm(-landMin), -landMin);
 
   // 앉기
-  const crouch = await scene("앉기", 60, { place: east, keys: '["crouch"]' });
+  const crouch = await scene("앉기", 60, { place: spot, keys: '["crouch"]' });
   const c = crouch.at(-1).sway;
   put("앉기", "옮김 (오른쪽, 위, 뒤)", c.pos.map((v) => mm(v)).join(", "), c.pos);
   put("앉기", "기울기", dg(c.rot[2]), c.rot[2]);
 
   // 연사 30발 (방아쇠를 누르고 있기)
-  const spray = await scene("연사", 450, { place: east, keys: 'i < 190 ? ["fire"] : []' });
+  const spray = await scene("연사", 450, { place: spot, keys: 'i < 190 ? ["fire"] : []' });
   put("연사 30발", "총구가 들린 끝", dg(Math.max(...rot(spray.slice(0, 190), 0))), Math.max(...rot(spray.slice(0, 190), 0)));
   put("연사 30발", "좌우 흔들림 폭", dg(rng(rot(spray.slice(20, 190), 1))), rng(rot(spray.slice(20, 190), 1)));
   // 놓으면 화면 반동이 돌아오는 몫만큼 함께 내려온다

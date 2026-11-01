@@ -200,6 +200,17 @@ function seesHeadAround([x, y], target, slack = SPOT_SLACK) {
   return true;
 }
 
+// 그 자리와 둘레 slack 에서 모두 과녁이 나를 보는가 (되쏘는 과녁 앞에 설 자리)
+function seenAround([x, y], target, slack = SPOT_SLACK) {
+  const see = (px, py) => canSee(sightGame.boxes, target, { x: px, y: py, z: 0, crouch: 0 });
+  if (!see(x, y)) return false;
+  for (let k = 0; k < 8; k++) {
+    const a = (k * Math.PI) / 4;
+    if (!see(x + slack * Math.cos(a), y + slack * Math.sin(a))) return false;
+  }
+  return true;
+}
+
 // 지금 자리에서 걸어서 가장 가까운, 과녁 머리가 보이는 칸 (무기마다 거리가 다르다)
 function bestSpot(field, target, { range, slack = SPOT_SLACK, takeHit = false }) {
   let best = null;
@@ -213,7 +224,9 @@ function bestSpot(field, target, { range, slack = SPOT_SLACK, takeHit = false })
       const r = Math.hypot(target.x - x, target.y - y);
       if (r < range[0] || r > range[1]) continue;
       if (!seesHeadAround([x, y], target, slack)) continue;
-      if (takeHit && !canSee(sightGame.boxes, target, { x, y, z: 0, crouch: 0 })) continue;
+      // 되쏘는 과녁은 멈춘 자리가 slack 만큼 어긋나도 나를 봐야 한다 (과녁이 보는 각 140도의 가장자리에 서면
+      // 조금만 비켜도 안 보여 한 발도 쏘지 않는다. 2026-11-01 볕골에서 그랬다)
+      if (takeHit && !seenAround([x, y], target, slack)) continue;
       best = { at: [x, y], length: field.dist[k] };
     }
   }
@@ -532,10 +545,13 @@ function drawMap(legs, spawn) {
 // ------------------------------------------------------------ 한 판
 
 async function play() {
+  // 볕골 평면도는 다섯 과녁을 모두 수비 팀 하나(적호)로 둔다. 1, 2편처럼 두 팀 군인을 다 쓰러뜨려 보려고
+  // 판이 시작하기 전에 둘의 겉모습만 청랑으로 갈아 세운다 (자리도 장비도 그대로다. 손잡이는 바로 뒤에 떼어 낸다)
+  await H_(() => window.__harness.setTeam(["target_02", "target_04"], "wolf"));
   // 순간이동과 장면 준비 손잡이를 떼어 낸다. 이 스크립트가 실수로 써도 바로 오류가 난다.
   await H_(() => {
     const h = window.__harness;
-    for (const name of ["placePlayer", "aimAt", "reviveTargets", "resetWeapon", "resetHealth", "resetTargets", "moveTarget", "detonate", "setGear", "setShooting"]) {
+    for (const name of ["placePlayer", "aimAt", "reviveTargets", "resetWeapon", "resetHealth", "resetTargets", "moveTarget", "detonate", "setGear", "setShooting", "setTeam"]) {
       h[name] = () => {
         throw new Error(`한 판 플레이에서는 ${name} 을 쓰지 않는다`);
       };

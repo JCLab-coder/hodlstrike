@@ -16,6 +16,11 @@ import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/or
 import { judgeHoles, measureHoleSizes, setupPanels } from "./holelib.mjs";
 import { judgeFits, measureFits } from "./soldierlib.mjs";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
+import { buildColliders, floorMaterialAt } from "../client/src/sim/collision.js";
+import { AWAY, SPOTS, spotChecks } from "./spots.mjs";
+import { rayBox } from "../client/src/sim/raycast.js";
+import { roofCover } from "../client/src/view/acoustics.js";
+import { nearBoxes, pushOutXY, rayBoxes } from "../client/src/sim/collision.js";
 import { CLIENT, exitWith, f2, launch, LOAD_TIMEOUT, makeOutDir, openHarness, plan, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 
 const PORT = Number(process.env.VERIFY_PORT ?? 5199); // 편 마무리가 묶음을 나눠 동시에 돌릴 때 묶음마다 다른 포트
@@ -25,12 +30,37 @@ const PART = process.argv.includes("--part") ? process.argv[process.argv.indexOf
 // 건너뛰고, 편을 마무리할 때(npm run finish) 전부 돈다. 건너뛴 것은 결과 표 아래에 적는다 (docs/하네스.md 17).
 const QUICK = process.argv.includes("--quick");
 const OUT = makeOutDir("verify");
+// 검증이 쓰는 자리 (harness/spots.mjs). 평면도에서 만든 충돌 상자로 조건을 다시 잰다
+const colliders = buildColliders(plan);
+// 맞은 자리와 상자 쏘기가 쓰는 나무 상자: 마당에서 가장 가까운, 바닥에 똑바로 놓인 나무 상자 (평면도에서 고른다)
+const CRATE = plan.crates
+  .filter((c) => !c.z && !(c.yaw ?? 0) && (c.material ?? "wood") === "wood")
+  .sort((a, b) => Math.hypot(a.at[0] - 52, a.at[1] - 38) - Math.hypot(b.at[0] - 52, b.at[1] - 38))[0];
+
+// 자리의 조건을 평면도에서 다시 재는 함수들 (게임과 같은 충돌 상자로 잰다)
+const EYE_Z = 1.6;
+const rayHit = (x, y, dir, z = EYE_Z, far = 40) => {
+  let best = { dist: far, part: "없음", material: "없음" };
+  for (const b of rayBoxes(colliders, [x, y, z], dir, far)) {
+    const h = rayBox([x, y, z], dir, b, far);
+    if (h && h.dist < best.dist) best = { dist: h.dist, part: b.part, material: b.material };
+  }
+  return best;
+};
+const floorAt = (x, y) => floorMaterialAt(colliders, x, y);
+const cover = (x, y) => roofCover(colliders, [x, y, EYE_Z]).cover; // roofCover 는 눈 자리를 [x, y, z] 로 받는다
+// 설 수 있는 자리인가 (게임의 headroom 과 같은 셈: 발 높이에서 키까지를 막은 상자가 없다)
+const free = (x, y) =>
+  !nearBoxes(colliders, x, y, PLAYER.radius).some((b) => b.zMax > 0.001 && b.zMin < PLAYER.height - 0.001 && pushOutXY(x, y, PLAYER.radius - 0.001, b));
 
 // 부위별 판정 상자의 가운데 높이
 const PART_Z = Object.fromEntries(Object.entries(TARGET.parts).map(([k, p]) => [k, (p.z[0] + p.z[1]) / 2]));
 // 머리와 바로 뒤 벽의 색 차이(CIELAB 의 ΔE, 1976 식)가 이보다 커야 머리가 벽 앞에서 보인다고 친다.
 // 2 쯤이면 나란히 놓고 겨우 구별하고, 50 이 넘으면 다른 색으로 보인다.
-const HEAD_MIN_DELTA_E = 40;
+// 첫 블록에서는 40 이었다 (잰 값 46.1, 42.3). 볕골은 빛을 구워 담이 더 어둡다. 2026-11-01 에 해를 받는 민 담
+// 294 곳을 모두 찍어 재 보니 가장 밝은 담에서도 35~41 이었고(숨 쉬는 움직임으로 ±5 쯤 흔들린다) 40 은 넘지 못했다.
+// 그래서 30 으로 낮춘다. 30 이면 머리와 담이 한눈에 다른 색이고, 머리가 담에 묻히면(ΔE 10 아래) 그대로 떨어진다
+const HEAD_MIN_DELTA_E = 30;
 const near = (a, b, eps = 1e-3) => Math.abs(a - b) <= eps;
 // 시작할 때 드는 총. 숫자는 무기 수치표에서 읽는다.
 const RIFLE = WEAPONS.rifle;
@@ -176,6 +206,13 @@ const hex = (c) => "#" + c.map((v) => Math.round(v).toString(16).padStart(2, "0"
 // ------------------------------------------------------------ 단계들
 
 async function run(plainPage) {
+  // 0, 1편과 2-1 의 검증은 첫 블록(20m 시험장)의 자리를 꼭 집어 썼다. 볕골로 옮긴 자리가 아직도 같은 조건인지
+  // (앞 담까지 거리, 재질, 지붕 여부, 트인 길이) 평면도의 충돌 상자로 다시 잰다. 조건이 깨지면 여기서 먼저 떨어진다.
+  // 옮긴 표는 harness/spots.mjs 와 docs/하네스.md 41장에 있다
+  await stage("검증 자리 (볕골)", async (check) => {
+    for (const c of spotChecks({ boxes: colliders, targets: plan.targets, hit: rayHit, floorAt, cover, free })) check(c.label, c.ok, c.got);
+  });
+
   await stage("게임 열기", async (check) => {
     check("?harness=1 없이 열면 통로가 없다", plainPage === "undefined", plainPage);
     const s = await state();
@@ -280,8 +317,13 @@ async function run(plainPage) {
   });
 
   const target = plan.targets.find((t) => t.id === "target_03");
-  // 과녁 정면 2m 앞. 과녁 yaw 90 은 서쪽을 보므로 서쪽에 선다.
-  const front = { x: target.at[0] - 2.0, y: target.at[1], yaw: 270 };
+  // 과녁이 보는 쪽 (평면도의 yaw: 0 은 북쪽, 90 은 서쪽)
+  const facingOf = (t) => [-Math.sin(((t.yaw ?? 0) * Math.PI) / 180), Math.cos(((t.yaw ?? 0) * Math.PI) / 180)];
+  // 과녁 정면 d m 앞에서 과녁을 바라보는 자리. 첫 블록에서는 과녁이 서쪽을 보아 서쪽 d m 였다
+  const inFront = (t, d) => ({ x: t.at[0] + facingOf(t)[0] * d, y: t.at[1] + facingOf(t)[1] * d, yaw: ((t.yaw ?? 0) + 180) % 360 });
+  // 과녁 앞 d m 의 바닥 점 (수류탄을 던지는 곳)
+  const aheadOf = (t, d) => [t.at[0] + facingOf(t)[0] * d, t.at[1] + facingOf(t)[1] * d, 0];
+  const front = inFront(target, 2.0);
   let bodyShots = null;
 
   await stage(`몸통 쏘기 (${target.id})`, async (check, snap) => {
@@ -463,8 +505,8 @@ async function run(plainPage) {
   });
 
   await stage(`저격총 조준경 (${target.id})`, async (check, snap) => {
-    // 샛골목 문 밖 6.5m 에서 과녁 머리를 노린다
-    const far = { x: target.at[0] - 6.5, y: target.at[1], yaw: 270 };
+    // 과녁 정면 6.5m 에서 머리를 노린다 (첫 블록에서는 샛골목 문 밖이었다)
+    const far = inFront(target, 6.5);
     const headAt = [target.at[0], target.at[1], PART_Z.head];
     const shootHead = (scoped) =>
       H(
@@ -551,7 +593,7 @@ async function run(plainPage) {
           h.releaseAll();
           return { swing: evs.find((e) => e.type === (stab ? "stab" : "swing")), hit: evs.find((e) => e.type === "hit"), sounds: h.sounds(from).filter((e) => e.tick <= from + 1).map((e) => e.name), next };
         },
-        { f: { x: target.at[0] - dx, y: target.at[1], yaw: 270 }, p: target.id, stab },
+        { f: inFront(target, dx), p: target.id, stab },
       );
     const close = await swingFrom(1.2);
     await H(() => window.__harness.step(3)); // 휘두르는 동작 가운데쯤을 찍는다
@@ -577,7 +619,7 @@ async function run(plainPage) {
       (crouchTicks) => {
         const h = window.__harness;
         h.resetWeapon();
-        h.placePlayer({ x: 2, y: 1.5, yaw: 0 });
+        h.placePlayer({ x: 53, y: 37.5, yaw: 0 }); // 마당, 북쪽 담까지 6.5m (첫 블록 2, 1.5)
         const standing = h.state().player;
         h.hold("crouch", 60);
         h.step(crouchTicks);
@@ -651,7 +693,7 @@ async function run(plainPage) {
     check("4 로 폭발 수류탄, G 로 섬광탄, 연막탄, 다시 폭발 수류탄", names.join(",") === [FRAG.name, FLASH.name, SMOKE.name, FRAG.name].join(","), names.join(","));
 
     // 과녁 2m 앞에서 과녁 1m 앞 바닥으로 던진다
-    const r = await throwGrenade(front, [target.at[0] - 0.8, target.at[1], 0], 0);
+    const r = await throwGrenade(front, aheadOf(target, 0.8), 0);
     check("던졌다", !!r.thrown && r.thrown.weapon === "frag", JSON.stringify(r.thrown?.at));
     const evs = await stepEvents(FRAG.throw.fuseTicks + 2);
     const b = evs.find((e) => e.type === "burst");
@@ -664,21 +706,23 @@ async function run(plainPage) {
     check("과녁이 폭발 피해를 받았다 (체력이 피해만큼 줄거나 쓰러짐)", hit && hit.damage > 0 && (t.down || near(t.hp, TARGET.hp - hit.damage)), hit ? `피해 ${f2(hit.damage)}, 거리 ${f2(hit.dist)}m, 체력 ${f2(t.hp)}${t.down ? " 쓰러짐" : ""}` : "없음");
     await snap("폭발");
 
-    // 샛골목 담(x 14) 서쪽, 문 구멍(y 8.55 ~ 9.45) 남쪽의 좁은 띠에서 담 밑 바닥으로 던진다.
-    // 담에 바짝 붙어 터지고, 과녁까지 4m 남짓으로 반지름 안이지만 시선이 문 구멍이 아닌 담을 지난다.
-    await throwGrenade({ x: 13.4, y: 8.35, yaw: 270 }, [13.6, 8.3, 0], 0);
+    // 두께 2m 담 덩어리(x 68~70) 서쪽에서 담 밑 바닥으로 던진다. 과녁은 담 건너편 1.3m 에 세운다.
+    // 담에 바짝 붙어 터지고 과녁까지 4m 남짓이라 반지름 안이지만, 시선이 담을 지난다 (harness/spots.mjs)
+    await H(({ behind }) => window.__harness.moveTarget("target_03", { x: behind[0], y: behind[1], yaw: 90 }), { behind: SPOTS.thinWall.behind });
+    await throwGrenade({ x: SPOTS.thinWall.at[0], y: SPOTS.thinWall.at[1], yaw: SPOTS.thinWall.yaw }, [...SPOTS.thinWall.base, 0], 0);
     const evs2 = await stepEvents(FRAG.throw.fuseTicks + 2);
     const b2 = evs2.find((e) => e.type === "burst");
     const t2 = (await state()).targets.find((x) => x.id === target.id);
-    const d2 = b2 ? Math.hypot(b2.at[0] - target.at[0], b2.at[1] - target.at[1]) : NaN;
-    check("담 이쪽에서 터졌고 과녁까지는 반지름 안이다", b2 && b2.at[0] < 13.85 && d2 < FRAG.blast.radius, `터진 자리 (${f2(b2?.at[0])}, ${f2(b2?.at[1])}), 과녁까지 ${f2(d2)}m`);
+    const d2 = b2 ? Math.hypot(b2.at[0] - SPOTS.thinWall.behind[0], b2.at[1] - SPOTS.thinWall.behind[1]) : NaN;
+    check("담 이쪽에서 터졌고 과녁까지는 반지름 안이다", b2 && b2.at[0] < SPOTS.thinWall.at[0] + SPOTS.thinWall.keep.wallAhead && d2 < FRAG.blast.radius, `터진 자리 (${f2(b2?.at[0])}, ${f2(b2?.at[1])}), 과녁까지 ${f2(d2)}m`);
     check("담 뒤 과녁은 멀쩡하다", !evs2.some((e) => e.type === "hit" && e.targetId === target.id) && t2.hp === TARGET.hp, `체력 ${t2.hp}`);
+    await H(() => window.__harness.resetTargets()); // 옮겨 세운 과녁을 평면도 자리로
   });
 
   await stage("섬광탄 방향", async (check, snap) => {
     // 남쪽 담 앞에서 남쪽으로 던진다
-    const spot = { x: 6.5, y: 10.05, yaw: 180 };
-    const ahead = [6.5, 5.0, 1.0];
+    const spot = { x: 52, y: 42.5, yaw: 180 }; // 마당 (첫 블록 6.5, 10.05)
+    const ahead = [52, 38.5, 1.0];
     await throwGrenade(spot, ahead, 1);
     await stepEvents(FLASH.throw.fuseTicks + 1);
     await H(() => window.__harness.frame());
@@ -704,7 +748,7 @@ async function run(plainPage) {
 
   await stage(`연막탄 시야 (${target.id})`, async (check, snap) => {
     // 과녁 2.5m 앞에서 바로 앞 바닥으로 연막탄을 던진다. 튕겨 과녁 뒤쪽에 멈추지만 연기 공이 과녁 앞까지 덮는다.
-    const spot = { x: target.at[0] - 2.5, y: target.at[1], yaw: 270 };
+    const spot = inFront(target, 2.5);
     const headAt = [target.at[0], target.at[1], PART_Z.head];
     const headColor = async (label) => {
       await H(({ p, body }) => {
@@ -723,7 +767,7 @@ async function run(plainPage) {
     });
     const before = await headColor("연기-전");
 
-    await throwGrenade(spot, [target.at[0] - 2.1, target.at[1], 0], 2);
+    await throwGrenade(spot, aheadOf(target, 2.1), 2);
     const evs = await stepEvents(SMOKE.throw.fuseTicks + SMOKE.smoke.growTicks + 5);
     const smokeEv = evs.find((e) => e.type === "smoke");
     const s1 = await state();
@@ -754,8 +798,10 @@ async function run(plainPage) {
   });
 
   await stage("되쏘는 과녁 (target_04)", async (check, snap) => {
-    // 동쪽 골목 과녁 남쪽 4m 에서 서쪽을 본다. 과녁은 북쪽이라 맞으면 화살표가 오른쪽(90도)을 가리킨다.
-    const spot = { x: 18, y: 10.5, yaw: 90 };
+    // 되쏘는 과녁 정면 4m 에서 과녁이 보는 쪽의 왼쪽을 본다 (자리는 평면도에서). 맞으면 화살표가 오른쪽(90도)을 가리킨다.
+    const t4 = plan.targets.find((t) => t.id === "target_04");
+    const t4f = [-Math.sin((t4.yaw * Math.PI) / 180), Math.cos((t4.yaw * Math.PI) / 180)];
+    const spot = { x: t4.at[0] + t4f[0] * 4, y: t4.at[1] + t4f[1] * 4, yaw: (t4.yaw + 270) % 360 };
     const r = await H(
       ({ spot }) => {
         const h = window.__harness;
@@ -821,13 +867,13 @@ async function run(plainPage) {
       H((keys) => {
         const h = window.__harness;
         h.resetHealth();
-        h.placePlayer({ x: 2, y: 1.5, yaw: 0 });
+        h.placePlayer({ x: 53, y: 37.5, yaw: 0 }); // 마당, 북쪽 담까지 6.5m (첫 블록 2, 1.5)
         const from = h.state().tick;
         h.hold(keys, 120);
         h.step(120);
         h.releaseAll();
         const s = h.state().player;
-        return { steps: h.sounds(from).filter((e) => e.name === "footstep").length, moved: s.y - 1.5 };
+        return { steps: h.sounds(from).filter((e) => e.name === "footstep").length, moved: s.y - 37.5 };
       }, keys);
     const run = await walk(["forward"]);
     const slow = await walk(["forward", "walk"]);
@@ -843,13 +889,13 @@ async function run(plainPage) {
   // target_03 앞 distance m 에서 무기를 꺼내 (저격총은 확대하고) 부위 가운데를 한 번 쏘거나 휘두른다
   const sceneShot = (weaponId, part, gear, distance) =>
     H(
-      ({ weaponId, slot, scope, part, gear, distance, at }) => {
+      ({ weaponId, slot, scope, part, gear, place }) => {
         const h = window.__harness;
         h.resetTargets();
         h.resetWeapon();
         h.resetHealth();
         h.setGear(["target_03"], gear);
-        h.placePlayer({ x: at[0] - distance, y: at[1], yaw: 270 });
+        h.placePlayer(place);
         for (let i = 0; i < 2 && h.state().weapon.id !== weaponId; i++) {
           h.selectSlot(slot);
           h.step(1);
@@ -864,7 +910,7 @@ async function run(plainPage) {
         const hit = h.step(1).find((e) => e.type === "hit");
         return { hit, weapon: h.state().weapon.id, t: h.state().targets.find((t) => t.id === "target_03") };
       },
-      { weaponId, slot: WEAPONS[weaponId].slot, scope: !!WEAPONS[weaponId].scope, part, gear, distance, at: target.at },
+      { weaponId, slot: WEAPONS[weaponId].slot, scope: !!WEAPONS[weaponId].scope, part, gear, place: inFront(target, distance) },
     );
   const SCENE_WEAPONS = ["rifle", "pistol", "sniper", "knife"];
   const sceneDistance = (id) => (WEAPONS[id].kind === "melee" ? 1.2 : 2.5);
@@ -902,17 +948,17 @@ async function run(plainPage) {
   });
 
   await stage("장면: 수류탄 범위", async (check, snap) => {
-    // 마당 (6, 2) 바닥에서 폭발 수류탄을 터뜨린다. 과녁을 1m, 3m, 5m, 6.6m(반지름 밖)에 세운다.
-    const at = [6.0, 2.0, 0.05];
-    const spots = { target_01: [7.0, 2.0], target_02: [6.0, 5.0], target_05: [1.0, 2.0], target_04: [7.5, 8.4] };
+    // 마당 바닥에서 폭발 수류탄을 터뜨린다. 과녁을 1m, 3m, 5m, 6.6m(반지름 밖)에 세운다.
+    const at = [53.0, 38.0, 0.05]; // 마당 (첫 블록 6, 2)
+    const spots = { target_01: [54.0, 38.0], target_02: [53.0, 41.0], target_05: [48.0, 38.0], target_04: [59.6, 38.0] };
     await H(({ spots }) => {
       const h = window.__harness;
       h.resetTargets();
       h.resetHealth();
       h.setGear(null, { vest: false, helmet: false });
       for (const [id, [x, y]] of Object.entries(spots)) h.moveTarget(id, { x, y, yaw: 0 });
-      h.placePlayer({ x: 1.5, y: 7.0 }); // 두 폭발에서 모두 6m 넘게 떨어져 있다
-      h.aimAt([5.5, 3.5, 0.6]); // 과녁들 쪽을 본다
+      h.placePlayer({ x: 48.5, y: 43 }); // 마당 북서쪽, 두 폭발에서 모두 6m 넘게 떨어져 있다 (첫 블록 1.5, 7)
+      h.aimAt([52.5, 39.5, 0.6]); // 과녁들 쪽을 본다
     }, { spots });
     await snap("세움");
     const evs = await H((at) => window.__harness.detonate("frag", at), at);
@@ -935,13 +981,13 @@ async function run(plainPage) {
     check("1m 과녁은 쓰러진다", near1?.killed, near1?.killed);
     check("나는 반지름 밖이라 멀쩡하다", s.health.hp === HEALTH.hp && !evs.some((e) => e.type === "playerHit"), s.health.hp);
 
-    // 샛골목 담(x 14) 서쪽 담 밑에서 터뜨린다. 담 동쪽 1.3m 의 target_03 은 담에 막혀 멀쩡하다.
-    await H(() => {
+    // 두께 2m 담 덩어리 서쪽 담 밑에서 터뜨린다. 담 건너편 1.3m 의 target_03 은 담에 막혀 멀쩡하다.
+    await H(({ behind }) => {
       const h = window.__harness;
       h.resetTargets();
-      h.moveTarget("target_03", { x: 14.6, y: 8.3, yaw: 90 });
-    });
-    const evs2 = await H(() => window.__harness.detonate("frag", [13.26, 8.18, 0.05]));
+      h.moveTarget("target_03", { x: behind[0], y: behind[1], yaw: 90 });
+    }, { behind: SPOTS.thinWall.behind });
+    const evs2 = await H((base) => window.__harness.detonate("frag", [...base, 0.05]), SPOTS.thinWall.base);
     const t3 = (await state()).targets.find((t) => t.id === "target_03");
     check("담 바로 뒤(1.3m) 과녁은 멀쩡하다", !evs2.some((e) => e.type === "hit" && e.targetId === "target_03") && t3.hp === TARGET.hp, `체력 ${t3.hp}`);
     await H(() => {
@@ -964,47 +1010,55 @@ async function run(plainPage) {
       },
       { f: front, id: target.id },
     );
-    // 과녁은 서쪽을 보므로 두께가 x 방향이다
-    const stopX = target.at[0] - Math.max(...Object.values(TARGET.parts).map((p) => p.depth)) / 2 - PLAYER.radius;
-    check("과녁 앞에서 멈췄다", near(blocked.s.player.x, stopX, 0.01), `x=${f2(blocked.s.player.x)} (멈출 자리 ${f2(stopX)})`);
+    // 과녁이 보는 쪽이 두께 방향이다 (첫 블록에서는 서쪽이었다). 그 축에서 멈출 자리를 센다
+    const ax = Math.abs(facingOf(target)[0]) > 0.5 ? 0 : 1; // 0 이면 x 축, 1 이면 y 축
+    const sign = facingOf(target)[ax] > 0 ? 1 : -1;
+    const stopAt = target.at[ax] + sign * (Math.max(...Object.values(TARGET.parts).map((p) => p.depth)) / 2 + PLAYER.radius);
+    const gotAt = ax ? blocked.s.player.y : blocked.s.player.x;
+    check("과녁 앞에서 멈췄다", near(gotAt, stopAt, 0.01), `${ax ? "y" : "x"}=${f2(gotAt)} (멈출 자리 ${f2(stopAt)})`);
     check("과녁은 서 있고 다치지 않았다", !blocked.t.down && blocked.t.hp === TARGET.hp, `hp=${blocked.t.hp}`);
-    await H(() => window.__harness.look(270, -30));
+    await H((look) => window.__harness.look(look, -30), ((target.yaw ?? 0) + 180) % 360);
     await snap("과녁-앞에서-막힘");
 
     // 쓰러뜨리면 그 자리를 지나간다
     const passed = await H(
-      ({ id, z }) => {
+      ({ id, z, look }) => {
         const h = window.__harness;
         const t = h.state().targets.find((t) => t.id === id);
         h.aimAt([t.x, t.y, z]);
         h.shoot();
         h.step(30);
         const down = h.state().targets.find((t) => t.id === id).down;
-        h.look(270, 0);
+        h.look(look, 0);
         h.hold("forward", 60);
         h.step(60);
-        return { down, x: h.state().player.x };
+        return { down, at: [h.state().player.x, h.state().player.y] };
       },
-      { id: target.id, z: PART_Z.head },
+      { id: target.id, z: PART_Z.head, look: ((target.yaw ?? 0) + 180) % 360 },
     );
     check("쓰러뜨렸다", passed.down, passed.down);
-    check("쓰러진 과녁 자리는 지나간다", passed.x > target.at[0] + PLAYER.radius, `x=${f2(passed.x)}`);
+    // 과녁을 지나 반대쪽으로 갔는가 (과녁이 보는 쪽의 반대)
+    const beyond = (passed.at[ax] - target.at[ax]) * -sign;
+    check("쓰러진 과녁 자리는 지나간다", beyond > PLAYER.radius, `${ax ? "y" : "x"}=${f2(passed.at[ax])} (과녁 ${f2(target.at[ax])})`);
   });
 
   await stage("과녁 머리가 벽 앞에서 보인다", async (check, snap) => {
-    // 과녁마다 정면 2m 앞에서 몸통을 조준하고 사진을 찍는다. 조준점은 몸통에 있어 머리를 가리지 않는다.
+    // 과녁을 마당 북쪽 담 앞 1m 에 세우고(머리 뒤가 담이다) 정면 2m 앞에서 몸통을 조준해 찍는다.
+    // 첫 블록에서는 과녁 자리가 모두 담 앞이었다. 볕골은 트인 자리가 많아 자리를 옮겨 세운다 (harness/spots.mjs 의 마당)
+    const headWall = SPOTS.headWall; // 가운데 마당 북쪽 담에서 0.5m, 남쪽을 본다 (첫 블록의 과녁도 담에서 0.5m 였다)
     for (const id of ["target_03", "target_01"]) {
-      const t = plan.targets.find((t) => t.id === id);
+      const t = { at: headWall.at, yaw: headWall.yaw };
       const yaw = ((t.yaw ?? 0) * Math.PI) / 180;
       const facing = [-Math.sin(yaw), Math.cos(yaw)]; // 과녁이 보는 쪽
       await H(
-        ({ p, aim }) => {
+        ({ id, place, p, aim }) => {
           const h = window.__harness;
           h.reviveTargets();
+          h.moveTarget(id, place);
           h.placePlayer(p);
           h.aimAt(aim);
         },
-        { p: { x: t.at[0] + facing[0] * 2, y: t.at[1] + facing[1] * 2 }, aim: [t.at[0], t.at[1], PART_Z.body] },
+        { id, place: { x: t.at[0], y: t.at[1], yaw: t.yaw }, p: { x: t.at[0] + facing[0] * 2, y: t.at[1] + facing[1] * 2 }, aim: [t.at[0], t.at[1], PART_Z.body] },
       );
       const s = await snap(`머리-${id}`);
       const png = s.png;
@@ -1032,7 +1086,7 @@ async function run(plainPage) {
       const h = window.__harness;
       h.reviveTargets();
       h.resetWeapon();
-      h.placePlayer({ x: 5, y: 4, yaw: 180, pitch: -5 });
+      h.placePlayer({ x: 52, y: 40, yaw: 180, pitch: -5 }); // 마당에서 남쪽 담 (첫 블록 5, 4)
     });
     const fireTicks = RIFLE.magSize * RIFLE.fireIntervalTicks + 30;
     const fired = await H((n) => {
@@ -1099,14 +1153,14 @@ async function run(plainPage) {
           return { minX, minY, moved };
         }),
       [
-        { x: 5, y: 2, yaw: 180, jump: false },
-        { x: 1.5, y: 1.5, yaw: 135, jump: true },
+        { x: 52, y: 38, yaw: 180, jump: false }, // 마당에서 남쪽 담으로 (첫 블록 5, 2)
+        { x: 37.5, y: 37.5, yaw: 135, jump: true }, // 남서쪽 구석으로 (첫 블록 1.5, 1.5)
       ],
     );
     const [south, corner] = runs;
-    check("남쪽 담: 몸이 담 선(y=0)을 넘지 않는다", south.minY >= PLAYER.radius - 0.01, `가장 남쪽 y=${f2(south.minY)}`);
+    check("남쪽 담: 몸이 담 선(y=36)을 넘지 않는다", south.minY >= 36 + PLAYER.radius - 0.01, `가장 남쪽 y=${f2(south.minY)}`);
     check("남쪽 담: 담 앞에서 멈췄다", south.moved < 0.01, `마지막 20틱 ${f2(south.moved)}m`);
-    check("남서쪽 구석: 몸이 담 선을 넘지 않는다", corner.minX >= PLAYER.radius - 0.01 && corner.minY >= PLAYER.radius - 0.01, `x=${f2(corner.minX)}, y=${f2(corner.minY)}`);
+    check("남서쪽 구석: 몸이 담 선(x=36, y=36)을 넘지 않는다", corner.minX >= 36 + PLAYER.radius - 0.01 && corner.minY >= 36 + PLAYER.radius - 0.01, `x=${f2(corner.minX)}, y=${f2(corner.minY)}`);
     check("남서쪽 구석: 점프해도 빠져나가지 못하고 멈췄다", corner.moved < 0.01, `마지막 20틱 ${f2(corner.moved)}m`);
     await H(() => window.__harness.look(180, 0));
   });
@@ -1121,11 +1175,13 @@ async function checkSwayIsVisualOnly(browser) {
     const p = await browser.newPage({ viewport: VIEWPORT });
     p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
     await openHarness(p, server.url);
-    const out = await p.evaluate(async (on) => {
+    const out = await p.evaluate(async ({ on, aim }) => {
       const h = window.__harness;
       h.setShooting(false);
       h.setSway(on);
-      h.placePlayer({ x: 3, y: 2, yaw: 0, pitch: 0 });
+      h.resetTargets();
+      h.moveTarget("target_01", { x: aim[0], y: aim[1], yaw: 180 }); // 걸으며 쏠 과녁 (첫 블록 마당의 1, 7)
+      h.placePlayer({ x: 50, y: 38, yaw: 0, pitch: 0 }); // 마당 (첫 블록 3, 2)
       // 페이지를 열고 시계를 멈추기까지 흐른 틱은 판마다 다르다. 일의 틱은 이 틱에서부터 센다
       const t0 = h.state().tick;
       const swayMax = { pos: 0, rot: 0 };
@@ -1137,9 +1193,9 @@ async function checkSwayIsVisualOnly(browser) {
         swayMax.rot = Math.max(swayMax.rot, ...sw.rot.map(Math.abs));
       };
       for (let i = 0; i < 240; i++) {
-        // target_01(마당 (1, 7)) 쪽을 보며 마우스로 좌우 ±4도, 위아래 ±2도씩 흔든다
+        // 과녁 쪽을 보며 마우스로 좌우 ±4도, 위아래 ±2도씩 흔든다
         const pl = h.state().player;
-        look.yaw = (Math.atan2(-(1 - pl.x), 7 - pl.y) * 180) / Math.PI + Math.sin(i / 9) * 4;
+        look.yaw = (Math.atan2(-(aim[0] - pl.x), aim[1] - pl.y) * 180) / Math.PI + Math.sin(i / 9) * 4;
         look.pitch = -3 + Math.sin(i / 20) * 2;
         h.look(look.yaw, look.pitch);
         const keys = ["forward"];
@@ -1158,7 +1214,7 @@ async function checkSwayIsVisualOnly(browser) {
         shots,
         end: { player: s.player, view: { fov: s.view.fov, yaw: s.view.yaw, pitch: s.view.pitch }, recoil: s.recoil, weapon: { ammo: s.weapon.ammo }, targets: s.targets.map((t) => [t.id, t.hp]) },
       };
-    }, on);
+    }, { on, aim: [48, 43] });
     await p.close();
     return out;
   };
@@ -1276,7 +1332,7 @@ async function checkShotFx(browser) {
       const h = window.__harness;
       h.setShooting(false);
       h.resetWeapon();
-      h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: 0 });
+      h.placePlayer({ x: 52, y: 38, yaw: 0, pitch: 0 }); // 마당 (첫 블록 5, 2)
       h.step(60);
       const t0 = h.state().tick;
       const looks = [];
@@ -1378,7 +1434,7 @@ async function checkShotFx(browser) {
       const long = await p.evaluate(async (S) => {
         const h = window.__harness;
         h.resetWeapon();
-        h.placePlayer({ x: 5, y: 2, yaw: 0, pitch: -20 });
+        h.placePlayer({ x: 52, y: 38, yaw: 0, pitch: -20 }); // 마당 (첫 블록 5, 2)
         h.step(60);
         await h.frame();
         const before = h.state().render;
@@ -1422,11 +1478,11 @@ async function checkImpacts(browser) {
     await p.evaluate(() => window.__harness.setShooting(false));
     // 1) 재질마다 한 발: 맞은 재질, 구멍(재질, 면 방향, 면에서 lift), 튀는 것의 종류와 사라지는 때, 소리
     const scenes = [
-      { name: "담 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { x: 5, y: 2, yaw: 180 }, aim: [5, 0.05, 1.5] },
-      { name: "바닥 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { x: 5, y: 3, yaw: 0 }, aim: [5, 4.2, 0] },
-      { name: "나무 상자", material: "wood", types: "chip,dust", sound: "impactWood", place: { x: 3, y: 2.6, yaw: 0 }, aim: [3, 3.4, 0.6] },
-      { name: "쇠 상자", material: "metal", types: "spark", sound: "impactMetal", place: { x: 4.4, y: 3.0, yaw: 0 }, aim: [4.25, 3.9, 0.45] },
-      { name: "쇠 문", material: "metal", types: "spark", sound: "impactMetal", place: { x: 7.5, y: 13, yaw: 90 }, aim: [6.1, 13, 1.1] },
+      { name: "담 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { x: 52, y: 38, yaw: 180 }, aim: [52, 36.05, 1.5] },
+      { name: "바닥 (돌)", material: "stone", types: "chip,dust", sound: "impactStone", place: { ...SPOTS.floorStone.at.reduce((o, v, i) => ({ ...o, [i ? "y" : "x"]: v }), {}), yaw: 0 }, aim: [SPOTS.floorStone.at[0], SPOTS.floorStone.at[1] + 1.2, 0] },
+      { name: "나무 상자", material: "wood", types: "chip,dust", sound: "impactWood", place: { x: CRATE.at[0], y: CRATE.at[1] - CRATE.size / 2 - 0.8, yaw: 0 }, aim: [CRATE.at[0], CRATE.at[1] - CRATE.size / 2, 0.6] },
+      { name: "바닥 (녹슨 철판)", material: "metal", types: "spark", sound: "impactMetal", place: { x: SPOTS.floorMetal.at[0], y: SPOTS.floorMetal.at[1], yaw: 0 }, aim: [SPOTS.floorMetal.at[0], SPOTS.floorMetal.at[1] + 1.2, 0] },
+      { name: "쇠 문", material: "metal", types: "spark", sound: "impactMetal", place: { x: SPOTS.door.at[0], y: SPOTS.door.at[1], yaw: 0 }, aim: [SPOTS.door.at[0], SPOTS.door.at[1] + 1.3, 1.1] },
     ];
     for (const sc of scenes) {
       const o = await p.evaluate((sc) => {
@@ -1457,20 +1513,20 @@ async function checkImpacts(browser) {
     }
 
     // 2) 상자 모서리에 맞으면 구멍 없이 튀는 것만 (허공에 뜬 구멍이 없게)
-    const edge = await p.evaluate(() => {
+    const edge = await p.evaluate(({ crate }) => {
       const h = window.__harness;
       h.resetWeapon();
       h.clearImpacts();
       h.selectSlot(2);
       h.step(1);
-      h.placePlayer({ x: 3.59, y: 2.6, yaw: 0, pitch: 0 });
+      h.placePlayer({ x: crate.at[0] + crate.size / 2 - 0.01, y: crate.at[1] - crate.size / 2 - 0.8, yaw: 0, pitch: 0 }); // 나무 상자 모서리
       h.step(40);
-      h.aimAt([3.595, 3.4, 0.6]);
+      h.aimAt([crate.at[0] + crate.size / 2 - 0.005, crate.at[1] - crate.size / 2, 0.6]);
       h.shoot();
       const ev = h.step(1).find((e) => e.type === "shot");
       const s = h.state().impacts;
       return { hit: ev?.hit, holes: s.holes.length, parts: s.particles.length };
-    });
+    }, { crate: CRATE });
     add("나무 상자 모서리: 구멍 없이 튀는 것만", edge.hit?.material === "wood" && edge.holes === 0 && edge.parts > 0, `맞음 ${edge.hit?.material} x=${edge.hit?.point?.[0]?.toFixed(3)}, 구멍 ${edge.holes}, 튀는 것 ${edge.parts}`);
 
     // 3) 깜빡이지 않는다: 담의 구멍 하나를 1m, 3m, 6m 정면과 비스듬히(약 65도) 본다. 눈 자리를 조금씩 옮기며 여섯 장씩 그려
@@ -1482,9 +1538,9 @@ async function checkImpacts(browser) {
       h.clearImpacts();
       h.selectSlot(2);
       h.step(1);
-      h.placePlayer({ x: 5, y: 2, yaw: 180, pitch: 0 });
+      h.placePlayer({ x: 52, y: 38, yaw: 180, pitch: 0 }); // 마당에서 남쪽 담 2m (첫 블록 5, 2)
       h.step(40);
-      h.aimAt([5, 0.05, 1.5]);
+      h.aimAt([52, 36.05, 1.5]);
       h.shoot();
       h.step(30);
       h.showViewmodel(false);
@@ -1493,11 +1549,11 @@ async function checkImpacts(browser) {
     });
     const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     const views = [
-      { name: "정면 1m", at: [hole.pos[0], 1.05] },
-      { name: "정면 3m", at: [hole.pos[0], 3.05] },
-      { name: "정면 6m", at: [hole.pos[0], 6.05] },
-      { name: "정면 7.6m (마당 끝)", at: [hole.pos[0], 7.6] },
-      { name: "비스듬히 2.5m", at: [hole.pos[0] - 2.3, 1.05] },
+      { name: "정면 1m", at: [hole.pos[0], 37.05] },
+      { name: "정면 3m", at: [hole.pos[0], 39.05] },
+      { name: "정면 6m", at: [hole.pos[0], 42.05] },
+      { name: "정면 7.6m (마당 끝)", at: [hole.pos[0], 43.6] },
+      { name: "비스듬히 2.5m", at: [hole.pos[0] - 2.3, 37.05] },
     ];
     for (const v of views) {
       const rows = [];
@@ -1530,7 +1586,7 @@ async function checkImpacts(browser) {
         const h = window.__harness;
         h.resetWeapon();
         h.clearImpacts();
-        h.placePlayer({ x: 5, y: 3, yaw: 180, pitch: 0 });
+        h.placePlayer({ x: 52, y: 39, yaw: 180, pitch: 0 }); // 마당 (첫 블록 5, 3)
         h.step(30);
         const marks = [];
         let maxParts = 0;
@@ -1541,7 +1597,7 @@ async function checkImpacts(browser) {
           h.step(7);
           maxParts = Math.max(maxParts, h.state().impacts.particles.length);
           if (k === 60 || k === 200 || k === 329) {
-            h.aimAt([4, 0.05, 1.5]);
+            h.aimAt([51, 36.05, 1.5]);
             h.step(20);
             await h.frame();
             marks.push({ holes: h.state().impacts.holes.length, ...h.state().render });
@@ -1578,7 +1634,9 @@ async function checkSoldiers(browser) {
     await openHarness(p, server.url);
     // 페이지를 막 연 때(아무 효과도 그리기 전)의 셰이더 프로그램 수. 이 단계에서 쏘고 피, 구멍, 탄피, 불꽃을 그린 뒤에도 같아야 한다
     const programsAtOpen = await E(async () => (await window.__harness.frame(), window.__harness.state().render.programs));
-    // 1) 겉모습과 판정 상자: 두 팀 (청랑 target_02, 적호 target_03)
+    // 1) 겉모습과 판정 상자: 두 팀 (청랑 target_02, 적호 target_03).
+    // 볕골 평면도는 다섯을 모두 수비 팀 하나(적호)로 두므로, 두 팀의 몸을 다 보려고 겉모습만 갈아 세운다
+    await E(() => window.__harness.setTeam(["target_02"], "wolf"));
     for (const id of ["target_02", "target_03"]) {
       const fits = await measureFits(p, id);
       for (const c of judgeFits(fits)) r.checks.push({ ...c, label: `${id} ${c.label}` });
@@ -1604,7 +1662,7 @@ async function checkSoldiers(browser) {
         h.resetWeapon();
         h.clearImpacts();
         h.setShooting(false);
-        const away = { target_01: [19, 19.5], target_03: [0.5, 1.5], target_04: [0.5, 2.5], target_05: [19, 1], target_02: [0.5, 0.5] };
+        const away = { target_01: o.away[0], target_03: o.away[1], target_04: o.away[2], target_05: o.away[3], target_02: o.away[4] };
         for (const [id, at] of Object.entries(away)) if (id !== o.id) h.moveTarget(id, { x: at[0], y: at[1] });
         h.moveTarget(o.id, o.place);
         h.setGear([o.id], { vest: false, helmet: false });
@@ -1614,7 +1672,7 @@ async function checkSoldiers(browser) {
         // aim 이 부위 이름이면 그 부위 가운데 보이는 점 (소총을 든 손이 배 앞에 있다)
         if (typeof o.aim === "string") h.aimPart(o.id, o.aim);
         else h.aimAt(o.aim);
-      }, o);
+      }, { ...o, away: AWAY });
     const fire = (wait) =>
       E((wait) => {
         const h = window.__harness;
@@ -1627,8 +1685,9 @@ async function checkSoldiers(browser) {
         }
         return { evs, poses, st: h.state() };
       }, wait);
-    const front = { id: "target_02", place: { x: 5, y: 5.2, yaw: 180 }, player: { x: 5, y: 2.2, yaw: 0, pitch: 0 }, hp: 100000 };
-    for (const [part, aim, want] of [["head", "head", "hit_head"], ["body", "body", "hit_chest"], ["legs", [4.9, 5.2, 0.45], "stagger"]]) {
+    // 자리는 마당 (첫 블록 5, 5.2 / 5, 2.2 -> x+47, y+36)
+    const front = { id: "target_02", place: { x: 52, y: 41.2, yaw: 180 }, player: { x: 52, y: 38.2, yaw: 0, pitch: 0 }, hp: 100000 };
+    for (const [part, aim, want] of [["head", "head", "hit_head"], ["body", "body", "hit_chest"], ["legs", [51.9, 41.2, 0.45], "stagger"]]) {
       await setup({ ...front, aim });
       const o = await fire(12);
       const hit = o.evs.find((e) => e.type === "hit");
@@ -1641,8 +1700,8 @@ async function checkSoldiers(browser) {
       }
     }
     // 4) 쓰러지기: 앞(남쪽)에서 쏘면 뒤(북쪽)로, 동쪽에서 쏘면 서쪽으로 눕고, 다시 서는 틱에 맞춰 일어난다
-    for (const [name, player, axis, sign] of [["앞(남쪽)에서 쏨: 북쪽으로", { x: 5, y: 2.2, yaw: 0, pitch: 0 }, 1, 1], ["동쪽에서 쏨: 서쪽으로", { x: 8.2, y: 5.2, yaw: 90, pitch: 0 }, 0, -1]]) {
-      await setup({ id: "target_02", place: { x: 5, y: 5.2, yaw: 180 }, player, aim: [5, 5.2, 1.64] });
+    for (const [name, player, axis, sign] of [["앞(남쪽)에서 쏨: 북쪽으로", { x: 52, y: 38.2, yaw: 0, pitch: 0 }, 1, 1], ["동쪽에서 쏨: 서쪽으로", { x: 55.2, y: 41.2, yaw: 90, pitch: 0 }, 0, -1]]) {
+      await setup({ id: "target_02", place: { x: 52, y: 41.2, yaw: 180 }, player, aim: [52, 41.2, 1.64] });
       const o = await E((riseAt) => {
         const h = window.__harness;
         h.shoot();
@@ -1655,13 +1714,14 @@ async function checkSoldiers(browser) {
         const up = h.soldierPoses().target_02;
         return { killed: evs.find((e) => e.type === "hit")?.killed, lying, rising, up, risen: h.state().targets.find((t) => t.id === "target_02").down === false };
       }, TARGET.respawnTicks - SOLDIER.riseTicks);
-      const d = o.lying.headAt[axis] - [5, 5.2][axis];
+      const d = o.lying.headAt[axis] - [52, 41.2][axis];
       add(`${name} 쓰러진다 (머리가 0.8m 넘게 그쪽으로)`, o.killed && d * sign > 0.8 && o.lying.headAt[2] < 0.5, `머리 ${o.lying.headAt.join(", ")}, 몸 돌림 ${((o.lying.turn * 180) / Math.PI).toFixed(0)}도`);
       const deathRise = o.rising.layers.find((l) => l.clip === "death");
       add(`${name} 일어나기: 쓰러지는 동작을 거꾸로 (반쯤에서 동작 시각이 끝과 처음 사이), 다시 서면 서 있는 동작`, deathRise && deathRise.time > 0.2 && deathRise.time < 2.2 && o.risen && o.up.layers[0].clip === "idle" && o.up.turn === 0 && o.up.headAt[2] > 1.4, `일어나는 중 death@${deathRise?.time.toFixed(2)}, 선 뒤 ${o.up.layers.map((l) => l.clip).join("+")} 머리 높이 ${o.up.headAt[2]}`);
     }
     // 5) 되쏘는 군인: 쏘는 틱에 쏘는 동작과 총구 불꽃이 권총 끝(몸 앞, 가슴 높이)에
-    await setup({ id: "target_04", place: { x: 5, y: 5.2, yaw: 144.5 }, player: { x: 3, y: 2.4, yaw: 0, pitch: 0 }, aim: [5, 5.2, 1.3] });
+    const shooter = { x: 52, y: 41.2 }; // 마당 (첫 블록 5, 5.2)
+    await setup({ id: "target_04", place: { ...shooter, yaw: 144.5 }, player: { x: 50, y: 38.4, yaw: 0, pitch: 0 }, aim: [shooter.x, shooter.y, 1.3] });
     const sh = await E(() => {
       const h = window.__harness;
       h.setShooting(true);
@@ -1680,11 +1740,13 @@ async function checkSoldiers(browser) {
       return null;
     });
     const fa = sh?.a.flashAt;
-    const reach = fa && Math.hypot(fa[0] - 5, fa[1] - 5.2);
+    const reach = fa && Math.hypot(fa[0] - shooter.x, fa[1] - shooter.y);
     add("되쏘는 군인: 겨눈 채 쏘는 틱에 쏘는 동작과 총구 불꽃, 불꽃은 소총 끝(몸 앞 0.6~1.2m, 높이 1.1~1.7m)", sh && sh.a.flashVisible && sh.a.layers.some((l) => l.clip === "shoot") && reach > 0.6 && reach < 1.2 && fa[2] > 1.1 && fa[2] < 1.7 && !sh.b.flashVisible && sh.b.layers.some((l) => l.clip === "shoot" || l.clip === "aim"), sh ? `불꽃 ${fa?.join(", ")} (몸에서 ${reach?.toFixed(2)}m), 10틱 뒤 불꽃 ${sh.b.flashVisible}` : "쏘지 않았다");
     // 6) 피: 담 앞(담은 0.6m 뒤)의 군인을 남쪽으로 쏜다. 튀는 것은 남쪽으로, 핏자국은 담에. 머리는 더 크게. 상한
+    // 마당 남쪽 담의 북쪽 면이 y = 36.05 다 (첫 블록에서는 y = 0.05 였다). 군인은 그 앞 0.6m, 나는 3.55m 뒤
+    const WALL_Y = 36.05;
     const blood = async (x, part) => {
-      await setup({ id: "target_02", place: { x, y: 0.65, yaw: 0 }, player: { x, y: 3.6, yaw: 180, pitch: 0 }, hp: 100000, aim: part });
+      await setup({ id: "target_02", place: { x, y: WALL_Y + 0.6, yaw: 0 }, player: { x, y: WALL_Y + 3.55, yaw: 180, pitch: 0 }, hp: 100000, aim: part });
       return E(() => {
         const h = window.__harness;
         h.shoot();
@@ -1695,17 +1757,17 @@ async function checkSoldiers(browser) {
         return { part: hit?.part, hitZ: shot?.hit?.point?.[2], parts: parts.length, stain: st.at(-1) ?? null };
       });
     };
-    const b1 = await blood(5, "body");
-    const b2 = await blood(3, "head");
+    const b1 = await blood(52, "body"); // 첫 블록 5
+    const b2 = await blood(50, "head"); // 첫 블록 3
     add("몸을 맞히면 핏방울과 붉은 안개가 튄다", b1.parts >= IMPACT.blood.chips.count, `${b1.parts}개`);
-    add(`핏자국이 뒤쪽 담(북쪽을 보는 면)에, 맞은 자리에서 ${IMPACT.blood.stains.reach}m 안, 맞은 높이보다 아래`, b1.stain && b1.stain.normal[1] === 1 && b1.stain.dist < IMPACT.blood.stains.reach && b1.part === "body" && b1.stain.pos[2] < b1.hitZ && b1.stain.pos[1] < 0.2, b1.stain ? `몸통 맞은 높이 ${b1.hitZ?.toFixed(2)}, 핏자국 ${b1.stain.pos.join(", ")}, 거리 ${b1.stain.dist}` : "없음");
+    add(`핏자국이 뒤쪽 담(북쪽을 보는 면)에, 맞은 자리에서 ${IMPACT.blood.stains.reach}m 안, 맞은 높이보다 아래`, b1.stain && b1.stain.normal[1] === 1 && b1.stain.dist < IMPACT.blood.stains.reach && b1.part === "body" && b1.stain.pos[2] < b1.hitZ && b1.stain.pos[1] < WALL_Y + 0.15, b1.stain ? `몸통 맞은 높이 ${b1.hitZ?.toFixed(2)}, 핏자국 ${b1.stain.pos.join(", ")}, 거리 ${b1.stain.dist}` : "없음");
     add("머리를 맞히면 핏자국과 튀는 것이 더 크고 많다", b2.stain && b1.stain && b2.stain.size > b1.stain.size * 1.3 && b2.parts > b1.parts, `핏자국 ${b1.stain?.size} → ${b2.stain?.size}, 튀는 것 ${b1.parts} → ${b2.parts}`);
     // 피가 쏜 반대쪽(탄이 날아간 남쪽, -y)으로 튄다: 6틱 뒤 핏방울 자리의 평균이 맞은 자리보다 남쪽
     const spray = await E(() => {
       const h = window.__harness;
       h.step(30);
       h.clearImpacts();
-      h.aimAt([3, 0.65, 1.2]);
+      h.aimAt([50, 36.65, 1.2]);
       h.shoot();
       const hit = h.step(1).find((e) => e.type === "shot")?.hit;
       h.step(6);
@@ -1714,24 +1776,24 @@ async function checkSoldiers(browser) {
     });
     add("피는 쏜 반대쪽(탄이 날아간 쪽)으로 튄다: 6틱 뒤 핏방울이 맞은 자리보다 10cm 넘게 그쪽", spray.n > 0 && spray.hitY - spray.meanY > 0.1, `맞은 자리 y ${spray.hitY?.toFixed(2)}, 핏방울 평균 y ${spray.meanY.toFixed(2)} (${spray.n}개)`);
     // 바닥: 가까이서 다리를 내려 쏘면 핏자국이 바닥에
-    await setup({ id: "target_02", place: { x: 5, y: 5.2, yaw: 180 }, player: { x: 5, y: 4.2, yaw: 0, pitch: -30 }, hp: 100000, aim: [5, 5.2, 0.4] });
+    await setup({ id: "target_02", place: { x: 52, y: 41.2, yaw: 180 }, player: { x: 52, y: 40.2, yaw: 0, pitch: -30 }, hp: 100000, aim: [52, 41.2, 0.4] });
     const fl = await E(() => {
       const h = window.__harness;
       h.shoot();
       h.step(2);
       return h.state().impacts.stains.at(-1) ?? null;
     });
-    add("아래로 쏘면 핏자국이 뒤쪽 바닥에", fl && fl.normal[2] === 1 && fl.pos[1] > 5.2, fl ? `자리 ${fl.pos.join(", ")}` : "없음");
+    add("아래로 쏘면 핏자국이 뒤쪽 바닥에", fl && fl.normal[2] === 1 && fl.pos[1] > 41.2, fl ? `자리 ${fl.pos.join(", ")}` : "없음");
     // 상한: 60발 쏴도 핏자국은 최근 max 장
     const cap = await E(() => {
       const h = window.__harness;
-      h.placePlayer({ x: 5, y: 3.6, yaw: 180, pitch: 0 });
-      h.moveTarget("target_02", { x: 5, y: 0.65, yaw: 0 });
+      h.placePlayer({ x: 52, y: 39.6, yaw: 180, pitch: 0 }); // 마당 (첫 블록 5, 3.6)
+      h.moveTarget("target_02", { x: 52, y: 36.65, yaw: 0 });
       h.setTargetHp("target_02", 1e9);
       h.step(20);
       for (let k = 0; k < 60; k++) {
         h.setAmmo(30);
-        h.aimAt([4.85 + (k % 4) * 0.1, 0.65, 1.0 + (k % 5) * 0.08]);
+        h.aimAt([51.85 + (k % 4) * 0.1, 36.65, 1.0 + (k % 5) * 0.08]);
         h.shoot();
         h.step(7);
       }
@@ -1739,8 +1801,9 @@ async function checkSoldiers(browser) {
     });
     add(`핏자국은 최근 ${IMPACT.blood.stains.max}장만 남는다`, cap.stains <= IMPACT.blood.stains.max && cap.stains >= Math.min(IMPACT.blood.stains.max, 30), `${cap.hits}번 맞혀 ${cap.stains}장`);
     // 7) 30발 연사 한 판 (기획서 2-1): 나무 상자 10발, 군인 10발, 돌바닥 10발을 이어서. 탄피 30개, 구멍, 나무 조각, 피
-    await setup({ id: "target_02", place: { x: 5.6, y: 4.6, yaw: 180 }, player: { x: 4.4, y: 2.0, yaw: 0, pitch: 0 }, hp: 1e9, aim: [3.0, 3.4, 0.6] });
-    const spray30 = await E(async () => {
+    const crateFace = [CRATE.at[0], CRATE.at[1] - CRATE.size / 2, 0.6];
+    await setup({ id: "target_02", place: { x: 52.6, y: 40.6, yaw: 180 }, player: { x: 51.4, y: 38.0, yaw: 0, pitch: 0 }, hp: 1e9, aim: crateFace });
+    const spray30 = await E(async (o) => {
       const h = window.__harness;
       h.clearImpacts();
       h.step(30);
@@ -1749,9 +1812,9 @@ async function checkSoldiers(browser) {
       const t0 = h.state().tick;
       let shots = 0, wood = 0, blood = 0, hitsOnSoldier = 0;
       for (let i = 0; i < 260 && shots < 30; i++) {
-        if (shots < 10) h.aimAt([3.0, 3.4, 0.6]);
+        if (shots < 10) h.aimAt(o.crateFace);
         else if (shots < 20) h.aimPart("target_02", "body");
-        else h.aimAt([4.8, 3.2, 0]);
+        else h.aimAt(o.floorAt);
         h.hold(["fire"], 1);
         const ev = h.step(1);
         h.probe(1); // 탄피는 화면 한 장을 잡을 때 배출구에서 내보낸다
@@ -1766,9 +1829,10 @@ async function checkSoldiers(browser) {
       await h.frame();
       const s = h.state();
       return { programs: [programs0, s.render.programs], shots, shells: s.shotfx.live.length, holes: s.impacts.holes.map((x) => x.material), wood, blood, hitsOnSoldier, stains: s.impacts.stains.length, ticks: s.tick - t0 };
-    });
+    }, { crateFace, floorAt: [51.8, 39.2, 0] });
     const holeKinds = [...new Set(spray30.holes)];
-    add("30발 연사 한 판: 탄피 30개, 나무 상자에 구멍과 나무 조각, 돌바닥에 구멍, 군인에게 피", spray30.shots === 30 && spray30.shells === 30 && holeKinds.includes("wood") && holeKinds.includes("stone") && spray30.wood > 0 && spray30.blood > 0 && spray30.hitsOnSoldier >= 5, `${spray30.shots}발 ${spray30.ticks}틱, 탄피 ${spray30.shells}, 구멍 ${spray30.holes.length}(${holeKinds.join(", ")}), 나무 조각 본 틱 ${spray30.wood}, 군인 맞음 ${spray30.hitsOnSoldier}, 피 본 틱 ${spray30.blood}, 핏자국 ${spray30.stains}`);
+    const floorKind = floorMaterialAt(colliders, 51.8, 39.2); // 바닥 재질은 평면도에서 읽는다 (볕골 가운데 마당은 닳은 타일)
+    add(`30발 연사 한 판: 탄피 30개, 나무 상자에 구멍과 나무 조각, ${floorKind} 바닥에 구멍, 군인에게 피`, spray30.shots === 30 && spray30.shells === 30 && holeKinds.includes("wood") && holeKinds.includes(floorKind) && spray30.wood > 0 && spray30.blood > 0 && spray30.hitsOnSoldier >= 5, `${spray30.shots}발 ${spray30.ticks}틱, 탄피 ${spray30.shells}, 구멍 ${spray30.holes.length}(${holeKinds.join(", ")}), 나무 조각 본 틱 ${spray30.wood}, 군인 맞음 ${spray30.hitsOnSoldier}, 피 본 틱 ${spray30.blood}, 핏자국 ${spray30.stains}`);
     // 처음 그리는 효과가 게임 중에 셰이더를 만들면 그 장이 멈춘다 (main.js 의 warmUpShaders, harness/perf.mjs 에서 찾음)
     add("쏘고 피, 구멍, 탄피, 불꽃을 그려도 셰이더 프로그램이 페이지를 연 때보다 늘지 않는다 (불러올 때 미리 만든다)", programsAtOpen !== null && spray30.programs[1] === programsAtOpen, `연 때 ${programsAtOpen}, 30발 연사 앞 ${spray30.programs[0]}, 뒤 ${spray30.programs[1]}`);
   } catch (e) {

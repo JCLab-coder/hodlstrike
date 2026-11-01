@@ -31,6 +31,7 @@ import { join } from "node:path";
 
 
 import { exitWith, HEADED, launchLive, liveGpu, makeOutDir, startServer, table, VIEWPORT } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 export const LIMITS = {
   weightTol: 0.001, // 무게 합 1 에서 벗어나도 되는 양
@@ -224,20 +225,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       await page.addInitScript(frameSchedule, mode);
-      await page.goto(`${server.url}?harness=1&map=block`);
+      await page.goto(`${server.url}?harness=1`);
       await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
       const gpu = await liveGpu(page);
-      await page.evaluate(() => {
+      await page.evaluate((place) => {
         const h = window.__harness;
         h.pause();
         h.setShooting(false);
         h.resetTargets();
         h.resetWeapon();
         h.resetHealth();
-        h.placePlayer({ x: 5, y: 3.2, yaw: 30, pitch: 0 }); // 마당에서 북서쪽 담과 상자를 본다 (저자의 영상과 비슷한 자리)
+        h.placePlayer(place); // 가운데 마당에서 북서쪽 담과 상자를 본다 (첫 블록 마당의 5, 3.2. 저자의 영상과 비슷한 자리)
         h.step(60);
         h.resume(); // 여기서부터 게임 시계는 실제 시간으로 흐른다
-      });
+      }, yard(5, 3.2, { yaw: 30, pitch: 0 }));
       const { frames, marks } = await page.evaluate(scenario);
       const { bad, worst } = judgeFrames(frames);
       const dts = frames.slice(1).map((f, i) => f.now - frames[i].now);

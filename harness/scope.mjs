@@ -244,22 +244,23 @@ async function liveRun(out, browser, url) {
 async function sharpRun(out, browser, url) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
-  // 하네스는 자리만: 남쪽 담에서 1m 앞, 저격총. 확대는 실제 오른쪽 클릭 (잠금은 하네스가 대신한 Pointer Lock)
-  const place = (d) => page.evaluate((d) => {
+  // 하네스는 자리만: 가운데 마당 남쪽 담에서 d m 앞, 저격총 (첫 블록에서는 7.5, 0.05 + d 였다).
+  // 확대는 실제 오른쪽 클릭 (잠금은 하네스가 대신한 Pointer Lock)
+  const place = (d) => page.evaluate(({ d, at }) => {
     const h = window.__harness;
     h.pause();
     h.setShooting(false);
     h.resetTargets();
     h.releaseAll();
-    h.placePlayer({ x: 7.5, y: 0.05 + d, yaw: 180, pitch: 0 });
+    h.placePlayer({ x: at[0], y: at[1] + d, yaw: 180, pitch: 0 });
     if (h.state().weapon.id !== "sniper") h.selectSlot(1); // 1 번 칸을 다시 누르면 소총으로 넘어간다
     h.step(90);
     h.look(180, 0);
     h.resume();
-  }, d);
+  }, { d, at: [54.5, 36.05] });
   await place(1);
   await page.mouse.click(CX, CY);
   await sleep(1500);
@@ -363,7 +364,7 @@ function screenOffset(v, viewYawDeg, viewPitchDeg, fov) {
 async function aimRun(out, browser, url) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1&map=block`);
+  await page.goto(`${url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   await page.evaluate(() => {
@@ -372,7 +373,7 @@ async function aimRun(out, browser, url) {
     h.setShooting(false);
     h.resetTargets();
     h.releaseAll();
-    h.placePlayer({ x: 6, y: 6.05, yaw: 180, pitch: 0 });
+    h.placePlayer({ x: 53, y: 42.05, yaw: 180, pitch: 0 }); // 가운데 마당 (첫 블록 6, 6.05)
     h.selectSlot(1);
     h.step(90);
     h.resume();

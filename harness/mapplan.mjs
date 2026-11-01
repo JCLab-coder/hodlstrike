@@ -20,6 +20,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { MOVE, PLAYER, VIEW } from "../client/src/config.js";
+import { DEFAULT_WEAPON, WEAPONS } from "../client/src/weapons.js";
 import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
 import { exitWith, launch, makeOutDir, ROOT, table } from "./lib.mjs";
 
@@ -341,7 +342,9 @@ function must(label, ok, detail) {
 const coda = (s) => { const c = s.charCodeAt(s.length - 1) - 0xac00; return c >= 0 && c < 11172 ? c % 28 : 0; };
 const wa = (s) => s + (coda(s) ? "과" : "와");
 const ro = (s) => s + (coda(s) && coda(s) !== 8 ? "으로" : "로");
-const speed = MOVE.runSpeed;
+// 달리기 빠르기: 처음 드는 무기(소총)를 든 채 달리는 빠르기다. 맨몸 빠르기로 나누면 게임에서 실제로 달린 시간보다
+// 9%쯤 짧게 나왔다 (2026-11-01 harness/maprun.mjs 로 배포 빌드에서 재 보고 고쳤다. 기획서 2-1 더함 '무기 무게')
+const speed = MOVE.runSpeed * (WEAPONS[DEFAULT_WEAPON].moveSpeedMultiplier ?? 1);
 const sec = (d) => d / speed;
 const teamSpawns = (team) => plan.spawns.filter((s) => s.team === team).map((s) => s.at);
 const area = (id) => plan.areas.find((a) => a.id === id);
@@ -392,6 +395,26 @@ for (const team of ["attack", "defend"]) {
 
 const attack = distances(teamSpawns("attack"));
 const defend = distances(teamSpawns("defend"));
+
+// 과녁은 걸어서 닿는 곳에서 보여야 한다. 안 그러면 쏠 수가 없다 (2026-11-01: target_02 를 가게 덩어리 안에 두어
+// 걸어 닿는 어디에서도 보이지 않았다. 플레이 프로그램이 다섯 가운데 넷만 쓰러뜨렸다)
+for (const t of plan.targets) {
+  const [tx, ty] = t.at;
+  let best = Infinity;
+  // 걸어 닿는 칸을 성기게(0.5m) 훑어 가장 가까이에서 보이는 자리를 찾는다
+  const step = Math.max(1, Math.round(0.5 / WALK_CELL));
+  for (let j = 0; j < walk.ny; j += step) {
+    for (let i = 0; i < walk.nx; i += step) {
+      const k = walk.idx(i, j);
+      if (walkBlocked[k] || !Number.isFinite(attack.dist[k])) continue;
+      const [x, y] = walk.center(k);
+      const d = Math.hypot(x - tx, y - ty);
+      if (d < 1 || d > 40 || d >= best) continue;
+      if (sees([x, y], [tx, ty])) best = d;
+    }
+  }
+  must(`과녁 ${t.id}: 공격 팀이 걸어 닿는 곳에서 보인다`, Number.isFinite(best), Number.isFinite(best) ? `가장 가까이 ${best.toFixed(1)}m` : "보이는 자리가 없다");
+}
 const draw = { routes: [], lines: [], longest: null };
 
 // 지점

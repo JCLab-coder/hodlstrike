@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { VIEW } from "../client/src/config.js";
 import { WEAPONS } from "../client/src/weapons.js";
 import { exitWith, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 // 무기 id 와 그 무기를 드는 누름 (소총을 든 채 시작한다)
 const STEPS = [
@@ -177,8 +178,9 @@ try {
     if (!ok) failed++;
     rows.push([id, WEAPONS[id].name, held, `${(c.cover * 100).toFixed(1)}% (세상 앞 ${(c.oldCover * 100).toFixed(1)}%)`, `${(c.right * 100).toFixed(0)}%`, `${(c.lower * 100).toFixed(0)}%`, `${(c.box[1] * 100).toFixed(0)}%`, ok ? "통과" : "실패", file]);
   }
-  // 담에 붙어 서기: 남쪽 담(y=0)을 보고, 몸 반지름(0.3m)보다 조금 떨어져
-  await page.evaluate(([x]) => window.__harness.placePlayer({ x, y: 0.32, yaw: 180, pitch: -4 }), spawn.at);
+  // 담에 붙어 서기: 가운데 마당 남쪽 담(면 y = 36.05)을 보고, 몸 반지름(0.3m)보다 조금 떨어져
+  // (첫 블록에서는 시작 자리 x 에 y = 0.32 였다. harness/spots.mjs 의 마당 옮김)
+  await page.evaluate((p) => window.__harness.placePlayer(p), yard(5, 0.32, { yaw: 180, pitch: -4 }));
   for (const [id, slot] of [["pistol", 2], ["knife", 3], ["rifle", 1]]) {
     for (let k = 0; k < 2; k++) {
       await page.evaluate((n) => window.__harness.selectSlot(n), slot);

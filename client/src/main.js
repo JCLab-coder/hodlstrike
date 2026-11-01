@@ -178,7 +178,7 @@ viewScene.add(new THREE.HemisphereLight(0xbfd6ff, 0x8a7356, 0.4));
 
 // ------------------------------------------------------------ 게임 상태
 
-const game = createGame(plan, 1);
+const game = createGame(plan, 1, QUERY.get("spawn")); // ?spawn=defend_1 로 시작 자리를 고른다 (달린 시간 재기)
 const player = game.player;
 const prev = { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 };
 const clock = createClock();
@@ -218,6 +218,7 @@ const impacts = createImpacts(); // 맞은 자리: 총알 구멍과 재질마다
 control.impacts = impacts;
 let grenadeViews = null;
 let updateTargets = () => {}; // 군인 파일을 불러온 뒤 과녁 그림으로 바꾼다
+let rebuildTargets = () => {}; // 과녁의 팀 겉모습을 바꾼 뒤 그림을 다시 만든다 (하네스의 setTeam 만 쓴다)
 
 // ------------------------------------------------------------ 재료 불러오기
 
@@ -240,7 +241,13 @@ async function loadAssets() {
   ]);
   // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다. 동작도 군인 파일 안에 있다
   const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
-  updateTargets = createTargetViews(scene, game.targets, { wolf: soldierWolf, tiger: soldierTiger }, { muzzle: fxTex.slice(0, 4) });
+  const makeTargetViews = () => createTargetViews(scene, game.targets, { wolf: soldierWolf, tiger: soldierTiger }, { muzzle: fxTex.slice(0, 4) });
+  updateTargets = makeTargetViews();
+  // 과녁의 팀 겉모습은 그림을 만들 때 정해진다. 바꾸려면 다시 만든다 (하네스의 두 팀 사진에만 쓴다)
+  rebuildTargets = () => {
+    for (const v of updateTargets.views) v.root.removeFromParent();
+    updateTargets = makeTargetViews();
+  };
 
   useBakedLight(map.scene);
   scene.add(map.scene);
@@ -762,7 +769,7 @@ Promise.all([loadAssets(), loadSounds()])
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, rebuildTargets: () => rebuildTargets(), vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
       );
     }
   })

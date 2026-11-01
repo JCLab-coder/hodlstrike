@@ -26,6 +26,12 @@ export const BRAIN = {
   knifeTurnDeg: 20, // knife: 이보다 덜 돌았으면 다가가면서 돈다
   knifeEvery: 50, // knife: 이만큼의 틱마다 한 번, 베기와 찌르기를 번갈아 (찌르기 1.0초 간격보다 조금 덜)
   coverStep: 4, // cover: 이 간격(m)의 눈금으로 걸어 다닐 자리를 집는다 (닿는 칸은 모두 이 절반 남짓 안에 든다)
+  // hunt, knife: 걸으면서 좌우를 이만큼 훑어본다 (사람이 길을 가며 둘러보듯). 눈은 앞 좌우 50도만 보므로(observe.js),
+  // 훑어보지 않으면 길 옆에 선 군인을 2m 옆으로 지나가면서도 못 봤다 (2026-11-01 볕골). 몸은 길을 따라 그대로 간다
+  // (보는 쪽과 가는 쪽이 어긋나면 옆걸음 키로 맞춘다)
+  scanDeg: 35,
+  scanTicks: 180, // 한 번 좌우로 훑는 데 걸리는 틱 (3초)
+  huntStep: 8, // hunt, knife: 적을 찾아 훑는 눈금 (m). 눈이 앞 좌우 50도, 40m 라 이 간격이면 길과 마당을 다 본다
 };
 
 const TICKS = 60;
@@ -60,12 +66,21 @@ export function createBrain({ plan, goal, seed = 1 }) {
   return b;
 }
 
-// 구역(평면도 areas) 가운데에 가장 가까운 닿는 칸을 씨앗으로 섞은 차례
+// 돌아볼 자리를 씨앗으로 섞은 차례: 평면도의 구역(areas), 지점(sites), 병목(chokepoints) 가운데에 가장 가까운 닿는 칸.
+// 첫 블록(20m)은 구역 넷이 맵을 다 덮었지만, 볕골(96m)은 구역이 셋(두 시작 자리와 가운데 마당)뿐이라 그것만 돌면
+// 세 갈래와 두 지점을 지나지 않아 군인을 만나지 못했다 (2026-11-01 hunt 180초에 0명). 지점과 병목을 더해 길을 덮는다
 function areaQueue(b, plan) {
-  const pts = plan.areas.map((a) => {
-    const [x0, y0, x1, y1] = a.rect;
-    const c = nearestFree(b.nav, (x0 + x1) / 2, (y0 + y1) / 2);
-    return c ? { name: a.id, at: centerOf(...c) } : null;
+  const mid = ([x0, y0, x1, y1]) => [(x0 + x1) / 2, (y0 + y1) / 2];
+  const spots = [
+    ...plan.areas.map((a) => ({ name: a.id, at: mid(a.rect) })),
+    ...(plan.sites ?? []).map((s) => ({ name: s.id, at: mid(s.rect) })),
+    ...(plan.chokepoints ?? []).map((c) => ({ name: c.id, at: [(c.from[0] + c.to[0]) / 2, (c.from[1] + c.to[1]) / 2] })),
+  ];
+  // 닿을 수 있는 칸이라야 한다. 구역이나 지점 가운데가 건물 안이면(볕골의 가운데 마당은 물탱크 집, 장터는 가게가 가운데에
+  // 있다) 설 수는 있어도 길이 없어, 그 자리는 길찾기가 바로 버리고 다음 자리로 넘어갔다 (2026-11-01)
+  const pts = spots.map((s) => {
+    const c = nearestFree(b.nav, s.at[0], s.at[1], 24, true);
+    return c ? { name: s.name, at: centerOf(...c) } : null;
   }).filter(Boolean);
   for (let i = pts.length - 1; i > 0; i--) {
     const j = Math.floor(b.rng() * (i + 1));
@@ -76,8 +91,8 @@ function areaQueue(b, plan) {
 
 // cover: 맵에서 닿을 수 있는 곳을 빠짐없이 걸어 다니는 차례. coverStep(m) 눈금으로 설 수 있는 칸을 하나씩 집어,
 // 지금 자리에서 가장 가까운 것부터 이어 간다 (걸어 다니기 검사 harness/mapwalk.mjs 가 쓴다)
-function coverQueue(b, plan) {
-  const step = Math.max(1, Math.round(BRAIN.coverStep / NAV.cell));
+function coverQueue(b, plan, meters = BRAIN.coverStep) {
+  const step = Math.max(1, Math.round(meters / NAV.cell));
   const pts = [];
   for (let j = 0; j < b.nav.ny; j += step) {
     for (let i = 0; i < b.nav.nx; i += step) {
@@ -112,7 +127,10 @@ function coverQueue(b, plan) {
 function goalQueue(b, plan) {
   if (b.goal.kind === "goto") return [{ name: "goto", at: b.goal.to }];
   if (b.goal.kind === "cover") return coverQueue(b, plan);
-  if (["tour", "hunt", "knife"].includes(b.goal.kind)) return areaQueue(b, plan);
+  // hunt 와 knife 는 적을 찾아 맵을 훑는다. 구역과 지점, 병목만 돌면 길 옆으로 비낀 군인(볕골 장터 북서쪽)을 한 번도
+  // 보지 못했다 (2026-11-01). huntStep(m) 눈금으로 닿는 곳을 가까운 데부터 훑고, 다 쓰러뜨리면 그때 끝난다
+  if (["hunt", "knife"].includes(b.goal.kind)) return coverQueue(b, plan, BRAIN.huntStep);
+  if (b.goal.kind === "tour") return areaQueue(b, plan);
   return [];
 }
 
@@ -152,9 +170,12 @@ export function think(b, obs) {
   if (knife ? w.id !== "knife" : w.kind !== "gun") out.slot = knife ? 3 : 1; // 총을 든다 (knife 는 칼)
   if (w.kind === "gun" && w.ammo === 0 && !w.reloading) keys.reload = true;
 
-  // 1) 보이는 적: 가장 가까운 것을 겨눠 쏜다 (멈춰서). knife 는 다가가 베고 찌른다
-  if ((b.goal.kind === "hunt" || b.goal.kind === "tour" || knife) && obs.enemies.length) {
-    const e = obs.enemies.reduce((a, c) => (c.dist < a.dist ? c : a));
+  // 1) 보이는 적: 가장 가까운 것을 겨눠 쏜다 (멈춰서). knife 는 다가가 베고 찌른다.
+  // hunt 는 이미 쓰러뜨린 적은 거른다. 쓰러진 적은 잠시 뒤 다시 서므로, 거르지 않으면 한자리에서 같은 적만
+  // 되풀이해 쏘고 다른 적을 찾아가지 않는다 (2026-11-01 볕골에서 다섯 가운데 둘만 만났다)
+  const seen = b.goal.kind === "hunt" ? obs.enemies.filter((e) => !b.kills.has(e.id)) : obs.enemies;
+  if ((b.goal.kind === "hunt" || b.goal.kind === "tour" || knife) && seen.length) {
+    const e = seen.reduce((a, c) => (c.dist < a.dist ? c : a));
     b.engaged = e.id;
     const want = angleTo(obs.self.eye, b.goal.head && e.head ? e.head : e.point);
     const cur = { yaw: obs.self.aimYaw, pitch: obs.self.aimPitch };
@@ -220,7 +241,9 @@ export function think(b, obs) {
     return out;
   }
   const next = b.path[b.pi];
-  const want = { yaw: Math.atan2(-(next[0] - here[0]), next[1] - here[1]), pitch: 0 };
+  // 적을 찾는 목표는 길 쪽을 보되 좌우로 훑어본다
+  const scan = b.goal.kind === "hunt" || knife ? deg(BRAIN.scanDeg) * Math.sin((obs.tick * 2 * Math.PI) / BRAIN.scanTicks) : 0;
+  const want = { yaw: Math.atan2(-(next[0] - here[0]), next[1] - here[1]) + scan, pitch: 0 };
   Object.assign(out, lookToward({ yaw: obs.self.yaw, pitch: obs.self.pitch }, want, 1, BRAIN.walkTurnDeg));
   const rel = wrap(want.yaw - obs.self.yaw); // + 는 왼쪽
   const a = Math.abs(rel);

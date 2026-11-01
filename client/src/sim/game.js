@@ -15,8 +15,9 @@ import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon, wouldShoot } from "./weapon.js";
 
-export function createGame(plan, seed = 1) {
-  const spawn = plan.spawns[0];
+// spawnId: 시작 자리를 고른다 (없으면 첫 자리). 달린 시간을 재는 검사(harness/maprun.mjs)가 팀마다 자리를 골라 쓴다
+export function createGame(plan, seed = 1, spawnId = null) {
+  const spawn = plan.spawns.find((s) => s.id === spawnId) ?? plan.spawns[0];
   // 수치표의 무기를 모두 들고 시작한다 (라운드 시작 때 고르는 것은 나중에). 무기마다 남은 탄이 따로 있다.
   const inventory = Object.fromEntries(WEAPON_ORDER.map((id) => [id, createWeapon(id)]));
   return {

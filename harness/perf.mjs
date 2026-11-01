@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
 import { CLIENT, exitWith, HEADED, launchLive, makeOutDir, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
+import { yard } from "./spots.mjs";
 
 const out = makeOutDir("perf");
 const MIN_FPS = 50;
@@ -141,35 +142,35 @@ try {
   dev = await startServer(5292);
   const page = await browser.newPage({ viewport: VIEWPORT });
   watch(page);
-  await page.goto(`${dev.url}?harness=1&map=block`);
+  await page.goto(`${dev.url}?harness=1`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
-  const setup = await page.evaluate(async () => {
+  const setup = await page.evaluate(async ({ place, wallY, x0 }) => {
     const h = window.__harness;
     h.pause();
     h.setShooting(false);
     h.resetTargets();
     h.resetWeapon();
     h.clearImpacts();
-    // 군인 다섯을 남쪽 담 앞(담에서 1.3m)에 한 줄로, 북쪽(플레이어)을 보게
+    // 군인 다섯을 담 앞(담에서 1.3m)에 한 줄로, 북쪽(플레이어)을 보게
     ["target_01", "target_02", "target_03", "target_04", "target_05"].forEach((id, k) => {
-      h.moveTarget(id, { x: 3 + k, y: 1.4, yaw: 0 });
+      h.moveTarget(id, { x: x0 + k, y: wallY + 1.35, yaw: 0 });
       h.setTargetHp(id, 1e9);
     });
-    h.placePlayer({ x: 5, y: 4.6, yaw: 180, pitch: 0 });
+    h.placePlayer(place);
     h.step(30);
     // 담에 구멍 150개: 군인 머리 위 담을 줄줄이 (한 발씩, 퍼짐이 가라앉게 쉬며)
     for (let k = 0; k < 150; k++) {
       h.setAmmo(30);
-      h.aimAt([2.2 + (k % 15) * 0.4, 0.05, 1.95 + Math.floor(k / 15) * 0.09]);
+      h.aimAt([x0 - 0.8 + (k % 15) * 0.4, wallY, 1.95 + Math.floor(k / 15) * 0.09]);
       h.shoot();
       h.step(8);
     }
     h.step(60);
-    h.aimAt([5, 1.4, 1.35]);
+    h.aimAt([place.x, wallY + 1.35, 1.35]);
     h.step(1);
     await h.frame();
     return { holes: h.state().impacts.holes.length, render: h.state().render };
-  });
+  }, { place: yard(5, 4.6, { yaw: 180, pitch: 0 }), wallY: 36.05, x0: 50 }); // 가운데 마당 남쪽 담 (첫 블록 마당의 5, 4.6)
   rows.push(["장면", `군인 다섯, 담의 구멍 ${setup.holes}개, 그리기 호출 ${setup.render.calls}, 삼각형 ${setup.render.triangles}, 셰이더 프로그램 ${setup.render.programs}`]);
   await page.screenshot({ path: join(out, "장면.png") });
 

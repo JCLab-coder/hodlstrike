@@ -32,11 +32,12 @@ export const centerOf = (i, j) => [(i + 0.5) * NAV.cell, (j + 0.5) * NAV.cell];
 export const isFree = (nav, i, j) => i >= 0 && j >= 0 && i < nav.nx && j < nav.ny && nav.free[j * nav.nx + i] === 1;
 
 // 가장 가까운 설 수 있는 칸 (없으면 null)
-export function nearestFree(nav, x, y, maxCells = 12) {
+export function nearestFree(nav, x, y, maxCells = 12, reachOnly = false) {
   const [ci, cj] = cellOf(nav, x, y);
+  const ok = (i, j) => isFree(nav, i, j) && (!reachOnly || !nav.reach || nav.reach[j * nav.nx + i]);
   for (let d = 0; d <= maxCells; d++)
     for (let j = cj - d; j <= cj + d; j++)
-      for (let i = ci - d; i <= ci + d; i++) if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) === d && isFree(nav, i, j)) return [i, j];
+      for (let i = ci - d; i <= ci + d; i++) if (Math.max(Math.abs(i - ci), Math.abs(j - cj)) === d && ok(i, j)) return [i, j];
   return null;
 }
 

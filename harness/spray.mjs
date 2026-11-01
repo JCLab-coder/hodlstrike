@@ -10,6 +10,7 @@ import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { WEAPONS } from "../client/src/weapons.js";
+import { place, SPOTS } from "./spots.mjs";
 import { exitWith, f2, launch, makeOutDir, openHarness, ROOT, startServer, table } from "./lib.mjs";
 
 const PORT = 5186;
@@ -18,8 +19,10 @@ const DOCS = join(ROOT, "docs", "탄착군");
 const RIFLE = WEAPONS.rifle;
 const SHOTS = RIFLE.magSize;
 
-// 쏘는 자리: 남쪽 담(면 y=0.05)에서 정확히 10m. 위로 1.5m, 좌우로 0.8m 까지 같은 벽 면이다.
-const SPOT = { x: 6.5, y: 10.05, yaw: 180, pitch: 0 };
+// 쏘는 자리: 담에서 정확히 10m. 위로 1.5m, 좌우로 0.8m 까지 같은 벽 면이다 (harness/spots.mjs 의 wall10).
+// 첫 블록에서는 마당 6.5, 10.05 에서 남쪽 담(면 y = 0.05)을 보았다. 볕골은 장터 북쪽이다
+const SPOT = place(SPOTS.wall10);
+const WALL_Y = SPOT.y - SPOTS.wall10.keep.wallAhead; // 탄이 맞는 담 면 (첫 블록에서는 y = 0.05)
 const EYE_Z = 1.7;
 
 const deg = (r) => (r * 180) / Math.PI;
@@ -273,7 +276,7 @@ const check = (label, ok, got) => checks.push({ label, ok: !!ok, got: String(got
 const result = {};
 for (const [key, title] of [["loose", "끌어내리지 않음"], ["pulled", "반동을 끌어내림"]]) {
   const r = runs[key];
-  const onWall = r.hits.filter((s) => s.hit?.kind === "world" && Math.abs(s.hit.point[1] - 0.05) < 1e-6);
+  const onWall = r.hits.filter((s) => s.hit?.kind === "world" && Math.abs(s.hit.point[1] - WALL_Y) < 1e-6);
   const points = onWall.map((s) => wallPoint(s.hit.point));
   const st = stats(points);
   const file = key === "loose" ? "끌어내리지-않음.svg" : "끌어내림.svg";

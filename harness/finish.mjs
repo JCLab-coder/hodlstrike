@@ -57,6 +57,7 @@ const JOBS = [
   ["클로드 한 판", "node", ["autoplay.mjs"], ".", "live"],
   // 볕골을 게임에 넣고 더한 것 (기획서 2-2-6, docs/하네스.md 37~39장)
   ["걸어서 맵 전체 (배포 빌드)", "node", ["mapwalk.mjs"], ".", "live"],
+  ["달린 시간 (배포 빌드, 평면도와 견주기)", "node", ["maprun.mjs"], ".", "live"],
   ["볕골 공간 울림 (두 귀 녹음)", "node", ["mapspace.mjs"], ".", "live"],
   ["게임 눈높이 그림", "node", ["mapshots.mjs", "--doc"]],
 ];
