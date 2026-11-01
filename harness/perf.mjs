@@ -9,6 +9,9 @@
 // 2) 프레임: 개발 서버의 하네스로 장면을 만든다. 군인 다섯을 담 앞에 한 줄로 세우고(체력을 크게 둬 쓰러지지 않게) 담에
 //    구멍 150개를 낸 뒤, 시계를 실제 시간으로 풀고 가운데 군인에게 소총 30발을 연사한다. 그동안 화면 한 장마다 걸린 시간을
 //    requestAnimationFrame 으로 잰다. 연사 전 3초(서 있는 장면)도 잰다. 크롬이 그리는 주기(화면 없으면 60Hz 쯤, --headed 면 모니터 주사율)가 위 끝이다.
+// 3) 볕골 여러 자리의 프레임: 배포 빌드를 실제 크롬에서 실제 시계로 돌려, 플레이 프로그램(?play=goto:x,y)이 사람처럼 키와
+//    마우스로 그 자리까지 걸어가게 하고, 선 자리에서 좌우로 둘러보며 화면 한 장마다 걸린 시간을 잰다. 배포 빌드에는 하네스
+//    통로가 없어 자리를 옮겨 놓을 수 없으므로 걸어서 간다 (기획서 2-2-8, docs/화풍.md 3.4).
 // 기준: docs/화풍.md 3.2 의 '프레임이 50 아래로 떨어지지 않는다', 첫 로딩은 2.2 의 전체 10MB 와 기획서 2-2 의 '첫 화면 5초'
 // (20Mbps 로 받는 시간에 같은 맥에서 잰 시간을 더한다).
 
@@ -18,11 +21,14 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
-import { CLIENT, exitWith, HEADED, launchLive, makeOutDir, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
+import { CLIENT, exitWith, HEADED, launchLive, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 import { yard } from "./spots.mjs";
 
 const out = makeOutDir("perf");
 const MIN_FPS = 50;
+// 프레임을 잴 볕골의 자리 (눈높이 그림과 같은 자리, blender/preview_byeotgol.py 의 SHOTS)
+const SPOTS = [["시장 골목", 26, 12], ["장터 안", 9, 47], ["가운데 마당", 38, 38], ["동쪽 큰길", 74, 16], ["우물터 남문에서", 84, 57], ["수비 광장", 40, 88]];
+const LOOK_MS = 4000; // 자리마다 재는 시간 (그동안 좌우로 둘러본다)
 const rows = [];
 const checks = [];
 
@@ -175,8 +181,8 @@ try {
   await page.screenshot({ path: join(out, "장면.png") });
 
   // 화면 한 장마다 걸린 시간을 잰다 (ms 동안)
-  const frames = (ms) =>
-    page.evaluate(
+  const framesOn = (p, ms) =>
+    p.evaluate(
       (ms) =>
         new Promise((resolve) => {
           const t = [];
@@ -190,6 +196,7 @@ try {
         }),
       ms,
     );
+  const frames = (ms) => framesOn(page, ms);
   const summarize = ({ dt, at }) => {
     const sorted = [...dt].sort((a, b) => b - a);
     const mean = dt.reduce((s, v) => s + v, 0) / dt.length;
@@ -236,7 +243,52 @@ try {
   checks.push([`서 있는 장면이 ${MIN_FPS}fps 아래로 떨어지지 않는다 (느린 1%)`, idle.low1 >= MIN_FPS, idle.low1.toFixed(1)]);
   checks.push([`연사하는 동안 ${MIN_FPS}fps 아래로 떨어지지 않는다 (느린 1%, 처음과 두 번째)`, burst.low1 >= MIN_FPS && burst2.low1 >= MIN_FPS, `${burst.low1.toFixed(1)}, ${burst2.low1.toFixed(1)}`]);
   checks.push(["연사마다 30발이 나갔다", burstShots === 30 && after.shots - 150 === 60, `${burstShots}, 둘 합 ${after.shots - 150}`]);
-  result = { ...result, gpu, refresh, setup, idle, burst, burst2, after };
+  // 3) 볕골 여러 자리의 프레임 (배포 빌드, 실제 크롬, 실제 시계)
+  const spots = [];
+  for (const [name, x, y] of SPOTS) {
+    const ctx = await browser.newContext({ viewport: VIEWPORT });
+    const sp = await ctx.newPage();
+    watch(sp);
+    await sp.addInitScript({ content: `(${pointerLockStandIn})()` });
+    await sp.goto(`${stat.url}?play=${encodeURIComponent(`goto:${x},${y}`)}&seed=1`);
+    await sp.waitForFunction(() => document.querySelector("#status")?.textContent.includes("클릭"), null, { timeout: 60_000 });
+    await sp.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+    const t0 = Date.now();
+    await sp.waitForFunction(() => window.__autoplay?.done === true, null, { timeout: 180_000 });
+    const walked = (Date.now() - t0) / 1000;
+    // 선 자리에서 좌우로 둘러보며 잰다 (사람이 자리에 서서 두리번거리듯). 마우스는 크롬 안으로 넣는 진짜 움직임이다
+    const tick0 = await sp.evaluate(() => window.__autoplay.ticks.length);
+    const measuring = framesOn(sp, LOOK_MS);
+    const half = Math.round(LOOK_MS / 2 / 100);
+    const px = 1000 / half;
+    for (let k = 0; k < half * 2; k++) {
+      const t = k < half ? k : half * 2 - k; // 오른쪽으로 쓸고 다시 왼쪽으로
+      await sp.mouse.move(VIEWPORT.width / 2 - 500 + t * px, VIEWPORT.height / 2);
+      await sp.waitForTimeout(80);
+    }
+    const f = summarize(await measuring);
+    const at = await sp.evaluate(() => window.__autoplay.ticks.at(-1));
+    // 둘러본 각도: 재는 동안 틱 사이 고개가 돈 각을 모두 더한다 (플레이 프로그램이 적어 둔 틱 기록에서)
+    const turned = await sp.evaluate((i) => {
+      const yaws = window.__autoplay.ticks.slice(i).map((t) => t[4]);
+      let sum = 0;
+      for (let k = 1; k < yaws.length; k++) {
+        let d = yaws[k] - yaws[k - 1];
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d < -Math.PI) d += 2 * Math.PI;
+        sum += Math.abs(d);
+      }
+      return (sum * 180) / Math.PI;
+    }, tick0);
+    await sp.screenshot({ path: join(out, `자리_${name}.png`) });
+    spots.push({ name, want: [x, y], at: [at[1], at[2]], walked, turnedDeg: turned, ...f });
+    rows.push([`${name} (${x}, ${y})`, `${fmt(f)}. 걸어간 시간 ${walked.toFixed(1)}초, 선 자리 (${at[1].toFixed(1)}, ${at[2].toFixed(1)}), 둘러본 각 ${turned.toFixed(0)}도`]);
+    await ctx.close();
+  }
+  const worst = spots.reduce((a, b) => (a.low1 <= b.low1 ? a : b));
+  checks.push([`볕골 ${spots.length} 자리가 모두 ${MIN_FPS}fps 아래로 떨어지지 않는다 (배포 빌드, 느린 1%)`, worst.low1 >= MIN_FPS, `가장 나쁜 자리 ${worst.name} ${worst.low1.toFixed(1)}fps`]);
+  checks.push(["자리마다 걸어가 섰고 좌우로 둘러봤다 (모두 목표에서 2m 안, 둘러본 각 90도 넘음)", spots.every((s) => Math.hypot(s.at[0] - s.want[0], s.at[1] - s.want[1]) <= 2 && s.turnedDeg > 90), spots.map((s) => `${s.name} ${Math.hypot(s.at[0] - s.want[0], s.at[1] - s.want[1]).toFixed(1)}m ${s.turnedDeg.toFixed(0)}도`).join(", ")]);
+  result = { ...result, gpu, refresh, setup, idle, burst, burst2, after, spots };
 } finally {
   await browser.close();
   stat?.stop();
