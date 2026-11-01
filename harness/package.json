@@ -27,6 +27,7 @@
     "impacts": "node impacts.mjs",
     "holes": "node holes.mjs",
     "soldiers": "node soldiers.mjs",
+    "soldiercolor": "node soldiercolor.mjs",
     "motion": "node soldiermotion.mjs",
     "perf": "node perf.mjs",
     "livefire": "node livefire.mjs",
