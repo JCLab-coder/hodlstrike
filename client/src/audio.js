@@ -30,6 +30,30 @@ export async function loadSounds() {
   );
 }
 
+// 하네스가 재는 소리 파일 정보 (harness/verify.mjs 의 '볕골 바닥 재질'): 이름마다 변주 수, 길이(초), 그리고
+// '높은 쪽 몫' = 2kHz 위만 남긴 소리의 실효값 / 전체 실효값 (밝은 소리일수록 크다. 2kHz 한 극 고역 통과는
+// 공간 꼬리에 쓰는 것과 같은 꼴이라 DFT 없이 셀 수 있다). 재질마다 소리가 얼마나 다른지는 파일을 직접 재는
+// harness/mapspace.mjs 가 대역 지문으로 본다.
+export function clipInfo() {
+  const out = {};
+  for (const [name, bufs] of Object.entries(clips)) {
+    const b = bufs[0];
+    const x = b.getChannelData(0);
+    const a = Math.exp((-2 * Math.PI * 2000) / b.sampleRate); // 2kHz 한 극
+    let lp = 0;
+    let hi = 0;
+    let all = 0;
+    for (let i = 0; i < x.length; i++) {
+      lp = (1 - a) * x[i] + a * lp;
+      const h = x[i] - lp;
+      hi += h * h;
+      all += x[i] * x[i];
+    }
+    out[name] = { variants: bufs.length, seconds: +(b.length / b.sampleRate).toFixed(3), high: +Math.sqrt(hi / Math.max(all, 1e-12)).toFixed(4) };
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ 공간, 거리, 방향
 
 // 공간마다 꼬리: 처음 늦음(pre), 이른 되울림(벽 사이를 오가는 소리, 초와 크기), 줄어드는 빠르기(tau, 1/e 초), 길이, 고음을 거르는 곳.
@@ -319,7 +343,7 @@ export const sounds = {
   // 하네스가 이름으로 셀 수 있게 재질마다 따로 부른다 (impactStone, impactWood, impactMetal)
   // at 이 있으면 그 자리에서 난 소리 (거리만큼 늦고 작고 고음이 준다, 방향은 HRTF). 크기는 거리 대신 그 자리의 감쇠가 정한다
   impact(material = "stone", dist = 5, at = null) {
-    const name = { stone: "impactStone", wood: "impactWood", metal: "impactMetal" }[material] ?? "impactStone";
+    const name = { stone: "impactStone", wood: "impactWood", metal: "impactMetal", dirt: "impactDirt", tile: "impactTile" }[material] ?? "impactStone";
     // 재질마다 함수를 늘 부른다 (하네스가 이름으로 센다, 소리가 막혀 있어도)
     if (at && ctx) sounds[name](AIR.ref, at);
     else sounds[name](dist);
@@ -335,6 +359,15 @@ export const sounds = {
   impactMetal(dist = 5, at = null) {
     if (!ctx) return;
     play("impact_metal", Math.min(0.5, 1.4 / (1 + dist * 0.35)), 0.06, at ? { at, wet: 0.25 } : {});
+  },
+  // 새 바닥 재질 (기획서 2-2-6): 다진 흙은 둔한 '툭' 과 흙먼지, 닳은 타일은 날카로운 '딱' 과 깨진 조각
+  impactDirt(dist = 5, at = null) {
+    if (!ctx) return;
+    play("impact_dirt", Math.min(0.5, 1.4 / (1 + dist * 0.35)), 0.06, at ? { at, wet: 0.25 } : {});
+  },
+  impactTile(dist = 5, at = null) {
+    if (!ctx) return;
+    play("impact_tile", Math.min(0.5, 1.4 / (1 + dist * 0.35)), 0.06, at ? { at, wet: 0.25 } : {});
   },
   // 탄피가 바닥이나 벽에 부딪침: 권총이 가장 높고 저격총이 가장 낮다. 세게 부딪칠수록 크게
   shell(kind = "rifle", speed = 1) {
@@ -358,10 +391,13 @@ export const sounds = {
     if (!ctx) return;
     play("fall_body", 0.4, 0.03, { after: FALL_AFTER });
   },
-  // 발소리: 자갈과 흙 녹음 넷 가운데 하나 (발마다 높이가 조금 다르다)
-  footstep() {
-    if (!ctx) return;
-    play("footstep", 0.14, 0.08);
+  // 발소리: 밟은 바닥 재질마다 다른 녹음 (기획서 2-2-6, 재질은 sim 이 평면도의 floors 구역에서 고른다).
+  // 다진 흙은 자갈과 흙, 닳은 타일과 돌은 마른 '탁', 철판은 쇠, 나무는 판자. 발마다 높이가 조금 다르다
+  footstep(material = "dirt") {
+    const name = clips[`footstep_${material}`] ? `footstep_${material}` : "footstep_dirt";
+    if (!ctx) return name;
+    play(name, name === "footstep_metal" ? 0.11 : 0.14, 0.08);
+    return name; // 고른 파일 이름 (하네스가 재질마다 다른 파일인지 본다)
   },
   // 무기 꺼내기: 무기마다 파일
   draw(weaponId) {

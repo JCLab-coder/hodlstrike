@@ -211,38 +211,9 @@ function builtMap(tris, h) {
   return out;
 }
 
-/** 평면도가 말하는 모서리 기둥 (담이 꺾이는 점마다, docs/조각.md 2장). 게임 충돌에는 아직 없다 */
-function cornerPillars() {
-  const tops = new Map();
-  for (const w of plan.walls) {
-    const [ax, ay] = w.from;
-    const [bx, by] = w.to;
-    const len = Math.hypot(bx - ax, by - ay);
-    const dx = (bx - ax) / len;
-    const dy = (by - ay) / len;
-    let top = 0;
-    for (let i = 0; i < Math.round(len / S); i++) {
-      const cx = ax + dx * (S * i + S / 2);
-      const cy = ay + dy * (S * i + S / 2);
-      const sides = [[cx - dy * 0.5, cy + dx * 0.5], [cx + dy * 0.5, cy - dx * 0.5]];
-      const [bxk, byk] = sides.find(([x, y]) => inBlock0(x, y)) ?? sides[0];
-      top = Math.max(top, rowsAt0(bxk, byk));
-    }
-    for (const p of [w.from, w.to]) {
-      const k = p.join(",");
-      tops.set(k, Math.max(tops.get(k) ?? 0, top));
-    }
-  }
-  return [...tops].map(([k, rows]) => {
-    const [cx, cy] = k.split(",").map(Number);
-    return { cx, cy, hx: 0.12, hy: 0.12, yaw: 0, zMin: 0, zMax: rows * ROW_H };
-  });
-}
-
-/** 평면도: 충돌 상자와 모서리 기둥이 그 높이에 걸치면 막힌 곳 */
-function planMap(h, withPillars = true) {
-  const all = withPillars ? [...buildColliders(plan), ...cornerPillars()] : buildColliders(plan);
-  const boxes = all.filter((b) => b.zMin <= h && b.zMax >= h);
+/** 평면도: 게임이 쓰는 충돌 상자가 그 높이에 걸치면 막힌 곳 (모서리 기둥과 장식까지 2-2-6 에서 들어왔다) */
+function planMap(h) {
+  const boxes = buildColliders(plan).filter((b) => b.zMin <= h && b.zMax >= h);
   const out = new Uint8Array(NX * NY);
   for (const b of boxes) {
     const cos = Math.cos(-(b.yaw ?? 0));
@@ -357,15 +328,6 @@ for (const seg of faces) {
   }
 }
 check("담 높이가 평면도의 층 수와 어긋난 칸", wrongRows.length, T.build_rows, "칸");
-
-// 참고: 모서리 기둥은 평면도가 말하는 조각이지만 게임 충돌(buildColliders)에는 아직 없다 (2-2-6 에서 맞춘다)
-{
-  const withP = planMap(FOOT, true);
-  const noP = planMap(FOOT, false);
-  let only = 0;
-  for (let k = 0; k < withP.length; k++) if (withP[k] && !noP[k]) only++;
-  rows.push(["참고: 모서리 기둥이 게임 충돌보다 더 막는 칸 (2-2-6 에서 맞춘다)", `${only}칸`, "-", "참고"]);
-}
 
 // ------------------------------------------------------------ 마을로 보이는가 (docs/맵.md 3.8)
 

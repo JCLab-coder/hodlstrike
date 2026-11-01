@@ -224,7 +224,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       page.on("pageerror", (e) => errors.push(e.message));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       await page.addInitScript(frameSchedule, mode);
-      await page.goto(`${server.url}?harness=1`);
+      await page.goto(`${server.url}?harness=1&map=block`);
       await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
       const gpu = await liveGpu(page);
       await page.evaluate(() => {

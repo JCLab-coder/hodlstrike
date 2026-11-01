@@ -18,7 +18,7 @@
   assets/fx/muzzle_0.png ~ muzzle_3.png (128x128): 총구 불꽃을 정면에서 본 모양. 갈래 수(4~6)와 길이, 굵기가 다르다.
     게임은 더하기 섞기로 그려 검은 곳은 보이지 않는다.
   assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
-  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png (512x512, 2x2 로 촘촘히 계산해 평균): 재질마다 총알 구멍.
+  assets/fx/hole_stone.png, hole_wood.png, hole_metal.png, hole_dirt.png, hole_tile.png (512x512, 2x2 로 촘촘히 계산해 평균): 재질마다 총알 구멍.
     2026-10-11 128 에서 512 로: 저격총 2단계(12°)로 1m 앞 구멍을 보면 텍셀 하나가 화면 2.9px 로 커져 가장자리가 계단처럼 깨졌다. 가운데는 작게 어둡고, 돌은 들쭉날쭉
     깨진 회색 테와 금에 옅은 가루 테, 나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 뻗은 긁힘에 그을음.
   assets/fx/blood_splat.png (128x128): 핏자국. 짙은 붉은 덩어리에 들쭉날쭉한 가장자리, 한쪽으로 튄 방울과 줄기.
@@ -34,6 +34,7 @@ import json
 import math
 import os
 import random
+import sys
 
 import bpy
 
@@ -209,7 +210,9 @@ def supersample(pixels, size):
 
 def hole_pixels(kind, seed, size=128):
     """총알 구멍 (128px). 가운데는 작게 어둡고(반지름 0.2 남짓), 둘레는 재질마다: 돌은 들쭉날쭉 깨진 회색 테와 금,
-    나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 바깥으로 뻗은 긁힘. 바깥은 투명.
+    나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 바깥으로 뻗은 긁힘,
+    다진 흙은 흙이 튀어 쌓인 얕은 구덩이(금도 테도 없다), 닳은 타일은 유약이 날아가 드러난 흰 속과 쪼개진 조각
+    (2026-11-01, 기획서 2-2-6 에서 새 바닥 재질을 더함). 바깥은 투명.
     2026-10-10 세 번째 판. 처음 판(64px)은 둘레가 가늘어 멀리서 점이었고, 두 번째 판(어두운 가운데 반지름 0.4~0.46,
     한 변 18cm)은 포탄 자국처럼 컸다. 이번은 한 변 10cm 에 작은 구멍, 둘레를 굵게."""
     rnd = random.Random(seed)
@@ -264,6 +267,32 @@ def hole_pixels(kind, seed, size=128):
                     px = over(px, (0.9, 0.74, 0.48), 0.97 * (1 - t) ** 0.4)
                 if ex < 0.26:
                     px = over(px, (0.03, 0.02, 0.01) if ex < 0.21 else (0.15, 0.08, 0.03), 1.0)
+            elif kind == "dirt":
+                # 다진 흙: 얕은 구덩이. 테두리 없이 흙이 튀어 쌓인 옅은 띠, 가운데는 눅눅하게 어둡다
+                if rr < 1.0:  # 튀어 쌓인 흙 (가장자리로 갈수록 옅게)
+                    px = over(px, (0.47, 0.37, 0.25), 0.5 * (1 - rr) ** 0.6)
+                if rr < 0.62:  # 파인 자리 (마른 흙보다 어둡고 붉다)
+                    t = max(0.0, (rr - 0.2) / 0.42)
+                    px = over(px, (0.3 + 0.12 * t, 0.22 + 0.1 * t, 0.14 + 0.07 * t), 0.95 * (1 - t) ** 0.5)
+                for ca, cl, w in splinters:  # 튀어 나간 흙덩이 몇 개 (금이 아니라 알갱이)
+                    bx, by = 0.55 * ca, 1.4 * cl - 0.7
+                    if math.hypot(dx - bx, dy - by) < w * 0.45:
+                        px = over(px, (0.4, 0.31, 0.2), 0.75)
+                if rr < 0.22:  # 박힌 자리
+                    px = over(px, (0.05, 0.04, 0.03) if rr < 0.17 else (0.12, 0.09, 0.06), 1.0)
+            elif kind == "tile":
+                # 닳은 타일: 유약이 날아가 드러난 흰 속. 조각이 모서리를 지어 쪼개지고 가느다란 금이 뻗는다
+                for ca, cl, w in cracks:  # 가느다란 금 (돌보다 얇고 밝다)
+                    d = abs(math.atan2(math.sin(a - ca), math.cos(a - ca)))
+                    if 0.2 < r < cl and d * r < w * 0.55 * (1.2 - r / cl):
+                        px = over(px, (0.72, 0.68, 0.62), 0.85 * (1 - r / cl) + 0.15)
+                if rr < 0.72:  # 드러난 흰 속 (조각마다 밝기가 조금 다르다)
+                    t = max(0.0, (rr - 0.22) / 0.5)
+                    k0 = int((a + math.pi) / (2 * math.pi) * 7) % 7
+                    shade = 0.84 + 0.1 * (jag[k0 * 3 % 24] - 1.0)
+                    px = over(px, (shade, shade * 0.96, shade * 0.89), 0.97 * (1 - t) ** 0.35)
+                if rr < 0.3:  # 깨져 나간 검은 구멍
+                    px = over(px, (0.02, 0.02, 0.02) if rr < 0.24 else (0.13, 0.12, 0.11), 1.0)
             else:  # metal
                 if rr < 0.85:  # 바깥 그을음 (옅게: 어두운 가운데로 세지 않을 만큼)
                     px = over(px, (0.08, 0.075, 0.07), 0.3 * (1 - rr / 0.85) ** 0.7)
@@ -323,7 +352,7 @@ def build_images():
         report[f"muzzle_{i}"] = {"prongs": n, "bytes": os.path.getsize(path)}
     path = save_png("smoke_puff", 64, smoke_pixels(77), ("assets", "fx"))
     report["smoke_puff"] = {"bytes": os.path.getsize(path)}
-    for i, kind in enumerate(["stone", "wood", "metal"]):
+    for i, kind in enumerate(["stone", "wood", "metal", "dirt", "tile"]):
         path = save_png(f"hole_{kind}", HOLE_SIZE, supersample(hole_pixels(kind, 300 + i, HOLE_SIZE * 2), HOLE_SIZE * 2), ("assets", "fx"))
         report[f"hole_{kind}"] = {"bytes": os.path.getsize(path)}
     path = save_png("blood_splat", 128, blood_pixels(555), ("assets", "fx"))
@@ -363,7 +392,7 @@ def render_check(mat):
         bpy.ops.render.render(write_still=True, scene=scene.name)
 
     # 그림 다섯 장: 검은 바탕에 더하기로 보이는 모습 그대로 (알파를 곱한 색)
-    names = ["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff", "hole_stone", "hole_wood", "hole_metal", "blood_splat"]
+    names = ["muzzle_0", "muzzle_1", "muzzle_2", "muzzle_3", "smoke_puff", "hole_stone", "hole_wood", "hole_metal", "hole_dirt", "hole_tile", "blood_splat"]
     size, gap = 128, 8
     w = len(names) * size + (len(names) + 1) * gap
     h = size + 2 * gap
@@ -405,4 +434,9 @@ def build():
 
 
 if __name__ == "__main__":
-    build()
+    ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
+    if "--images" in ARGS:
+        # 그림만 다시 만든다 (새 재질의 총알 구멍을 더할 때. 탄피 glb 는 그대로 둔다)
+        print("effects_v1: " + json.dumps({"images": build_images()}, ensure_ascii=False))
+    else:
+        build()

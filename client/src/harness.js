@@ -6,7 +6,8 @@ import * as THREE from "three";
 
 import { TARGET } from "./config.js";
 import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
-import { sounds } from "./audio.js";
+import { clipInfo, sounds } from "./audio.js";
+import { addCollider } from "./sim/collision.js";
 import { bodyHeight, eyeHeight, posture } from "./sim/player.js";
 import { flashWhite, smokeState } from "./sim/grenade.js";
 import { hitDirection, restoreHealth } from "./sim/health.js";
@@ -58,9 +59,13 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
   const soundLog = [];
   for (const [name, play] of Object.entries(sounds)) {
     sounds[name] = (...args) => {
-      soundLog.push({ tick: game.tick - 1, name });
+      // 첫 인자가 글이면 함께 적는다 (발소리와 맞은 소리의 재질, 무기 id. 기획서 2-2-6)
+      const e = { tick: game.tick - 1, name, ...(typeof args[0] === "string" ? { arg: args[0] } : {}) };
+      soundLog.push(e);
       if (soundLog.length > LOG_SIZE) soundLog.shift();
-      return play(...args);
+      const r = play(...args);
+      if (typeof r === "string") e.clip = r; // 고른 소리 파일 이름 (소리가 막혀 있어도 적는다)
+      return r;
     };
   }
 
@@ -154,6 +159,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
           lastHit: t.lastHit, // 마지막으로 맞은 일 { tick, part, dir, point } (그림의 움찔, 넘어지는 쪽)
         })),
       };
+    },
+
+    // 불러 둔 소리 파일: 이름마다 변주 수, 길이, 높은 쪽 몫 (바닥 재질마다 발소리가 다른지 재는 데 쓴다)
+    soundClips() {
+      return clipInfo();
     },
 
     // 최근에 일어난 일 (쏨, 맞힘, 재장전 등). since 를 주면 그 틱부터.
@@ -354,7 +364,7 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       mesh.receiveShadow = true;
       mesh.name = "test_panel";
       scene.add(mesh);
-      game.boxes.push({ cx: at[0], cy: at[1], hx: ew ? t / 2 : size / 2, hy: ew ? size / 2 : t / 2, yaw: 0, zMin: at[2] - size / 2, zMax: at[2] + size / 2, material, testPanel: true });
+      addCollider(game.boxes, { cx: at[0], cy: at[1], hx: ew ? t / 2 : size / 2, hy: ew ? size / 2 : t / 2, yaw: 0, zMin: at[2] - size / 2, zMax: at[2] + size / 2, material, part: "시험판", testPanel: true });
       return { found: !!mat };
     },
 
@@ -592,7 +602,7 @@ function compact(ev, tick) {
   if (ev.type === "smoke" || ev.type === "smokeEnd") out.smokeId = ev.smokeId;
   if (ev.type === "enemyShot") Object.assign(out, { targetId: ev.targetId, hit: ev.hit ? { kind: ev.hit.kind, part: ev.hit.part, material: ev.hit.material } : null });
   if (ev.type === "playerHit") Object.assign(out, { part: ev.part, raw: ev.raw, damage: ev.damage, absorbed: ev.absorbed, armor: ev.armor, hp: ev.hp, from: ev.from, killed: ev.killed, dist: ev.dist });
-  if (ev.type === "footstep") out.at = ev.at;
+  if (ev.type === "footstep") Object.assign(out, { at: ev.at, material: ev.material }); // 밟은 바닥 재질 (기획서 2-2-6)
   if (ev.type === "scope") Object.assign(out, { scoped: ev.scoped, zoom: ev.zoom, bolt: !!ev.bolt, back: !!ev.back });
   if (ev.type === "hit") {
     const { targetId, part, dist, raw, damage, absorbed, armor, killed, hp } = ev;

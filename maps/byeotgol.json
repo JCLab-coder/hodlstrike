@@ -3949,8 +3949,63 @@
   }
  ],
  "crateNote": "size 는 한 변 길이. 0.8m 상자는 점프로 올라설 수 있는 높이, 1.2m 상자는 몸을 숨기는 높이. z 가 있으면 그 높이에 쌓는다. 쌓아서 눈 높이(1.7m)를 넘으면 시야도 가린다.",
- "targets": [],
- "targetNote": "과녁(두 팀 군인) 자리는 2-2-6 게임에 넣기에서 정한다.",
+ "targets": [
+  {
+   "id": "target_01",
+   "at": [
+    16.0,
+    27.0
+   ],
+   "yaw": 180,
+   "team": "tiger",
+   "note": "시장 골목 (서쪽 좁은 갈래, 지붕 아래)"
+  },
+  {
+   "id": "target_02",
+   "at": [
+    10.0,
+    56.0
+   ],
+   "yaw": 90,
+   "team": "tiger",
+   "vest": true,
+   "helmet": true,
+   "note": "장터 (서쪽 지점) 북서쪽"
+  },
+  {
+   "id": "target_03",
+   "at": [
+    44.0,
+    43.0
+   ],
+   "yaw": 180,
+   "team": "tiger",
+   "note": "가운데 마당 남쪽"
+  },
+  {
+   "id": "target_04",
+   "at": [
+    74.0,
+    17.0
+   ],
+   "yaw": 180,
+   "team": "tiger",
+   "vest": true,
+   "shoots": true,
+   "note": "동쪽 큰길 (트인 갈래). 플레이어가 보이면 되쏜다"
+  },
+  {
+   "id": "target_05",
+   "at": [
+    78.0,
+    69.0
+   ],
+   "yaw": 180,
+   "team": "tiger",
+   "note": "우물터 (동쪽 지점)"
+  }
+ ],
+ "targetNote": "과녁(수비 팀 군인) 자리. 과녁 자체는 게임 코드가 이 자리에 세운다 (client/src/sim/targets.js). vest 는 방탄복, helmet 은 헬멧, shoots 는 플레이어가 보이면 되쏘는 과녁이다. team 은 겉모습의 팀 (wolf 청랑, tiger 적호). 플레이어는 공격 팀(spawns 의 attack_1)에서 시작하므로 다섯은 모두 수비 팀으로 두고, 세 갈래와 두 지점, 가운데에 하나씩 세워 맵 어디로 가도 과녁을 만나게 했다 (기획서 2-2-6).",
  "rowHeight": 3,
  "doorNote": "닫힌 문. 담 한 칸을 문틀로 바꾸고 문짝으로 막는다. 몸은 지나가지 못한다 (충돌은 client/src/sim/collision.js 가 평면도의 이 목록을 읽는다). 길이 8m 넘는 담 면마다 가운데 한 칸.",
  "decorNote": "장식 (기획서 2-2-4). 자리는 규칙으로 적고 blender/build_byeotgol.py 가 읽어 놓는다. 몸이 지나가는 길과 눈 높이 시야를 바꾸지 않는 것만 둔다: 담 아래 띠는 무릎 아래, 층 사이 띠와 난간과 간판과 전깃줄은 눈높이 위, 창은 담 두께 안에 들어간다.",
@@ -4025,6 +4080,66 @@
    "drumPiece": "drum",
    "tankPiece": "trim_rust",
    "every": 3
+  }
+ },
+ "collision": {
+  "note": "충돌 상자를 만드는 데 쓰는 조각 치수 (기획서 2-2-6). client/src/sim/collision.js 가 읽어 맵 그림과 같은 자리에 상자를 놓는다. 값은 조각(blender/kit_byeotgol.py)과 같아야 하고, 어긋나면 충돌 검사(harness/mapsolid.mjs)가 잡는다. 담 두께 안에 들거나 담 밖으로 봐 주는 틈(0.1m)보다 덜 내미는 것(창과 덧문, 담 아래 띠, 층 사이 띠, 창턱, 문 위 들보)은 담 상자가 대신하므로 여기에 없다. 갓돌도 담 두께보다 5cm 씩만 내밀어 담 상자를 갓돌 꼭대기까지 늘린다 (capHeight).",
+  "wallThick": 0.1,
+  "doorThick": 0.2,
+  "doorHalfWidth": 0.45,
+  "doorHeight": 2.1,
+  "capHeight": 0.5,
+  "cornerSize": 0.24,
+  "roofWood": {
+   "beamZ": 3.0,
+   "beamWidth": 0.14,
+   "beamHeight": 0.16,
+   "beamAt": [
+    -0.6,
+    0.6
+   ],
+   "slatZ": 3.105,
+   "slats": 3,
+   "open": 0.62,
+   "slatHeight": 0.05,
+   "note": "골목 나무 지붕(조각 arcade_roof): 담에서 담으로 건너지른 들보 둘과 그 위 살 지붕. open 은 살 사이가 트인 몫이다"
+  },
+  "roofCloth": {
+   "high": 3.3,
+   "low": 2.9,
+   "dip": 0.18,
+   "sag": 0.13,
+   "scallops": 3,
+   "thick": 0.06,
+   "tol": 0.15,
+   "minSize": 0.12,
+   "note": "골목 천막(조각 awning): 한쪽 담(high)에서 맞은쪽 담(low)으로 처지며 걸린 천 한 겹. dip 은 가운데가 더 처지는 깊이, sag 와 scallops 는 줄로 묶어 물결지는 깊이와 번수. 휜 면이라 토막 안의 높이 너비가 tol 을 넘으면 minSize 까지 반으로 쪼개어 토막마다 상자 하나를 둔다"
+  },
+  "arch": {
+   "span": 4.0,
+   "z": 3.0,
+   "rise": 1.1,
+   "top": 6.0,
+   "thick": 0.4,
+   "segments": 9,
+   "tol": 0.08,
+   "minSize": 0.05,
+   "note": "병목을 가로지르는 돌 아치(조각 arch): 한 층(z)에서 솟아 두 층 꼭대기(top)까지. 아래쪽은 segments 토막의 꺾인 선이라, 천막과 같은 규칙으로 쪼개어 상자를 둔다"
+  },
+  "drum": {
+   "radius": 0.3,
+   "height": 0.9,
+   "in": 1.2,
+   "note": "지붕 위 드럼통(조각 drum): 열 모서리 기둥이라 가로세로로 놓은 상자 둘로 둔다. in 은 지붕 모서리에서 들어온 거리"
+  },
+  "tank": {
+   "size": [
+    1.6,
+    1.0,
+    0.9
+   ],
+   "in": 1.4,
+   "note": "지붕 위 물통"
   }
  }
 }

@@ -6,7 +6,8 @@
 #  4) 평면도 검사 (harness 의 npm run mapplan, 볕골 평면도의 도착 시간, 시야, 병목. docs/맵.md 의 목표, 몇 초)
 #  5) 조각 검사 (harness 의 npm run kit, 볕골 조각의 겉모습과 수, 맵 삼각형 어림. docs/화풍.md 2.3, 1초)
 #  6) 세우기 검사 (harness 의 npm run mapbuild, 세운 맵이 평면도와 같은지. docs/맵.md 3.7, 1초)
-#  7) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
+#  7) 충돌 검사 (harness 의 npm run mapsolid, 맵 그림과 게임의 충돌이 같은지. docs/맵.md 3.12, 3초)
+#  8) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
 #     150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)와 사진, 한 판, 실제 크롬 프레임은 편을 마무리할 때
 #     harness 의 npm run finish 로 돈다 (docs/하네스.md 17).
 #
@@ -28,14 +29,14 @@ fail() {
 GLOBAL_HOOKS="$(git config --global --get core.hooksPath 2>/dev/null || true)"
 GLOBAL_HOOKS="${GLOBAL_HOOKS/#\~/$HOME}"
 if [ -n "$GLOBAL_HOOKS" ] && [ -x "$GLOBAL_HOOKS/pre-commit" ] && [ "$(cd "$GLOBAL_HOOKS" && pwd)" != "$ROOT/.githooks" ]; then
-  echo "[커밋 전 검사 1/7] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
+  echo "[커밋 전 검사 1/8] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
   "$GLOBAL_HOOKS/pre-commit" || fail "전역 pre-commit 훅이 실패했다"
 fi
 
 [ -d client/node_modules ] || fail "client/node_modules 가 없다. cd client && npm install"
 [ -d harness/node_modules ] || fail "harness/node_modules 가 없다. cd harness && npm install"
 
-echo "[커밋 전 검사 2/7] 단위 시험" >&2
+echo "[커밋 전 검사 2/8] 단위 시험" >&2
 LOG="$(mktemp)"
 (cd client && npm test --silent >"$LOG" 2>&1) || {
   grep -A40 "failing tests" "$LOG" >&2 || tail -40 "$LOG" >&2
@@ -44,19 +45,22 @@ LOG="$(mktemp)"
 }
 rm -f "$LOG"
 
-echo "[커밋 전 검사 3/7] 화풍 검사" >&2
+echo "[커밋 전 검사 3/8] 화풍 검사" >&2
 (cd harness && node art.mjs) >&2 || fail "화풍 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 의 기준표를 본다)"
 
-echo "[커밋 전 검사 4/7] 평면도 검사" >&2
+echo "[커밋 전 검사 4/8] 평면도 검사" >&2
 (cd harness && node mapplan.mjs --no-png) >&2 || fail "평면도 검사가 실패했다 (위 표의 '넘음' 줄과 docs/맵.md 의 목표 표를 본다)"
 
-echo "[커밋 전 검사 5/7] 조각 검사" >&2
+echo "[커밋 전 검사 5/8] 조각 검사" >&2
 (cd harness && node kit.mjs) >&2 || fail "조각 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 2.3 의 기준표를 본다. 조각을 고쳤으면 blender/kit_byeotgol.py 를 다시 돌린다)"
 
-echo "[커밋 전 검사 6/7] 세우기 검사" >&2
+echo "[커밋 전 검사 6/8] 세우기 검사" >&2
 (cd harness && node mapbuild.mjs) >&2 || fail "세우기 검사가 실패했다 (세운 맵이 평면도와 다르다. 평면도를 고쳤으면 blender/build_byeotgol.py 를 다시 돌린다)"
 
-echo "[커밋 전 검사 7/7] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
+echo "[커밋 전 검사 7/8] 충돌 검사" >&2
+(cd harness && node mapsolid.mjs) >&2 || fail "충돌 검사가 실패했다 (맵 그림과 게임의 충돌이 어긋난다. docs/맵.md 3.12)"
+
+echo "[커밋 전 검사 8/8] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
 (cd harness && node verify.mjs --quick) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
 
 echo "커밋 전 검사 통과" >&2

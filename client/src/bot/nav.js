@@ -3,7 +3,7 @@
 // docs/기획서.md '2-1 더함. 클로드 한 판'.
 
 import { PLAYER } from "../config.js";
-import { buildColliders, pushOutXY } from "../sim/collision.js";
+import { buildColliders, indexBoxes, nearBoxes, pushOutXY } from "../sim/collision.js";
 import { createTargets, targetColliders } from "../sim/targets.js";
 
 export const NAV = { cell: 0.25, margin: 0.02, bodyTop: 1.7, stepUnder: 0.35 }; // margin: 몸 둘레 여유. 0.06 이면 폭 0.9m 샛골목 문의 칸 가운데(문 기둥에서 0.325m)가 막혀 문을 못 썼다 (29장)
@@ -11,7 +11,7 @@ export const NAV = { cell: 0.25, margin: 0.02, bodyTop: 1.7, stepUnder: 0.35 }; 
 export function createNav(plan) {
   // 몸에 걸리는 것만 (높은 차양, 문 위는 지나간다). 군인이 서는 자리도 막힌 곳으로 본다: 서 있는 군인은 몸을 막고, 쓰러져도
   // 다시 일어난다 (평면도에 적힌 자리라 누구나 안다. 끼임 찾기에서 찾은 것, docs/하네스.md 29장)
-  const boxes = buildColliders(plan).concat(targetColliders(createTargets(plan))).filter((b) => b.zMin < NAV.bodyTop && b.zMax > NAV.stepUnder);
+  const boxes = indexBoxes(buildColliders(plan).concat(targetColliders(createTargets(plan))).filter((b) => b.zMin < NAV.bodyTop && b.zMax > NAV.stepUnder));
   const [W, H] = plan.size;
   const nx = Math.round(W / NAV.cell);
   const ny = Math.round(H / NAV.cell);
@@ -22,7 +22,7 @@ export function createNav(plan) {
       const x = (i + 0.5) * NAV.cell;
       const y = (j + 0.5) * NAV.cell;
       if (x < r || y < r || x > W - r || y > H - r) continue;
-      free[j * nx + i] = boxes.some((b) => pushOutXY(x, y, r, b)) ? 0 : 1;
+      free[j * nx + i] = nearBoxes(boxes, x, y, r).some((b) => pushOutXY(x, y, r, b)) ? 0 : 1;
     }
   return { plan, boxes, nx, ny, free };
 }
@@ -49,7 +49,7 @@ export function straight(nav, [ax, ay], [bx, by]) {
     const x = ax + ((bx - ax) * k) / n;
     const y = ay + ((by - ay) * k) / n;
     const [i, j] = cellOf(nav, x, y);
-    if (!isFree(nav, i, j) || nav.boxes.some((b) => pushOutXY(x, y, r, b))) return false;
+    if (!isFree(nav, i, j) || nearBoxes(nav.boxes, x, y, r).some((b) => pushOutXY(x, y, r, b))) return false;
   }
   return true;
 }

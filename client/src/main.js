@@ -6,8 +6,10 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { Sky } from "three/addons/objects/Sky.js";
 
-import plan from "../../maps/map_block.json";
-import mapUrl from "../../assets/map_block.glb?url";
+import byeotgolPlan from "../../maps/byeotgol.json";
+import byeotgolMapUrl from "../../assets/map_byeotgol.glb?url";
+import blockPlan from "../../maps/map_block.json";
+import blockMapUrl from "../../assets/map_block.glb?url";
 import rifleUrl from "../../assets/rifle_v1.glb?url";
 import sniperUrl from "../../assets/sniper_v1.glb?url";
 import pistolUrl from "../../assets/pistol_v1.glb?url";
@@ -29,6 +31,8 @@ import smokePuffUrl from "../../assets/fx/smoke_puff.png?url";
 import holeStoneUrl from "../../assets/fx/hole_stone.png?url";
 import holeWoodUrl from "../../assets/fx/hole_wood.png?url";
 import holeMetalUrl from "../../assets/fx/hole_metal.png?url";
+import holeDirtUrl from "../../assets/fx/hole_dirt.png?url";
+import holeTileUrl from "../../assets/fx/hole_tile.png?url";
 import bloodUrl from "../../assets/fx/blood_splat.png?url";
 
 import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
@@ -52,9 +56,19 @@ import { createTargetViews } from "./view/targets.js";
 import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
+// 맵 고르기 (기획서 2-2-6): 기본은 폭탄전 맵 볕골. 주소에 ?map=block 이면 첫 블록(20m 시험장)으로 띄운다.
+// 시험장은 1, 2편의 검증이 자리를 꼭 집어 쓰는 작은 맵이라 그대로 남겼다 (까닭은 기획서 2-2-6).
+// 시험장 맵 그림은 주소에 ?map=block 을 줄 때만 받으므로 첫 로딩에는 들지 않는다 (harness/perf.mjs 가 확인한다).
+const QUERY = new URLSearchParams(location.search);
+const BLOCK_MAP = QUERY.get("map") === "block";
+const plan = BLOCK_MAP ? blockPlan : byeotgolPlan;
+const mapUrl = BLOCK_MAP ? blockMapUrl : byeotgolMapUrl;
+
 // 해의 자리: 남서쪽 하늘, 높이 50도. 골목 바닥에 그림자가 지게 한다.
 const SUN_ELEVATION = 50;
 const SUN_AZIMUTH = 215; // 북쪽에서 시계 방향 (도)
+// 라이트맵 세기: 정답 그림(Blender Cycles)과 밝기를 맞춘 값이다 (docs/맵.md 3.11, harness/mapview.mjs 와 같다)
+const MAP_LIGHT = 3.0;
 // 머리를 맞힌 뒤 '헤드샷' 표시가 보이는 시간. 끝의 FADE 동안 옅어진다.
 const SLOT_HINT_SECONDS = 1.5; // 무기 칸 안내가 떠 있는 시간 (docs/기획서.md '2-1 더함. 저격총 확대')
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
@@ -151,7 +165,7 @@ sun.position.copy(MAP_CENTER).addScaledVector(sunDir, 30);
 sun.target.position.copy(MAP_CENTER);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
-const half = Math.max(...plan.size) * 0.8;
+const half = Math.min(Math.max(...plan.size) * 0.8, 40);
 Object.assign(sun.shadow.camera, { left: -half, right: half, top: half, bottom: -half, near: 1, far: 70 });
 sun.shadow.bias = -0.0005;
 sun.shadow.normalBias = 0.02;
@@ -222,18 +236,13 @@ async function loadAssets() {
   };
   const [shellRifle, shellPistol, shellSniper, ...fxTex] = await Promise.all([
     ...[shellRifleUrl, shellPistolUrl, shellSniperUrl].map((u) => loader.loadAsync(u)),
-    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl, bloodUrl].map(loadTex),
+    ...[muzzle0Url, muzzle1Url, muzzle2Url, muzzle3Url, smokePuffUrl, holeStoneUrl, holeWoodUrl, holeMetalUrl, holeDirtUrl, holeTileUrl, bloodUrl].map(loadTex),
   ]);
   // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다. 동작도 군인 파일 안에 있다
   const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
   updateTargets = createTargetViews(scene, game.targets, { wolf: soldierWolf, tiger: soldierTiger }, { muzzle: fxTex.slice(0, 4) });
 
-  map.scene.traverse((o) => {
-    if (!o.isMesh) return;
-    const glass = [o.material].flat().some((m) => m.transparent);
-    o.castShadow = !glass;
-    o.receiveShadow = true;
-  });
+  useBakedLight(map.scene);
   scene.add(map.scene);
 
   // 무기마다 1인칭 묶음: 그 무기를 쥔 손(원점이 눈)과 무기. 손 파일의 동작이 손과 무기, 부품을 함께 움직인다
@@ -252,7 +261,7 @@ async function loadAssets() {
   effects = createEffects({
     scene,
     views: viewmodels.views,
-    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7] }, blood: fxTex[8] },
+    fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7], dirt: fxTex[8], tile: fxTex[9] }, blood: fxTex[10] },
     shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper },
     worldCamera: camera,
     viewCamera,
@@ -260,6 +269,102 @@ async function loadAssets() {
   grenadeViews = createGrenadeViews(scene, thrown);
   warmUpShaders([...fxTex, ...grenadeViews.textures], grenadeViews.warmModels());
   await warmUpHud();
+}
+
+// 맵 그림의 빛: glTF 의 '가림(occlusion)' 칸으로 들어온 라이트맵을 three.js 의 빛 지도로 옮기고, 맵 재료를
+// '빛을 받지 않는 재료'(MeshBasicMaterial)로 바꾼다. 밝기도 그늘도 구운 빛만 낸다 (docs/맵.md 3.9).
+//  - 왜 재료를 바꾸는가: three.js 의 층(layer)은 카메라가 무엇을 그릴지만 가르고, 빛이 어느 물체를 비출지는 가르지 않는다
+//    (빛은 카메라의 층으로만 걸러진다). 군인과 총을 비추는 해를 그대로 두면 맵에도 그 해가 들어 구운 그늘이 씻긴다
+//    (2026-11-01 처음에 층으로 갈라 보고 화면이 1.7배 밝아진 것을 보았다).
+//  - 빛을 받지 않는 재료의 색은 '색 x 라이트맵 x 세기 / 파이' 로, 빛이 하나도 없는 PBR 재료와 식이 같다
+//    (three.js 의 meshbasic 과 lights_fragment_maps). 그래서 2-2-5 에서 정답 그림과 맞춘 눈금이 그대로 간다.
+//  - 라이트맵이 없는 맵(첫 블록 시험장)은 1, 2편처럼 실시간 해와 그림자로 그린다.
+function useBakedLight(root) {
+  const mats = new Set();
+  root.traverse((o) => {
+    if (o.isMesh) [o.material].flat().forEach((m) => mats.add(m));
+  });
+  const baked = [...mats].some((m) => m.aoMap);
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    const glass = [o.material].flat().some((m) => m.transparent);
+    o.castShadow = !baked && !glass;
+    o.receiveShadow = !baked;
+  });
+  if (!baked) return false;
+  const swap = new Map();
+  for (const m of mats) {
+    const light = m.aoMap;
+    if (light) {
+      // 어느 UV 를 쓰는지는 glb 가 적어 둔다 (occlusionTexture.texCoord). 짐작하지 않는다
+      light.channel = m.aoMap.channel ?? 0;
+      // 라이트맵은 섬을 모아 담은 한 장이라 밉맵을 만들면 멀리서 이웃 섬이 섞여 한 면이 갈라 보인다
+      light.generateMipmaps = false;
+      light.minFilter = THREE.LinearFilter;
+      light.magFilter = THREE.LinearFilter;
+      // JPEG 에 sRGB 로 적혀 있다. 글TF 의 가림 칸은 선형으로 읽히므로 바로잡는다
+      light.colorSpace = THREE.SRGBColorSpace;
+      light.needsUpdate = true;
+    }
+    const b = new THREE.MeshBasicMaterial({
+      name: m.name,
+      color: m.color,
+      map: m.map,
+      lightMap: light,
+      lightMapIntensity: MAP_LIGHT,
+      side: m.side,
+      transparent: m.transparent,
+      opacity: m.opacity,
+      alphaTest: m.alphaTest,
+      alphaMap: m.alphaMap,
+      toneMapped: false, // 구울 때 정답 그림과 맞춘 밝기를 화면 눈금(ACES)이 다시 누르지 않게
+    });
+    if (light) b.lightMap.channel = light.channel;
+    swap.set(m, b);
+  }
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.material = Array.isArray(o.material) ? o.material.map((m) => swap.get(m) ?? m) : (swap.get(o.material) ?? o.material);
+  });
+  sun.castShadow = false; // 구운 빛을 쓰는 맵은 실시간 그림자를 받지 못한다. 대신 군인 발밑에 그늘을 깐다
+  addFootShadows();
+  return true;
+}
+
+// 군인 발밑 그늘: 구운 빛을 쓰는 맵은 실시간 그림자 지도를 받지 못한다 (맵 재료가 빛을 받지 않는다).
+// 그림자가 아예 없으면 군인이 바닥에 붙어 있지 않고 떠 보여, 과녁마다 바닥에 옅은 둥근 그늘 한 장을 깐다.
+// 해가 비끼는 쪽으로 조금 밀어 놓는다. 그림에만 있고 판정에는 상관없다.
+let footShadows = null;
+function addFootShadows() {
+  const n = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = n;
+  const g = c.getContext("2d");
+  const grad = g.createRadialGradient(n / 2, n / 2, 0, n / 2, n / 2, n / 2);
+  grad.addColorStop(0, "rgba(0,0,0,0.62)");
+  grad.addColorStop(0.5, "rgba(0,0,0,0.42)");
+  grad.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, n, n);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false });
+  const geo = new THREE.PlaneGeometry(1.2, 1.2).rotateX(-Math.PI / 2);
+  footShadows = game.targets.map(() => {
+    const m = new THREE.Mesh(geo, mat);
+    m.renderOrder = -1; // 바닥 바로 위에 먼저 깐다
+    scene.add(m);
+    return m;
+  });
+}
+function updateFootShadows() {
+  if (!footShadows) return;
+  game.targets.forEach((t, i) => {
+    const m = footShadows[i];
+    m.visible = t.up;
+    // 해가 남서쪽에서 오므로 그늘은 북동쪽으로 조금 (sunDir 은 해 쪽을 가리킨다)
+    m.position.set(t.x - sunDir.x * 0.35, 0.02, -t.y + sunDir.z * 0.35);
+  });
 }
 
 // 숨겨 둔 화면 글자와 표시(헤드샷, 장전 중, 쓰러짐, 맞은 방향)를 시작 안내가 덮고 있는 동안 한 번 그려 둔다. 처음 머리를 맞혀
@@ -430,7 +535,7 @@ function handleEvent(ev, tick) {
       Object.assign(prev, { x: player.x, y: player.y, z: player.z });
       break;
     case "footstep":
-      sounds.footstep();
+      sounds.footstep(ev.material);
       break;
     case "scope":
       sounds.scope(ev.scoped);
@@ -604,7 +709,7 @@ function frame(nowMs) {
 // 장면의 텍스처와 그래픽 카드에 올렸는지 (하네스가 처음 쓸 때 올라가는 텍스처를 찾는다, harness/firstuse.mjs)
 function listTextures(r, scenes) {
   const out = new Map();
-  const slots = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "alphaMap", "emissiveMap", "bumpMap"];
+  const slots = ["map", "normalMap", "roughnessMap", "metalnessMap", "aoMap", "lightMap", "alphaMap", "emissiveMap", "bumpMap"];
   for (const sc of scenes)
     sc.traverse((o) => {
       for (const m of [o.material].flat().filter(Boolean))
@@ -643,6 +748,7 @@ function placeView(alpha) {
   viewSun.position.copy(sunDir).applyQuaternion(inv).multiplyScalar(5);
 
   updateTargets(tickNow);
+  updateFootShadows();
   grenadeViews.update(tickNow, game);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);

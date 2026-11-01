@@ -2,9 +2,9 @@
 // 화면, 소리, 입력 장치와 상관없는 순수한 계산이라 나중에 서버로 그대로 옮길 수 있다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
-import { GRENADE, HURT, SHOOTER, TARGET, VIEW, ticks } from "../config.js";
+import { GRENADE, HURT, PLAYER, SHOOTER, TARGET, VIEW, ticks } from "../config.js";
 import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
-import { buildColliders } from "./collision.js";
+import { buildColliders, floorMaterialAt, groundMaterialAt, rayBoxes } from "./collision.js";
 import { rawDamage } from "./damage.js";
 import { blastHits, blastOn, createGrenade, flashStrength, flashWhite, smokeState, stepGrenade } from "./grenade.js";
 import { createHealth, footstep, hurtPlayer, playerHitboxes, respawnDue, restoreHealth } from "./health.js";
@@ -63,8 +63,9 @@ export function stepGame(g, input) {
   // 든 무기의 무게(저격총은 확대한 채 더 느리다)와 맞은 뒤 잠깐 느려짐을 곱한다
   const held = weaponDef(g.weapon.id);
   const weight = g.weapon.scoped && held.scopedMoveSpeedMultiplier ? held.scopedMoveSpeedMultiplier : held.moveSpeedMultiplier;
-  stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes.concat(targetColliders(g.targets)));
-  if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z] });
+  stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes, targetColliders(g.targets));
+  // 발소리는 밟고 있는 재질을 싣는다 (바닥 구역, 또는 올라선 상자와 지붕)
+  if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z], material: groundMaterialAt(g.boxes, p.x, p.y, p.z, PLAYER.radius) });
 
   for (const id of stepTargets(g.targets, tick)) {
     events.push({ type: "targetUp", targetId: id });
@@ -277,14 +278,18 @@ export function traceShot(g, origin, dir, range = weaponDef(g.weapon.id).range) 
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };
   };
-  for (const box of g.boxes) consider(rayBox(origin, dir, box, range), { kind: "world", material: box.material });
-  consider(rayFloor(origin, dir, range), { kind: "world", material: g.boxes.floorMaterial });
+  for (const box of rayBoxes(g.boxes, origin, dir, range)) consider(rayBox(origin, dir, box, range), { kind: "world", material: box.material });
+  consider(rayFloor(origin, dir, range), { kind: "world", floor: true });
   for (const t of g.targets) {
     for (const { part, box } of targetHitboxes(t)) {
       consider(rayBox(origin, dir, box, range), { kind: "target", targetId: t.id, part });
     }
   }
-  if (best) best.point = pointAt(origin, dir, best.dist);
+  if (best) {
+    best.point = pointAt(origin, dir, best.dist);
+    // 바닥 재질은 구역마다 다르다 (평면도의 floors). 맞은 자리를 알고 나서 고른다
+    if (best.floor) best.material = floorMaterialAt(g.boxes, best.point[0], best.point[1]);
+  }
   return best;
 }
 

@@ -1177,6 +1177,65 @@ async function checkSwayIsVisualOnly(browser) {
   results.push(r);
 }
 
+// 볕골의 바닥 재질 (기획서 2-2-6): 바닥 재질마다 발소리와 맞은 흔적, 맞은 소리가 다른지.
+// 이 단계만 볕골로 연다 (다른 단계는 첫 블록 시험장이다). 바닥 재질 다진 흙, 닳은 타일, 돌, 철판은 볕골에만 있다.
+async function checkFloors(browser) {
+  const r = { name: "볕골 바닥 재질 (발소리, 맞은 흔적)", checks: [], shots: [], consoleErrors: [], error: null };
+  const add = (label, ok, got) => r.checks.push({ label, ok: !!ok, got: String(got) });
+  const p = await browser.newPage({ viewport: VIEWPORT });
+  p.on("console", (m) => m.type() === "error" && r.consoleErrors.push(m.text()));
+  try {
+    await openHarness(p, server.url, { map: "byeotgol" });
+    await p.evaluate(() => window.__harness.setShooting(false));
+    // 재질마다 그 바닥 위의 자리 (maps/byeotgol.json 의 floors). 1초(5m)를 북쪽으로 달려도 같은 재질 위인 곳으로 골랐다
+    const SPOTS = [["dirt", 74, 10, "다진 흙 (동쪽 큰길)"], ["tile", 7, 46, "닳은 타일 (장터)"], ["stone", 16, 24, "돌 (시장 골목)"], ["metal", 84, 51, "철판 (우물터 남문 앞)"]];
+    const got = await p.evaluate((SPOTS) => {
+      const h = window.__harness;
+      const out = { steps: {}, impacts: {}, holes: {}, sounds: {}, clips2: {} };
+      for (const [kind, x, y] of SPOTS) {
+        // 1) 걸으면 그 재질의 발소리
+        h.placePlayer({ x, y, yaw: 0, pitch: 0 });
+        const from = h.state().tick;
+        h.hold(["forward"], 60);
+        h.step(60);
+        const ev = h.events(from).filter((e) => e.type === "footstep");
+        out.steps[kind] = [...new Set(ev.map((e) => e.material))];
+        out.sounds[kind] = [...new Set(h.sounds(from).filter((s) => s.name === "footstep").map((s) => s.arg))];
+        out.clips2[kind] = [...new Set(h.sounds(from).filter((s) => s.name === "footstep").map((s) => s.clip))];
+        // 2) 바닥을 쏘면 그 재질의 구멍과 맞은 소리
+        h.clearImpacts();
+        h.placePlayer({ x, y, yaw: 0, pitch: -89 });
+        const t2 = h.state().tick;
+        h.shoot();
+        h.step(6);
+        out.impacts[kind] = [...new Set(h.sounds(t2).filter((s) => s.name.startsWith("impact")).map((s) => s.name))];
+        out.holes[kind] = [...new Set(h.state().impacts.holes.map((o) => o.material))];
+      }
+      out.clips = h.soundClips();
+      return out;
+    }, SPOTS);
+    for (const [kind, , , name] of SPOTS) {
+      add(`${name}: 발소리 일에 밟은 재질이 실린다`, got.steps[kind].length === 1 && got.steps[kind][0] === kind, got.steps[kind].join(", ") || "발소리 없음");
+      add(`${name}: 발소리에 재질이 실려 소리로 간다`, got.sounds[kind].length === 1 && got.sounds[kind][0] === kind, got.sounds[kind].join(", ") || "없음");
+      add(`${name}: 그 재질의 발소리 파일을 고른다`, got.clips2[kind].length === 1 && got.clips2[kind][0] === `footstep_${kind}`, got.clips2[kind].join(", ") || "없음");
+      add(`${name}: 바닥을 쏘면 그 재질의 구멍`, got.holes[kind].length === 1 && got.holes[kind][0] === kind, got.holes[kind].join(", ") || "구멍 없음");
+      const want = `impact${kind[0].toUpperCase()}${kind.slice(1)}`;
+      add(`${name}: 그 재질의 맞은 소리 (${want})`, got.impacts[kind].includes(want), got.impacts[kind].join(", ") || "소리 없음");
+    }
+    // 재질마다 소리 파일이 따로 불려 있다 (소리가 서로 얼마나 다른지는 harness/mapspace.mjs 가 파일로 잰다)
+    const c = got.clips;
+    const kinds = ["dirt", "tile", "stone", "metal", "wood"];
+    add("발소리 파일이 재질마다 있다 (변주 셋 이상)", kinds.every((k) => c[`footstep_${k}`]?.variants >= 3), kinds.map((k) => `${k} ${c[`footstep_${k}`]?.variants ?? 0}개`).join(", "));
+    add("새 바닥 재질의 맞은 소리 파일이 있다", c.impact_dirt?.variants >= 2 && c.impact_tile?.variants >= 2,
+      `흙 ${c.impact_dirt?.variants ?? 0}개, 타일 ${c.impact_tile?.variants ?? 0}개`);
+  } catch (e) {
+    r.error = e.message;
+  }
+  await p.close();
+  r.pass = !r.error && r.checks.length > 0 && r.checks.every((c) => c.ok) && r.consoleErrors.length === 0;
+  results.push(r);
+}
+
 // 두 일 목록에서 처음 다른 자리 (실패할 때 무엇이 다른지 보인다)
 function firstDiff(a, b) {
   if (a.length !== b.length) return `다르다: 개수 ${a.length} / ${b.length}`;
@@ -1806,6 +1865,7 @@ try {
   if (want("kick")) await timed("kick", () => checkKick(browser));
   if (want("shotfx")) await timed("shotfx", () => checkShotFx(browser));
   if (want("impacts")) await timed("impacts", () => checkImpacts(browser));
+  if (want("floors")) await timed("floors", () => checkFloors(browser));
   if (want("soldiers")) await timed("soldiers", () => checkSoldiers(browser));
   await browser.close();
   browser = null;

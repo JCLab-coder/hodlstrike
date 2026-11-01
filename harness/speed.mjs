@@ -42,7 +42,7 @@ const CASES = [
 async function runCase(browser, url, c) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   await page.evaluate(() => {

@@ -193,11 +193,15 @@ async function measureFirstLoad() {
       p.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`빌드 실패:\n${log}`))));
     });
     const files = readdirSync(dir, { recursive: true }).filter((f) => statSync(join(dir, f)).isFile());
-    const sizes = files.map((f) => ({ f, bytes: statSync(join(dir, f)).size }));
+    const all = files.map((f) => ({ f, bytes: statSync(join(dir, f)).size }));
+    // 첫 로딩에 받지 않는 파일은 빼고 센다: 시험장 맵(map_block)은 주소에 ?map=block 을 줄 때만 받는다 (기획서 2-2-6).
+    // 정말 받지 않는지는 harness/perf.mjs 가 실제 크롬에서 확인한다
+    const later = all.filter((s) => /map_block/.test(s.f));
+    const sizes = all.filter((s) => !/map_block/.test(s.f));
     const code = sizes.filter((s) => /\.(js|css|html)$/.test(s.f)).reduce((a, s) => a + s.bytes, 0);
     const total = sizes.reduce((a, s) => a + s.bytes, 0);
     const biggest = [...sizes].sort((a, b) => b.bytes - a.bytes).slice(0, 3).map((s) => `${s.f.split(sep).pop()} ${(s.bytes / MB).toFixed(2)}MB`);
-    return { total, code, count: files.length, biggest };
+    return { total, code, count: sizes.length, biggest, later: later.reduce((a, s) => a + s.bytes, 0), laterCount: later.length };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -232,11 +236,12 @@ if (!process.argv.includes("--no-build")) {
   const fl = await measureFirstLoad();
   if (fl.total > load["전체"] * MB) loadFails.push(`전체 ${(fl.total / MB).toFixed(2)}MB > ${load["전체"]}MB`);
   if (fl.code > load["코드"] * MB) loadFails.push(`코드 ${(fl.code / MB).toFixed(2)}MB > ${load["코드"]}MB`);
-  console.log("\n화풍 검사: 첫 로딩 (배포 빌드 파일 전체, 압축 전)\n");
+  console.log("\n화풍 검사: 첫 로딩 (배포 빌드에서 첫 화면까지 받는 파일, 압축 전)\n");
   console.log(table(["잰 것", "값", "상한", "결과"], [
     ["전체", `${(fl.total / MB).toFixed(2)}MB (파일 ${fl.count}개)`, `${load["전체"]}MB`, fl.total > load["전체"] * MB ? "넘음" : "통과"],
     ["코드 (js, css, html)", `${(fl.code / MB).toFixed(2)}MB`, `${load["코드"]}MB`, fl.code > load["코드"] * MB ? "넘음" : "통과"],
     ["큰 파일 셋", fl.biggest.join(", "), "", ""],
+    ["나중에 받는 것 (시험장 맵)", `${(fl.later / MB).toFixed(2)}MB (파일 ${fl.laterCount}개)`, "-", "참고"],
   ]));
 }
 

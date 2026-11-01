@@ -10,6 +10,7 @@
 // 좌표: 평면도 (x 동쪽, y 북쪽, z 위, m).
 
 import { IMPACT, TICK_SECONDS } from "../config.js";
+import { nearBoxes, segmentBoxes } from "../sim/collision.js";
 import { pointAt, rayBox, rayFloor } from "../sim/raycast.js";
 
 const I = IMPACT;
@@ -48,7 +49,7 @@ export function holeFits(boxes, point, normal, size) {
   for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
     const c = [0, 1, 2].map((i) => point[i] + (u[i] * a + v[i] * b) * h);
     if (c[2] <= EPS) continue; // 바닥(과 바닥 아래)
-    if (!boxes.some((bx) => inBox(c, bx))) return false;
+    if (!nearBoxes(boxes, c[0], c[1], 0.1).some((bx) => inBox(c, bx))) return false;
   }
   return true;
 }
@@ -87,7 +88,7 @@ export function addBlood(st, hit, dir, tick, boxes) {
   const rl = Math.hypot(...r);
   const ray = r.map((x) => x / rl);
   let best = null;
-  for (const box of boxes) {
+  for (const box of segmentBoxes(boxes, p, [p[0] + ray[0] * S.reach, p[1] + ray[1] * S.reach, p[2] + ray[2] * S.reach])) {
     const h = rayBox(p, ray, box, S.reach);
     if (h && (!best || h.dist < best.dist)) best = h;
   }

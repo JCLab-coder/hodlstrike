@@ -5,6 +5,7 @@
 
 import { SHOOTER, TARGET } from "../config.js";
 import { WEAPONS } from "../weapons.js";
+import { floorMaterialAt, rayBoxes } from "./collision.js";
 import { clearLine } from "./grenade.js";
 import { bodyHeight } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
@@ -81,10 +82,13 @@ export function traceAtPlayer(boxes, playerBoxes, origin, dir) {
   const consider = (hit, info) => {
     if (hit && (!best || hit.dist < best.dist)) best = { ...info, dist: hit.dist, normal: hit.normal };
   };
-  for (const b of boxes) consider(rayBox(origin, dir, b, SHOOTER.range), { kind: "world", material: b.material });
-  consider(rayFloor(origin, dir, SHOOTER.range), { kind: "world", material: boxes.floorMaterial });
+  for (const b of rayBoxes(boxes, origin, dir, SHOOTER.range)) consider(rayBox(origin, dir, b, SHOOTER.range), { kind: "world", material: b.material });
+  consider(rayFloor(origin, dir, SHOOTER.range), { kind: "world", floor: true });
   for (const { part, box } of playerBoxes) consider(rayBox(origin, dir, box, SHOOTER.range), { kind: "player", part });
-  if (best) best.point = pointAt(origin, dir, best.dist);
+  if (best) {
+    best.point = pointAt(origin, dir, best.dist);
+    if (best.floor) best.material = floorMaterialAt(boxes, best.point[0], best.point[1]);
+  }
   return best;
 }
 

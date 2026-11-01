@@ -327,9 +327,11 @@ export function pointerLockStandIn() {
   document.addEventListener("keydown", (e) => e.code === "Escape" && document.exitPointerLock(), true);
 }
 
-// 하네스 통로를 열고 게임 시계를 멈춘다
-export async function openHarness(page, url) {
-  await page.goto(`${url}?harness=1`);
+// 하네스 통로를 열고 게임 시계를 멈춘다.
+// 맵은 첫 블록(시험장)으로 연다: 0, 1단계와 2-1 의 검증은 20m 블록의 자리를 꼭 집어 쓴다 (기획서 2-2-6 의 '첫 블록을
+// 시험장으로 남긴다'). 볕골에서 다시 도는 것은 2-2-7 이다. 다른 맵으로 열려면 map 을 준다 (map: "byeotgol")
+export async function openHarness(page, url, { map = "block" } = {}) {
+  await page.goto(`${url}?harness=1${map === "block" ? "&map=block" : ""}`);
   await page.waitForFunction(() => window.__harness, null, { timeout: LOAD_TIMEOUT });
   await page.evaluate(() => window.__harness.pause());
 }

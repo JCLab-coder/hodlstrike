@@ -126,7 +126,8 @@ async function browserRun(goal, seed, maxSeconds = 180) {
     await page.addInitScript({ content: `(${pointerLockStandIn})()` });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-    await page.goto(`${stat.url}?play=${encodeURIComponent(goal)}&seed=${seed}`);
+    // 맵은 첫 블록(시험장). 이 검사의 자리와 군인 수가 그 평면도의 것이다 (볕골에서 다시 도는 것은 2-2-7, 기획서 2-2-6)
+    await page.goto(`${stat.url}?map=block&play=${encodeURIComponent(goal)}&seed=${seed}`);
     await page.waitForFunction(() => document.querySelector("#status")?.textContent.includes("클릭"), null, { timeout: 60_000 });
     const gpu = await liveGpu(page);
     await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);

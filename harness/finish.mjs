@@ -27,6 +27,7 @@ const JOBS = [
   ["맵 프레임", "node", ["mapperf.mjs"]],
   ["빛 굽기 검사", "node", ["maplight.mjs"]],
   ["굽기 정답 검사", "node", ["maptruth.mjs"]],
+  ["충돌 검사", "node", ["mapsolid.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],
@@ -54,10 +55,14 @@ const JOBS = [
   // 클로드 한 판: 목표만 주고 플레이 프로그램이 배포 빌드를 실제 시계로 논다. 같은 판을 Node 에서 다시 돌려 견주고,
   // Node 에서 수백 판 돌며 끼임을 찾고, 내려다본 기록 그림을 그린다 (docs/하네스.md 29장)
   ["클로드 한 판", "node", ["autoplay.mjs"], ".", "live"],
+  // 볕골을 게임에 넣고 더한 것 (기획서 2-2-6, docs/하네스.md 37~39장)
+  ["걸어서 맵 전체 (배포 빌드)", "node", ["mapwalk.mjs"], ".", "live"],
+  ["볕골 공간 울림 (두 귀 녹음)", "node", ["mapspace.mjs"], ".", "live"],
+  ["게임 눈높이 그림", "node", ["mapshots.mjs", "--doc"]],
 ];
 
 // 실제 시계로 재는 검사 (혼자 돈다)
-const ALONE = new Set(["perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs"]);
+const ALONE = new Set(["perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지
@@ -72,7 +77,7 @@ const VERIFY_PARTS = [
   ["실사용 검증: 쏠 때 튐, 쏘는 순간 꾸밈", "kick,shotfx", 5183, 140],
   ["실사용 검증: 군인, 배포 빌드", "soldiers,build", 5185, 90],
 ];
-const EST = { "verify.mjs": 700, "actions.mjs": 160, "soldiermotion.mjs": 140, "shotfx.mjs": 90, "viewmodels.mjs": 60, "holes.mjs": 50, "kick.mjs": 40, "impacts.mjs": 40, "soldiers.mjs": 40, "spray.mjs": 35, "playthrough.mjs": 25, "sway.mjs": 10, "mapplan.mjs": 10, "art.mjs": 2, "kit.mjs": 1, "mapbuild.mjs": 2, "mapperf.mjs": 40, "maplight.mjs": 40, "maptruth.mjs": 120 };
+const EST = { "mapshots.mjs": 15, "mapwalk.mjs": 420, "mapspace.mjs": 120, "mapsolid.mjs": 4, "verify.mjs": 700, "actions.mjs": 160, "soldiermotion.mjs": 140, "shotfx.mjs": 90, "viewmodels.mjs": 60, "holes.mjs": 50, "kick.mjs": 40, "impacts.mjs": 40, "soldiers.mjs": 40, "spray.mjs": 35, "playthrough.mjs": 25, "sway.mjs": 10, "mapplan.mjs": 10, "art.mjs": 2, "kit.mjs": 1, "mapbuild.mjs": 2, "mapperf.mjs": 40, "maplight.mjs": 40, "maptruth.mjs": 120 };
 
 if (!SERIAL) {
   const k = JOBS.findIndex((j) => j[2][0] === "verify.mjs");

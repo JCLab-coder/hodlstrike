@@ -244,7 +244,7 @@ async function liveRun(out, browser, url) {
 async function sharpRun(out, browser, url) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   // 하네스는 자리만: 남쪽 담에서 1m 앞, 저격총. 확대는 실제 오른쪽 클릭 (잠금은 하네스가 대신한 Pointer Lock)
@@ -363,7 +363,7 @@ function screenOffset(v, viewYawDeg, viewPitchDeg, fov) {
 async function aimRun(out, browser, url) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${pointerLockStandIn})()` });
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   await page.evaluate(() => {

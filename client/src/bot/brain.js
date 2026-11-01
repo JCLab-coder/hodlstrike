@@ -1,12 +1,13 @@
 // 플레이 프로그램의 판단: 매 틱 본 것(observe.js)으로 무엇을 누를지 정한다 (키와 마우스, driver.js 가 이벤트로 낸다).
-// 목표: goto(어디로 가라), tour(맵의 구역을 모두 돌아라), wander(아무 데나 돌아다녀라), hunt(돌아다니며 보이는 적을 쏴라),
+// 목표: goto(어디로 가라), tour(맵의 구역을 모두 돌아라), cover(맵의 닿는 곳을 빠짐없이 걸어 다녀라),
+// wander(아무 데나 돌아다녀라), hunt(돌아다니며 보이는 적을 쏴라),
 // hunt:head(머리를 겨눠 쏴라), knife(칼을 들고 보이는 적에게 다가가 베고 찌른다). 뒤의 둘은 소리 장면을 녹음하려고 더했다
 // (harness/soundscene.mjs).
 // 같은 시드, 같은 본 것이면 늘 같은 판단 (난수는 씨앗을 정한 mulberry32). 6장 봇은 보기와 하기 통로는 그대로 두고 이 판단만
 // 바꿔 얹는다. 목표와 까닭은 docs/기획서.md '2-1 더함. 클로드 한 판'.
 
 import { VIEW } from "../config.js";
-import { createNav, findPath, markReach, nearestFree, centerOf, randomReachable } from "./nav.js";
+import { NAV, createNav, findPath, isFree, markReach, nearestFree, centerOf, randomReachable } from "./nav.js";
 
 export const BRAIN = {
   arrive: 0.35, // 길의 점에 이만큼 다가가면 다음 점
@@ -24,6 +25,7 @@ export const BRAIN = {
   knifeFrom: 1.0, // knife: 적의 몸까지 수평 거리가 이보다 멀면 다가간다 (칼끝 1.6m, 찌르기 1.4m 는 눈에서)
   knifeTurnDeg: 20, // knife: 이보다 덜 돌았으면 다가가면서 돈다
   knifeEvery: 50, // knife: 이만큼의 틱마다 한 번, 베기와 찌르기를 번갈아 (찌르기 1.0초 간격보다 조금 덜)
+  coverStep: 4, // cover: 이 간격(m)의 눈금으로 걸어 다닐 자리를 집는다 (닿는 칸은 모두 이 절반 남짓 안에 든다)
 };
 
 const TICKS = 60;
@@ -45,7 +47,7 @@ export function parseGoal(text) {
   const [kind, arg] = String(text).split(":");
   if (kind === "goto") return { kind, to: arg.split(",").map(Number) };
   if (kind === "hunt" && arg === "head") return { kind, head: true };
-  if (["tour", "wander", "hunt", "knife"].includes(kind) && !arg) return { kind };
+  if (["tour", "cover", "wander", "hunt", "knife"].includes(kind) && !arg) return { kind };
   throw new Error(`모르는 목표: ${text}`);
 }
 
@@ -72,8 +74,44 @@ function areaQueue(b, plan) {
   return pts;
 }
 
+// cover: 맵에서 닿을 수 있는 곳을 빠짐없이 걸어 다니는 차례. coverStep(m) 눈금으로 설 수 있는 칸을 하나씩 집어,
+// 지금 자리에서 가장 가까운 것부터 이어 간다 (걸어 다니기 검사 harness/mapwalk.mjs 가 쓴다)
+function coverQueue(b, plan) {
+  const step = Math.max(1, Math.round(BRAIN.coverStep / NAV.cell));
+  const pts = [];
+  for (let j = 0; j < b.nav.ny; j += step) {
+    for (let i = 0; i < b.nav.nx; i += step) {
+      // 눈금 칸 안에서 설 수 있고 닿을 수 있는 칸 가운데 칸 한가운데에 가장 가까운 것 (귀퉁이를 집으면 사이가 빈다)
+      let got = null;
+      let best = Infinity;
+      for (let dj = 0; dj < step; dj++) {
+        for (let di = 0; di < step; di++) {
+          const [ci, cj] = [i + di, j + dj];
+          if (!isFree(b.nav, ci, cj) || !b.nav.reach?.[cj * b.nav.nx + ci]) continue;
+          const d = Math.hypot(di - (step - 1) / 2, dj - (step - 1) / 2);
+          if (d < best) (best = d), (got = [ci, cj]);
+        }
+      }
+      if (got) pts.push({ name: `cover_${got[0]}_${got[1]}`, at: centerOf(...got) });
+    }
+  }
+  // 가장 가까운 것부터 잇는다 (길이를 재지 않고 곧은 거리로. 길찾기는 driver 가 한다)
+  const out = [];
+  let at = plan.spawns[0].at;
+  while (pts.length) {
+    let k = 0;
+    for (let i = 1; i < pts.length; i++) {
+      if (Math.hypot(pts[i].at[0] - at[0], pts[i].at[1] - at[1]) < Math.hypot(pts[k].at[0] - at[0], pts[k].at[1] - at[1])) k = i;
+    }
+    at = pts[k].at;
+    out.push(pts.splice(k, 1)[0]);
+  }
+  return out;
+}
+
 function goalQueue(b, plan) {
   if (b.goal.kind === "goto") return [{ name: "goto", at: b.goal.to }];
+  if (b.goal.kind === "cover") return coverQueue(b, plan);
   if (["tour", "hunt", "knife"].includes(b.goal.kind)) return areaQueue(b, plan);
   return [];
 }

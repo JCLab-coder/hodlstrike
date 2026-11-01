@@ -297,7 +297,7 @@ async function dev(out, browser, url, T) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await page.evaluate(() => {
     const h = window.__harness;

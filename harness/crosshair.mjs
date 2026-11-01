@@ -720,7 +720,7 @@ async function dev(out, browser, url) {
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   const H_ = (fn, arg) => page.evaluate(fn, arg);

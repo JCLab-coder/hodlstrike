@@ -87,7 +87,7 @@ async function diagRun(url, id, throttle = THROTTLE) {
   const page = await browser.newPage({ viewport: VIEWPORT });
   await page.addInitScript({ content: `(${watchPage})()` });
   if (throttle > 1) await (await page.context().newCDPSession(page)).send("Emulation.setCPUThrottlingRate", { rate: throttle });
-  await page.goto(`${url}?harness=1`);
+  await page.goto(`${url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   await liveGpu(page);
   const d = DIAG[id];

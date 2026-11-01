@@ -3,12 +3,21 @@
 // 공간마다 붙이는 꼬리(코드로 만든 응답)는 audio.js. 목표와 까닭은 docs/기획서.md '2-1 더함. 폭발과 공간의 소리'.
 // three.js 없이 시험할 수 있다 (client/test/acoustics.test.js).
 
+import { nearBoxes, pushOutXY, rayBoxes } from "../sim/collision.js";
 import { rayBox } from "../sim/raycast.js";
 
 export const SPACE = {
   rays: 12, // 옆으로 쏘는 방향 수 (30도마다)
   maxDist: 30, // 이보다 멀면 30m 로 본다
-  roofMax: 8, // 위로 이 안에 막힌 것이 있으면 지붕 아래
+  roofMax: 8, // 위로 이 안에 막힌 것이 있으면 덮인 것으로 친다
+  // 지붕 아래: 머리 위를 roofSpread(m) 안에서 roofRays 자리에서 올려다보아, 덮인 몫이 roofCover 를 넘을 때.
+  // 머리 바로 위 한 줄기만 보면 문 위 차양(1.6m x 0.8m)이나 간판 하나에도 '지붕 아래' 가 됐다 (2026-11-01 볕골에서).
+  // 거꾸로 볕골의 시장 골목 지붕은 살을 띄엄띄엄 건 살 지붕이라 한 줄기는 틈으로 빠져나가기도 한다.
+  // 자리는 황금각 나선으로 흩어 놓아 살 사이 간격(0.67m)과 맞물려 수가 들쭉날쭉하지 않게 한다.
+  // 담 속에서 시작하는 줄기는 세지 않는다 (담 옆에 섰다고 지붕 아래가 되지 않게).
+  roofRays: 12,
+  roofSpread: 2.0,
+  roofCover: 0.4, // 2026-11-01 볕골과 시험장에서 잰 값: 트인 길과 마당 0~0.08, 살 지붕 0.54~0.62, 천막 1.0, 시험장 차양 0.69
   alleyWidth: 5.5, // 맞은편 두 방향 거리의 합(폭)이 가장 좁은 곳이 이 안이고
   alleyLong: 2, // 그 폭에 직각인 폭이 이 배 넘게 길면 좁은 골목 (마당 모퉁이는 대각선 폭이 좁아도 골목이 아니다)
   mixSeconds: 0.3, // 공간이 바뀌면 이 동안 섞는다
@@ -16,18 +25,56 @@ export const SPACE = {
 export const SPACES = ["alley", "open", "roof"];
 export const SPACE_NAME = { alley: "골목", open: "트임", roof: "지붕 아래" };
 
-// 귀 자리 eye [x, y, z] 에서 공간을 고른다. 돌려주는 것: { space, up, width, dists }
+// 머리 위를 올려다보는 자리 (황금각 나선, 가운데와 둘레 roofRays 개)
+const UP_SPOTS = [[0, 0]];
+for (let i = 0; i < SPACE.roofRays; i++) {
+  const a = i * 2.39996; // 황금각 (라디안)
+  const r = Math.sqrt((i + 0.5) / SPACE.roofRays);
+  UP_SPOTS.push([Math.cos(a) * r, Math.sin(a) * r]);
+}
+
+/** 머리 위가 덮인 몫 (0~1)과 바로 위가 막힌 거리 */
+export function roofCover(boxes, eye) {
+  let valid = 0;
+  let covered = 0;
+  let up = SPACE.roofMax + 1;
+  for (const [ox, oy] of UP_SPOTS) {
+    const x = eye[0] + ox * SPACE.roofSpread;
+    const y = eye[1] + oy * SPACE.roofSpread;
+    // 담 속에서 시작하는 줄기는 세지 않는다
+    let inside = false;
+    for (const b of nearBoxes(boxes, x, y, 0.05)) {
+      if (b.zMin <= eye[2] && b.zMax >= eye[2] && pushOutXY(x, y, 0.02, b)) {
+        inside = true;
+        break;
+      }
+    }
+    if (inside) continue;
+    valid++;
+    let best = SPACE.roofMax + 1;
+    const from = [x, y, eye[2]];
+    for (const b of rayBoxes(boxes, from, [0, 0, 1], best)) {
+      const r = rayBox(from, [0, 0, 1], b, best);
+      if (r && r.dist < best) best = r.dist;
+    }
+    if (best <= SPACE.roofMax) covered++;
+    if (ox === 0 && oy === 0) up = best;
+  }
+  return { cover: valid ? covered / valid : 0, up };
+}
+
+// 귀 자리 eye [x, y, z] 에서 공간을 고른다. 돌려주는 것: { space, cover, up, width, dists }
 export function measureSpace(boxes, eye) {
   const hit = (dir, max) => {
     let best = max;
-    for (const b of boxes) {
+    for (const b of rayBoxes(boxes, eye, dir, max)) {
       if (b.zMax < eye[2] - 0.01 && dir[2] === 0) continue; // 귀보다 낮은 상자는 옆 광선에 걸리지 않는다
       const r = rayBox(eye, dir, b, best);
       if (r && r.dist < best) best = r.dist;
     }
     return best;
   };
-  const up = hit([0, 0, 1], SPACE.roofMax + 1);
+  const { cover, up } = roofCover(boxes, eye);
   const dists = [];
   for (let i = 0; i < SPACE.rays; i++) {
     const a = (i / SPACE.rays) * Math.PI * 2;
@@ -38,8 +85,8 @@ export function measureSpace(boxes, eye) {
   const narrow = widths.indexOf(Math.min(...widths));
   const width = widths[narrow];
   const across = widths[(narrow + half / 2) % half]; // 직각 방향의 폭
-  const space = up <= SPACE.roofMax ? "roof" : width <= SPACE.alleyWidth && across >= SPACE.alleyLong * width ? "alley" : "open";
-  return { space, up: +up.toFixed(2), width: +width.toFixed(2), across: +across.toFixed(2), dists: dists.map((d) => +d.toFixed(2)) };
+  const space = cover >= SPACE.roofCover ? "roof" : width <= SPACE.alleyWidth && across >= SPACE.alleyLong * width ? "alley" : "open";
+  return { space, cover: +cover.toFixed(2), up: +up.toFixed(2), width: +width.toFixed(2), across: +across.toFixed(2), dists: dists.map((d) => +d.toFixed(2)) };
 }
 
 // 섞기: 공간마다 몫(0~1, 합 1). 바뀐 때부터 mixSeconds 동안 앞 몫에서 새 공간 1 로 곧게 옮긴다

@@ -5,6 +5,7 @@
 // 화면과 상관없는 순수한 계산이다. 시간은 게임 시계의 틱으로만 잰다. 좌표는 평면도와 같다 (x 동쪽, y 북쪽, z 위).
 
 import { GRENADE, TARGET, TICK_SECONDS } from "../config.js";
+import { nearBoxes, segmentBoxes } from "./collision.js";
 import { pointAt, rayBox } from "./raycast.js";
 
 // ------------------------------------------------------------ 날아가기
@@ -73,12 +74,14 @@ export function stepBall(gr, boxes, P) {
   const n = Math.max(1, Math.ceil((speed * TICK_SECONDS) / P.maxStep));
   const dt = TICK_SECONDS / n;
   const r = P.radius;
+  // 이번 틱에 갈 만큼 둘레의 상자만 고른다
+  const near = nearBoxes(boxes, gr.x, gr.y, speed * TICK_SECONDS + r + 0.5);
   for (let i = 0; i < n; i++) {
     gr.x += gr.vx * dt;
     gr.y += gr.vy * dt;
     gr.z += gr.vz * dt - 0.5 * P.gravity * dt * dt;
     gr.vz -= P.gravity * dt;
-    for (const b of boxes) {
+    for (const b of near) {
       const hit = sphereBox([gr.x, gr.y, gr.z], r, b);
       if (!hit) continue;
       const v = bounce(gr, hit.n, hit.depth, P);
@@ -90,7 +93,7 @@ export function stepBall(gr, boxes, P) {
     }
   }
   // 바닥(또는 상자 윗면)에 붙어 느려지면 멈춘다
-  const onGround = gr.z <= r + 1e-6 || boxes.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * P.maxStep], r, b));
+  const onGround = gr.z <= r + 1e-6 || near.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * P.maxStep], r, b));
   if (onGround && Math.hypot(gr.vx, gr.vy, gr.vz) < P.restSpeed) {
     gr.vx = gr.vy = gr.vz = 0;
     gr.resting = true;
@@ -106,7 +109,7 @@ export function clearLine(boxes, a, b) {
   const len = Math.hypot(...d);
   if (len < 1e-9) return true;
   const dir = d.map((v) => v / len);
-  return !boxes.some((box) => {
+  return !segmentBoxes(boxes, a, b).some((box) => {
     const hit = rayBox(a, dir, box, len);
     return hit && hit.dist < len - 1e-6;
   });

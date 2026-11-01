@@ -108,15 +108,28 @@ try {
     const ms = Date.now() - t0;
     const bytes = await page.evaluate(() => {
       const nav = performance.getEntriesByType("navigation")[0];
-      const res = performance.getEntriesByType("resource");
-      return { total: (nav?.encodedBodySize ?? 0) + res.reduce((s, r) => s + (r.encodedBodySize || r.transferSize || 0), 0), files: res.length + 1 };
+      // blob: 과 data: 는 그물로 받은 것이 아니다 (three.js 가 glb 안의 그림을 blob 으로 푼다). http 로 받은 것만 센다
+      const res = performance.getEntriesByType("resource").filter((r) => /^https?:/.test(r.name));
+      const size = (r) => r.encodedBodySize || r.transferSize || 0;
+      const kindOf = (u) => (/\.(js|css)$/.test(u) ? "코드" : /\.glb$/.test(u) ? "모양" : /\.(png|jpe?g|webp)$/.test(u) ? "그림" : /\.(m4a|ogg|mp3|wav)$/.test(u) ? "소리" : "그 밖");
+      const byKind = {};
+      for (const r of res) (byKind[kindOf(r.name)] ??= { bytes: 0, n: 0 }), (byKind[kindOf(r.name)].bytes += size(r)), byKind[kindOf(r.name)].n++;
+      return {
+        total: (nav?.encodedBodySize ?? 0) + res.reduce((s, r) => s + size(r), 0),
+        files: res.length + 1,
+        byKind,
+        // 시험장 맵(map_block)은 주소에 ?map=block 을 줄 때만 받는다 (기획서 2-2-6). 첫 로딩에 들면 안 된다
+        testbed: res.filter((r) => /map_block/.test(r.name)).map((r) => r.name.split("/").pop()),
+      };
     });
     loads.push({ ms, ...bytes });
     await ctx.close();
   }
   const mb = loads[0].total / 1024 / 1024;
   rows.push(["첫 로딩 (배포 빌드, 같은 맥, 캐시 없음)", `${loads.map((l) => `${(l.ms / 1000).toFixed(2)}초`).join(", ")}, 받은 것 ${mb.toFixed(2)}MB (파일 ${loads[0].files}개)`]);
+  rows.push(["첫 로딩 종류마다", Object.entries(loads[0].byKind).map(([k, v]) => `${k} ${v.n}개 ${(v.bytes / 1024 / 1024).toFixed(2)}MB`).join(", ")]);
   checks.push(["첫 로딩 받은 것 10MB 안 (docs/화풍.md 2장)", mb <= 10, `${mb.toFixed(2)}MB`]);
+  checks.push(["첫 로딩에 시험장 맵(map_block)을 받지 않는다 (기획서 2-2-6)", loads[0].testbed.length === 0, loads[0].testbed.join(", ") || "0개"]);
   // 첫 화면 5초 (기획서 2-2): 같은 맥에서 잰 시간(풀고 올리고 그리기)에 20Mbps 로 받는 시간을 더한다 (docs/화풍.md 2.2)
   const slow = Math.max(...loads.map((l) => l.ms)) / 1000;
   const dl = (loads[0].total * 8) / 20e6;
@@ -128,7 +141,7 @@ try {
   dev = await startServer(5292);
   const page = await browser.newPage({ viewport: VIEWPORT });
   watch(page);
-  await page.goto(`${dev.url}?harness=1`);
+  await page.goto(`${dev.url}?harness=1&map=block`);
   await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
   const setup = await page.evaluate(async () => {
     const h = window.__harness;

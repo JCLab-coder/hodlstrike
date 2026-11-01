@@ -3,7 +3,7 @@
 // 화면, 입력 장치와 상관없는 순수한 계산이라 node 로 시험할 수 있다.
 
 import { MOVE, PLAYER, POSTURE, TICK_SECONDS } from "../config.js";
-import { pushOutXY } from "./collision.js";
+import { nearBoxes, pushOutXY } from "./collision.js";
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);
 const SKIN = 1e-3; // 면에 딱 붙었을 때 겹침으로 치지 않는 여유
@@ -38,7 +38,7 @@ export function posture(p) {
 
 // 몸 높이를 height 로 키울 수 있는지: 머리 위(지금 발 높이에서 height 까지)를 차지한 상자가 없어야 한다
 function headroom(p, height, boxes) {
-  for (const b of boxes) {
+  for (const b of nearBoxes(boxes, p.x, p.y, PLAYER.radius)) {
     if (b.zMax <= p.z + SKIN || b.zMin >= p.z + height - SKIN) continue;
     if (pushOutXY(p.x, p.y, PLAYER.radius - SKIN, b)) return false;
   }
@@ -46,7 +46,8 @@ function headroom(p, height, boxes) {
 }
 
 // input: { forward, back, left, right, walk, jump, crouch } (모두 참거짓), yaw, pitch, speedScale (걷는 빠르기 배율, 없으면 1)
-export function stepPlayer(p, input, boxes) {
+// extra: 평면도에 없는 상자 (서 있는 과녁의 몸). boxes 와 달리 칸에 모아 두지 않아 그대로 다 본다
+export function stepPlayer(p, input, boxes, extra = []) {
   p.yaw = input.yaw;
   p.pitch = input.pitch;
 
@@ -55,7 +56,7 @@ export function stepPlayer(p, input, boxes) {
     p.crouch = Math.min(1, p.crouch + CROUCH_STEP);
   } else if (p.crouch > 0) {
     const next = Math.max(0, p.crouch - CROUCH_STEP);
-    if (headroom(p, bodyHeight({ crouch: next }), boxes)) p.crouch = next;
+    if (headroom(p, bodyHeight({ crouch: next }), boxes) && headroom(p, bodyHeight({ crouch: next }), extra)) p.crouch = next;
   }
   const height = bodyHeight(p);
 
@@ -99,9 +100,11 @@ export function stepPlayer(p, input, boxes) {
   // 옆으로 움직이고 벽과 상자에서 밀려난다
   p.x += p.vx * TICK_SECONDS;
   p.y += p.vy * TICK_SECONDS;
+  // 가까운 상자만 고른다 (밀려나는 거리는 반지름보다 작으므로 여유 1m 면 넉넉하다)
+  const near = [...nearBoxes(boxes, p.x, p.y, PLAYER.radius + 1), ...extra];
   for (let pass = 0; pass < 3; pass++) {
     let moved = false;
-    for (const b of boxes) {
+    for (const b of near) {
       if (p.z >= b.zMax - SKIN || p.z + height <= b.zMin + SKIN) continue;
       const push = pushOutXY(p.x, p.y, PLAYER.radius, b);
       if (!push) continue;
@@ -130,7 +133,7 @@ export function stepPlayer(p, input, boxes) {
     p.vz = 0;
     p.grounded = true;
   }
-  for (const b of boxes) {
+  for (const b of near) {
     if (!pushOutXY(p.x, p.y, PLAYER.radius - SKIN, b)) continue;
     if (p.vz <= 0 && prevZ >= b.zMax - SKIN && p.z < b.zMax) {
       p.z = b.zMax;

@@ -3,13 +3,14 @@
 // extraBoxes: 플레이어가 모르는 상자 (시험용 끼임 자리, 평면도에 없다)
 
 import { afterTickInput, createInputState, inputLock, takeTickInput } from "../input.js";
+import { addCollider } from "../sim/collision.js";
 import { createGame, stepGame } from "../sim/game.js";
 import { stateSink } from "./driver.js";
 import { createSession } from "./session.js";
 
 export function runHeadless({ plan, goal, seed = 1, gameSeed = 1, startTick = 0, maxTicks = 60 * 60, extraBoxes = [], until = (log) => log.done }) {
   const game = createGame(plan, gameSeed);
-  for (const b of extraBoxes) game.boxes.push(b);
+  for (const b of extraBoxes) addCollider(game.boxes, b);
   const input = createInputState(game.player.yaw);
   while (game.tick < startTick) afterTickInput(input, stepGame(game, takeTickInput(input)), game.player);
   inputLock(input, true);

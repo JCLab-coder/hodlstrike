@@ -507,7 +507,7 @@ export function judgeWorld(r, T, S, dryLength) {
 }
 
 // 소리 파일의 권총 빈 방아쇠 길이 (공간 꼬리 = 녹음 길이 - 이것)
-function dryPistolLength(clientDir) {
+export function dryPistolLength(clientDir) {
   const f = join(clientDir, "..", "assets", "sounds", "dry_pistol.m4a");
   try {
     const out = spawnSync("ffmpeg", ["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
@@ -529,7 +529,7 @@ export async function recordWorld(clientDir, label, out) {
     await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})()` });
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
-    await page.goto(`${server.url}?harness=1`);
+    await page.goto(`${server.url}?harness=1&map=block`);
     await page.waitForFunction(() => window.__harness, null, { timeout: 60_000 });
     const gpu = await liveGpu(page);
     await page.mouse.click(CX, CY);

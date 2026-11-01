@@ -33,9 +33,9 @@ const CY = VIEWPORT.height / 2;
 // 장면: 이름, 주소 뒤에 붙일 것, 녹음 길이(초) 또는 사람처럼 할 일
 export const SCENES = [
   { id: "장전", query: "", act: reloads },
-  { id: "칼", query: "?play=knife&seed=1", seconds: 22 },
-  { id: "맞히고_쓰러뜨리기", query: "?play=hunt&seed=1", seconds: 30 },
-  { id: "머리_맞히기", query: "?play=hunt:head&seed=1", seconds: 14 },
+  { id: "칼", query: "?map=block&play=knife&seed=1", seconds: 22 },
+  { id: "맞히고_쓰러뜨리기", query: "?map=block&play=hunt&seed=1", seconds: 30 },
+  { id: "머리_맞히기", query: "?map=block&play=hunt:head&seed=1", seconds: 14 },
 ];
 
 async function reloads(page) {
@@ -101,7 +101,7 @@ async function scene(browser, url, s) {
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})()` });
-  await page.goto(url + s.query);
+  await page.goto(url + s.query); // 시험장 맵 (query 에 map=block 이 들어 있다)
   await page.waitForFunction(() => document.querySelector("#status")?.textContent.includes("클릭"), null, { timeout: 60_000 });
   const gpu = await liveGpu(page);
   await page.mouse.click(CX, CY);

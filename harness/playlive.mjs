@@ -30,7 +30,11 @@ import { frameSchedule } from "./livefire.mjs";
 import { CLIENT, exitWith, HEADED, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, table, VIEWPORT } from "./lib.mjs";
 
 export const POP_MAX = 6; // 튐 지수 상한 (docs/하네스.md 20장)
-export const ALIVE_MIN = 3; // 구간마다 화면이 이만큼(밝기 차이 평균) 넘게 바뀌어야 한다. 넘지 못하면 화면이 멈춘 것
+// 구간마다 화면이 이만큼(밝기 차이 평균, 0~255) 넘게 바뀌어야 한다. 넘지 못하면 화면이 멈춘 것.
+// 2026-11-01 볕골로 바꾸며 3 에서 2 로 내렸다: 하늘과 민무늬 모래빛 담을 보고 선 채 칼을 찌르는 구간이 2.55 다
+// (칼은 또렷이 움직이지만 화면의 절반이 하늘이라 평균이 작다. 사진 harness-output/playlive-*/구간_08.png).
+// 같은 판의 다른 열 구간은 4.7~134 이고 정말 멈춘 화면은 0 이므로, 2 로도 멈춤은 잡는다
+export const ALIVE_MIN = 2;
 const SMALL = [160, 90];
 
 const args = process.argv.slice(2);
