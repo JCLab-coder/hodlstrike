@@ -4,13 +4,15 @@
 // 그때 두 팀 군인 픽셀의 평균 색과 그 차이(ΔE)도 잰다. 판정 상자와 겉모습이 맞는지는 단위 시험(client/test/target_view.test.js),
 // 머리가 벽 앞에서 보이는지는 verify 가 본다. 군인을 바꿨을 때 이것으로 눈으로 본다.
 //   cd harness && npm run soldiers                                         # harness-output/soldiers-<시각>/
-//   cd harness && npm run soldiers -- --before ../harness-output/soldiers-<앞 판>   # 앞 판과 위아래로 (비교.png)
+//   cd harness && npm run soldiers -- --before '분홍 판=../harness-output/soldiers-<앞 판>'   # 앞 판들과 위아래로 (비교.png)
+//   (--before 는 여러 번 쓸 수 있다. 이름을 안 적으면 '고치기 전' 이다)
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { exitWith, launch, makeOutDir, openHarness, ROOT, startServer, table } from "./lib.mjs";
 import { AWAY, FAR_SPOTS } from "./spots.mjs";
+import { chromaOf, readTeams, TEAM_NAMES } from "./teamcolors.mjs";
 
 const server = await startServer(5189);
 const { browser, page, consoleErrors } = await launch();
@@ -22,21 +24,30 @@ const checks = [];
 const dirOf = (yaw) => [-Math.sin((yaw * Math.PI) / 180), Math.cos((yaw * Math.PI) / 180)];
 const sideOf = (yaw) => { const d = dirOf(yaw); return [d[1], -d[0]]; };
 
-// 30m 군인 목표 (docs/화풍.md 의 표를 읽는다)
-function readTargets() {
+// 군인 목표 (docs/화풍.md 의 표를 읽는다)
+function readTargets(title, keys) {
   const md = readFileSync(join(ROOT, "docs", "화풍.md"), "utf8");
-  const m = md.match(/<!-- 30m 군인 목표 시작 -->([\s\S]*?)<!-- 30m 군인 목표 끝 -->/);
-  if (!m) throw new Error("docs/화풍.md 에 '30m 군인 목표' 표가 없다");
+  const m = md.match(new RegExp(`<!-- ${title} 시작 -->([\\s\\S]*?)<!-- ${title} 끝 -->`));
+  if (!m) throw new Error(`docs/화풍.md 에 '${title}' 표가 없다`);
   const out = {};
   for (const line of m[1].split("\n").filter((l) => l.trim().startsWith("|")).slice(2)) {
     const [label, key, min, max] = line.trim().replace(/^\||\|$/g, "").split("|").map((v) => v.trim());
     const num = (v) => (v === "-" ? null : Number(v));
     out[key.replace(/`/g, "")] = { name: label, min: num(min), max: num(max) };
   }
-  for (const k of ["tiger_bg", "wolf_bg", "teams"]) if (!out[k]) throw new Error(`30m 군인 목표 표에 '${k}' 줄이 없다`);
+  for (const k of keys) if (!out[k]) throw new Error(`'${title}' 표에 '${k}' 줄이 없다`);
   return out;
 }
-const T = readTargets();
+const T = readTargets("30m 군인 목표", ["tiger_bg", "wolf_bg", "teams"]);
+const CHROMA = readTargets("군복 맑기 금", ["part_c"]).part_c;
+
+// 화풍을 지키는 금: 군복과 팀 색 부위가 1, 2 편의 옛 군복과 무기보다 맑으면(쨍하면) 안 된다 (docs/화풍.md 3.3).
+// 바탕과의 차이만 금으로 두면 숫자는 맑을수록 좋아져서 분홍과 하늘빛 쪽으로 끌려간다. 그래서 위쪽 금을 따로 둔다
+const chroma = chromaOf(readTeams());
+for (const [team, top] of Object.entries(chroma)) {
+  rows.push([`${TEAM_NAMES[team]} 가장 맑은 부위`, `${top.name} ${top.hex} (밝기 L ${top.L.toFixed(1)}, 맑기 C ${top.C.toFixed(1)}, 색상 h ${top.h.toFixed(0)}도)`]);
+  checks.push({ label: `${TEAM_NAMES[team]} 군복과 팀 색 부위의 맑기 C 가 ${CHROMA.max} 아래`, ok: top.C <= CHROMA.max, got: `${top.C.toFixed(1)} (${top.name} ${top.hex})` });
+}
 // 볕골 평면도는 다섯 과녁을 모두 수비 팀 하나(적호)로 둔다. 두 팀을 찍으려고 겉모습만 하네스로 갈아 세운다
 // (window.__harness.setTeam, 판정과 규칙은 팀과 상관없다)
 const TEAM = { wolf: { id: "target_02", name: "청랑" }, tiger: { id: "target_03", name: "적호" } };
@@ -182,17 +193,17 @@ try {
   await page.setViewportSize({ width: 6 * 200, height: 2 * 300 + 60 });
   await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:13px sans-serif;display:flex;flex-wrap:wrap">${names.map((n) => `<div style="width:200px"><div>${TEAM[n.split("-")[0]].name} ${n.split("-").slice(1).join(" ")}</div><img src="${img(n)}" width="200" height="280"></div>`).join("")}</body>`);
   await page.screenshot({ path: join(out, "군인 모음.png"), fullPage: true });
-  // 앞 판과 위아래로: 군인 모음과 바탕 다섯의 30m 크기
-  const beforeAt = process.argv.indexOf("--before");
-  if (beforeAt > 0) {
-    const dir = process.argv[beforeAt + 1];
+  // 앞 판들과 위아래로: 군인 모음과 바탕 다섯의 30m 크기 (--before '이름=폴더' 를 여러 번)
+  const befores = process.argv.flatMap((v, i) => (process.argv[i - 1] === "--before" ? [v] : []));
+  if (befores.length) {
     const pic = (d, f) => `data:image/png;base64,${readFileSync(join(d, f)).toString("base64")}`;
-    const row = (d, label) => `<div style="display:flex;gap:8px;align-items:flex-start;margin:6px"><div style="width:90px">${label}</div><img src="${pic(d, "군인 모음.png")}" width="760"><img src="${pic(d, "30m 크기 4배.png")}" width="700"></div>`;
-    await page.setViewportSize({ width: 1540, height: 1000 });
-    await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:15px sans-serif">${row(dir, "고치기 전")}${row(out, "고친 뒤")}</body>`);
+    const row = (d, label) => `<div style="display:flex;gap:8px;align-items:flex-start;margin:6px"><div style="width:110px">${label}</div><img src="${pic(d, "군인 모음.png")}" width="760"><img src="${pic(d, "30m 크기 4배.png")}" width="700"></div>`;
+    const rows2 = befores.map((v) => { const k = v.indexOf("="); return k < 0 ? row(v, "고치기 전") : row(v.slice(k + 1), v.slice(0, k)); });
+    await page.setViewportSize({ width: 1560, height: 1000 });
+    await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:15px sans-serif">${rows2.join("")}${row(out, "고친 뒤")}</body>`);
     await page.screenshot({ path: join(out, "비교.png"), fullPage: true });
   }
-  writeFileSync(join(out, "결과.json"), JSON.stringify({ fars, checks, targets: T, consoleErrors }, null, 2));
+  writeFileSync(join(out, "결과.json"), JSON.stringify({ fars, chroma, checks, targets: { ...T, part_c: CHROMA }, consoleErrors }, null, 2));
 } finally {
   await browser.close();
   server.stop();
@@ -202,4 +213,4 @@ console.log("\n" + table(["확인", "결과", "값"], checks.map((c) => [c.label
 console.log(`콘솔 오류 ${consoleErrors.length}개`);
 console.log(`결과: ${out}`);
 const bad = checks.filter((c) => !c.ok).length;
-exitWith(bad || consoleErrors.length ? 1 : 0, bad ? `${bad}개가 바탕에 묻힌다 (위 표의 × 줄)` : "콘솔 오류가 있다");
+exitWith(bad || consoleErrors.length ? 1 : 0, bad ? `${bad}개가 금을 못 넘는다 (위 표의 × 줄)` : "콘솔 오류가 있다");
