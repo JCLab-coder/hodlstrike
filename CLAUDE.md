@@ -4,6 +4,7 @@
 
 - 기획서: `docs/기획서.md`. 무엇을 만들지, 만들지 않을 것, 단계별 '됐다' 확인 목록이 여기 있다. 계획이 바뀌면 코드보다 기획서를 먼저 고친다.
 - 화풍 기준: `docs/화풍.md`. 재료별 삼각형, 텍스처, 용량과 첫 로딩 상한, 화면에서 보여야 할 것. 숫자는 `harness/art.mjs` 가 그 표에서 읽어 커밋마다 잰다.
+- 소리 기준: `docs/소리.md`. 발소리, 공간의 울림, 총소리와 폭발을 재는 셈과 금, 그리고 그 금을 정한 진짜 CC0 녹음의 값. 숫자는 `harness/soundstep.mjs`, `harness/mapspace.mjs`, `harness/soundtap.mjs` 가 그 표에서 읽어 커밋마다 잰다.
 - 맵 기준: `docs/맵.md`. 폭탄전 맵 볕골의 도착 시간, 시야, 병목 목표. 숫자는 `harness/mapplan.mjs` 가 그 표에서 읽어 평면도(`maps/byeotgol.json`)를 커밋마다 잰다.
 
 ## 지킬 것

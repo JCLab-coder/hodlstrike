@@ -478,7 +478,7 @@ function updateEars(tickNow) {
   const t0 = performance.now();
   const sp = measureSpace(game.boxes, eye);
   spaceMs = +(performance.now() - t0).toFixed(3);
-  setSpace(stepMixer(mixer, sp.space, performance.now() / 1000));
+  setSpace(stepMixer(mixer, sp.space, performance.now() / 1000), sp); // 꼬리 몫은 공간으로, 담에서 되튀는 소리는 sp.dists 로
   setMuffle(muffleAt(tickNow));
 }
 

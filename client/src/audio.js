@@ -5,15 +5,20 @@
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 처음 클릭할 때 unlock() 을 부른다.
 // 목표와 까닭은 docs/기획서.md '2-1 더함. 총과 손의 소리', 재는 검사는 harness/soundtap.mjs, harness/soundscene.mjs.
 
+import { FAR, SLAP, SOUND_SPEED, farMix, slapTaps } from "./view/acoustics.js";
+
 let ctx = null;
 // 소리 길: 소리 → world → muffle(먹먹함, 낮은 소리만 통과) → out → limit(부드러운 한계) → 스피커.
-// 공간 꼬리: 소리 → send → 공간마다 convolver(코드로 만든 응답) → 공간 몫 → muffle.
+// 울림: 소리 → send → (1) 담에서 되튀는 소리(늦음 네 개, 맵 모양에서 계산) (2) 길게 우는 꼬리(convolver 하나) → muffle.
 // 먹먹하게 만든 폭발이나 섬광 자체와 귀 울림은 muffle 을 거치지 않고 out 으로 간다 ('다른 소리' 만 먹먹하다).
 let world = null;
 let muffle = null;
 let out = null;
 let send = null;
-const rooms = {}; // 공간 이름 → 몫 gain
+let tailConv = null; // 길게 우는 꼬리
+let tailWet = null; // 그 꼬리의 몫 (공간마다)
+let slapIn = null; // 되튐으로 보내는 곳
+const slaps = []; // 되튐 늦음들 [{ d, g }]
 
 // 소리 파일: 이름 → 변주들의 AudioBuffer. 풀기는 OfflineAudioContext 로 (사용자가 누르기 전에도 된다)
 const FILES = import.meta.glob("../../assets/sounds/*.m4a", { query: "?url", import: "default", eager: true });
@@ -56,24 +61,32 @@ export function clipInfo() {
 
 // ------------------------------------------------------------ 공간, 거리, 방향
 
-// 공간마다 꼬리: 처음 늦음(pre), 이른 되울림(벽 사이를 오가는 소리, 초와 크기), 줄어드는 빠르기(tau, 1/e 초), 길이, 고음을 거르는 곳.
-// 녹음한 빈 방아쇠의 꼬리가 기획서 목표(골목 0.6, 트임 1.2, 지붕 아래 0.4초)에 맞게 harness/soundworld.mjs 로 재서 정했다.
-// 2026-10-12 다시 맞춤: 재는 권총 빈 방아쇠가 진짜 녹음(무게중심 4kHz 에서 11kHz 로 밝다)으로 바뀌어, 고음을 많이 거르는 골목과
-// 지붕 아래의 꼬리가 0.495, 0.31초로 짧게 재졌다. tau 를 0.225 → 0.27, 0.145 → 0.185 로
-export const ROOMS = {
-  alley: { pre: 0.006, early: [[0.012, 0.7], [0.024, 0.5], [0.036, 0.35], [0.048, 0.25]], tau: 0.27, seconds: 1.4, lowpass: 7000, wet: 0.8 },
-  open: { pre: 0.03, early: [[0.06, 0.35], [0.11, 0.25], [0.17, 0.2]], tau: 0.5, seconds: 3.0, lowpass: 5000, wet: 0.7 },
-  roof: { pre: 0.003, early: [[0.007, 0.6], [0.014, 0.4]], tau: 0.185, seconds: 0.9, lowpass: 2500, wet: 0.8 },
+// 울림 (2026-11-02 다시 지음, docs/소리.md 2.2 와 3.2).
+//
+// 앞의 판은 공간마다(좁은 골목, 트임, 지붕 아래) 방 하나씩의 응답을 만들어 모든 소리에 걸었다. 트임의 꼬리가 3초로
+// 가장 길어서, 저자가 시험 서버에서 '왜 이렇게 울려 퍼짐 증상이 강하지?' 라고 했다. 실제 바깥 녹음을 재 보니
+// 트인 바깥에서 가까이 들리는 총소리의 꼬리는 0.24초이고 울림이 직접음보다 4.8dB 작다 (docs/소리.md 2.2).
+//
+// 그래서 둘로 나눈다.
+//   되튐: 담에서 짧게 되튀는 소리. 듣는 자리에서 둘레 담까지 거리(view/acoustics.js 의 measureSpace 가 재는 12 방향)
+//         가운데 가까운 넷으로 늦음(2d/340 초)과 크기(1/(ref+2d))를 정한다. 트인 길에서 들리는 울림은 이것뿐이다.
+//   꼬리: 길게 우는 울림. 지붕 덮인 곳에 크게, 좁은 골목에 조금, 트인 곳에는 거의 걸지 않는다.
+export const TAIL = {
+  pre: 0.008,
+  tau: 0.26, // 1/e 초
+  seconds: 1.1,
+  lowpass: 3000,
+  // 공간마다 꼬리 몫 (mapspace.mjs 로 재서 정했다). 트인 곳은 0 이다: 하늘로 빠져 되돌아오지 않는다.
+  // 담 사이 좁은 골목도 위가 열려 있어 조금만 둔다 (그 대신 담까지 4m 쯤이라 되튐이 23ms 로 또렷하다).
+  // 길게 우는 꼬리는 지붕 덮인 곳에만 (docs/소리.md 2.2: 둘러싸인 곳에서 비로소 울림이 직접음보다 8dB 크다)
+  wet: { open: 0, alley: 0.06, roof: 1.45 },
 };
 
-// 공간 응답: 두 귀에 따로 만든 잡음을 tau 로 줄이고 이른 되울림을 더한 뒤, 귀마다 에너지 합을 1 로 맞춘다
-// (크기는 wet 이 정한다. 맞추지 않았더니 응답이 입력보다 30dB 쯤 커서 꼬리가 곧게 오는 소리와 방향을 덮었다, 2026-10-12).
-// 난수는 씨앗을 정해 늘 같다
-function makeRoom(r) {
+// 꼬리 응답: 두 귀에 따로 만든 잡음을 tau 로 줄이고, 귀마다 에너지 합을 1 로 맞춘다 (크기는 wet 이 정한다).
+// 난수는 씨앗을 정해 늘 같다 (mulberry32: 처음에 쓴 큰 곱셈은 JS 의 정밀도를 넘어 짧은 주기로 되풀이됐다)
+function makeTail(r) {
   const n = Math.round(r.seconds * ctx.sampleRate);
   const buf = ctx.createBuffer(2, n, ctx.sampleRate);
-  // 32비트 곱셈으로 도는 난수 (mulberry32). 처음에 쓴 큰 곱셈은 JS 의 정밀도를 넘어 짧은 주기로 되풀이되어, 응답이
-  // 주기를 가진 잡음이 되고 공간마다 꼬리 크기가 들쭉날쭉했다 (2026-10-12)
   let seed = 9;
   const rand = () => {
     seed = (seed + 0x6d2b79f5) | 0;
@@ -88,11 +101,7 @@ function makeRoom(r) {
     for (let i = 0; i < n; i++) {
       const t = i / ctx.sampleRate;
       lp = (1 - a) * rand() + a * lp;
-      d[i] = t < r.pre ? 0 : lp * Math.exp(-(t - r.pre) / r.tau) * 0.5;
-    }
-    for (const [t, g] of r.early) {
-      const k = Math.round((t + (c ? 0.0013 : 0)) * ctx.sampleRate);
-      if (k < n) d[k] += g * (c ? 0.9 : 1);
+      d[i] = t < r.pre ? 0 : lp * Math.exp(-(t - r.pre) / r.tau);
     }
     let e = 0;
     for (let i = 0; i < n; i++) e += d[i] * d[i];
@@ -135,10 +144,25 @@ function sideOf(at) {
   return (d[0] * Math.cos(facing) + d[1] * Math.sin(facing)) / n; // 오른쪽 = (cos yaw, sin yaw)
 }
 
-// 공간 몫 (view/acoustics.js 의 stepMixer, 합 1)
-export function setSpace(mix) {
+// 공간 몫 (view/acoustics.js 의 stepMixer, 합 1)과 그 자리에서 잰 담까지 거리(measureSpace 의 dists).
+// 꼬리 몫은 공간 몫으로, 되튐은 담까지 거리로 정한다. main.js 가 화면 한 장마다 부른다
+export function setSpace(mix, space = null) {
   if (!ctx) return;
-  for (const [name, g] of Object.entries(rooms)) g.gain.value = mix[name] ?? 0;
+  const now = ctx.currentTime;
+  let wet = 0;
+  for (const [name, w] of Object.entries(TAIL.wet)) wet += (mix[name] ?? 0) * w;
+  tailWet.gain.setTargetAtTime(wet, now, SLAP.glide);
+  if (!space?.dists) return;
+  const taps = slapTaps(space.dists);
+  for (let i = 0; i < slaps.length; i++) {
+    const t = taps[i];
+    if (!t) {
+      slaps[i].g.gain.setTargetAtTime(0, now, SLAP.glide);
+      continue;
+    }
+    slaps[i].d.delayTime.setTargetAtTime(t.seconds, now, SLAP.glide);
+    slaps[i].g.gain.setTargetAtTime(t.gain, now, SLAP.glide);
+  }
 }
 
 // 먹먹함 0 ~ 1: 낮은 소리만 통과시키는 곳을 20kHz 에서 400Hz 로 (로그로) 내린다
@@ -154,7 +178,7 @@ export function setMuffle(amount) {
 // 노트북과 폰 스피커로는 들리지 않을 수 있었다 (2026-10-12)
 // 크기는 PannerNode 의 inverse 감쇠 (3m 에서 1, rolloff 1.2: 5m 0.56, 15m 0.17, 25m 0.10)
 export const AIR = { top: 16000, meters: 5, ref: 3, rolloff: 1.2, floor: 1000 };
-const SPEED = 340; // 소리는 1초에 340m
+const SPEED = SOUND_SPEED; // 소리는 1초에 340m (view/acoustics.js 와 같은 값)
 const HRTF_MS = 6; // 크롬의 HRTF 패너가 더하는 처리 지연 (2026-10-12 OfflineAudioContext 로 잼). 거리 늦음에서 미리 뺀다
 
 // 소리 하나의 입구. at 이 있으면 그 자리에서 난 소리: 거리 / 340 초 늦게, 고음을 거르고, HRTF 로 두 귀에 놓는다.
@@ -211,15 +235,35 @@ function entry({ at = null, wet = 0.6, dry = true, bypass = false } = {}) {
   return { node: g, delay };
 }
 
-// 파일 소리 하나를 튼다. 변주가 여럿이면 바로 앞과 다른 것을 고르고, 빠르기(높이)를 rate 만큼 흔든다.
-// opts: at(난 자리), wet(공간 꼬리로 보내는 몫), bypass(먹먹함을 거치지 않음), speed(빠르기 가운데, 기본 1), after(늦출 초)
+// 변주 고르기: 섞어 놓은 자루에서 하나씩 꺼낸다. 자루가 비면 다시 섞고, 자루가 바뀌는 자리에서도 같은 것이 이어지지 않게 한다.
+// 무작위로 뽑으면 변주 여덟 가운데 크기가 비슷한 몇 개만 연달아 나오는 판이 생긴다. 걸음 여섯인 돌바닥에서 걸음마다
+// 크기 흩어짐이 1.34dB 까지 내려갔다 (금 1.5dB, 2026-11-02). 자루로 꺼내면 걸음 여섯에 서로 다른 변주 여섯이
+// 반드시 나오니 귀에도 되풀이가 덜하고 재는 값도 판마다 흔들리지 않는다.
+const bags = {};
 const lastPick = {};
+function pickVariant(name, n) {
+  if (n <= 1) return 0;
+  let bag = bags[name];
+  if (!bag || !bag.length) {
+    bag = Array.from({ length: n }, (_, i) => i);
+    for (let i = n - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j], bag[i]];
+    }
+    if (bag[n - 1] === lastPick[name]) [bag[n - 1], bag[0]] = [bag[0], bag[n - 1]]; // 자루의 끝에서 꺼낸다
+    bags[name] = bag;
+  }
+  const k = bag.pop();
+  lastPick[name] = k;
+  return k;
+}
+
+// 파일 소리 하나를 튼다. 변주가 여럿이면 자루에서 꺼내 고르고, 빠르기(높이)를 rate 만큼 흔든다.
+// opts: at(난 자리), wet(공간 꼬리로 보내는 몫), bypass(먹먹함을 거치지 않음), speed(빠르기 가운데, 기본 1), after(늦출 초)
 function play(name, gain, rate = 0, opts = {}) {
   const set = clips[name];
   if (!ctx || !set) return false;
-  let k = Math.floor(Math.random() * set.length);
-  if (set.length > 1 && k === lastPick[name]) k = (k + 1) % set.length;
-  lastPick[name] = k;
+  const k = pickVariant(name, set.length);
   const src = ctx.createBufferSource();
   src.buffer = set[k];
   src.playbackRate.value = (opts.speed ?? 1) * (1 + (Math.random() * 2 - 1) * rate);
@@ -233,6 +277,9 @@ function play(name, gain, rate = 0, opts = {}) {
 // 무기마다 크기 (파일의 최고점은 모두 -1dBFS). 저격총이 가장 크고, 소총과 연사가 겹쳐도 찢어지지 않게 둔다
 // 총소리 한 발의 10ms 크기는 같은 무기 손 소리보다 6dB 넘게 크다 (기획서 '총과 손의 소리', 2-16 판 권총은 손 소리와 같았다)
 const SHOT_GAIN = { rifle: 0.42, pistol: 0.7, sniper: 0.85 };
+
+// 걸음마다 흔드는 정도 (높낮이와 세기). 변주가 여덟이어도 늘 같은 세기로 틀면 '탁탁탁' 이 남는다 (2026-11-02)
+export const STEP_JITTER = { rate: 0.1, gain: 0.25 };
 const HAND_GAIN = 0.09; // 손 소리는 총소리보다 12dB 쯤 작게
 
 // 부드러운 한계: 0.7 까지는 그대로, 그 위는 0.94 에 다가가게 휜다 (모든 소리가 겹쳐도 클리핑 0.
@@ -266,17 +313,28 @@ export function unlock() {
     world = ctx.createGain();
     world.connect(muffle);
     send = ctx.createGain();
-    for (const [name, r] of Object.entries(ROOMS)) {
-      const conv = ctx.createConvolver();
-      conv.normalize = false;
-      conv.buffer = makeRoom(r);
+    // 담에서 되튀는 소리: 늦음 네 개 (늦음과 크기는 setSpace 가 맵 모양으로 정한다)
+    slapIn = ctx.createGain();
+    send.connect(slapIn);
+    for (let i = 0; i < SLAP.taps; i++) {
+      const d = ctx.createDelay(0.5);
+      d.delayTime.value = 0.03 + i * 0.01;
       const g = ctx.createGain();
-      g.gain.value = name === "open" ? 1 : 0;
-      const w = ctx.createGain();
-      w.gain.value = r.wet;
-      send.connect(conv).connect(w).connect(g).connect(muffle);
-      rooms[name] = g;
+      g.gain.value = 0;
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = SLAP.lowpass;
+      lp.Q.value = 0.7;
+      slapIn.connect(d).connect(g).connect(lp).connect(muffle);
+      slaps.push({ d, g });
     }
+    // 길게 우는 꼬리 하나 (몫은 공간마다, setSpace)
+    tailConv = ctx.createConvolver();
+    tailConv.normalize = false;
+    tailConv.buffer = makeTail(TAIL);
+    tailWet = ctx.createGain();
+    tailWet.gain.value = TAIL.wet.open;
+    send.connect(tailConv).connect(tailWet).connect(muffle);
   }
   if (ctx.state === "suspended") ctx.resume();
 }
@@ -334,10 +392,18 @@ export const sounds = {
   // 수류탄이 터짐. 폭발: 숲에서 터진 폭발 녹음과 그 낮은 울림, 파편, 2초 넘는 꼬리. 섬광: 찢는 앞소리와 섬광 화약. 연막: 깡통 '퐁' 뒤 쉬익.
   // at: 터진 자리. deaf: 이 폭발이나 섬광으로 귀가 먹먹해졌다 (자기 소리는 먹먹함을 거치지 않고, 귀가 운다)
   burst(type, at = null, deaf = false) {
-    if (!ctx) return;
+    if (!ctx) return 0;
     // 연막은 쉬익이 같은 자리 권총 한 발보다 24dB 안으로 들리게 (2026-10-12, 0.4 에서는 쉬익이 -25dB 쯤으로 거의 안 들렸다)
     const gain = { frag: 0.95, flash: 0.75, smoke: 1.1 }[type] ?? 0.5;
-    if (play(`grenade_${type}`, gain, 0.03, { at, bypass: deaf, wet: 0.5 }) && deaf) ringing(type === "flash" ? 4200 : 3600, 0.06, type === "flash" ? 2.8 : 3.0);
+    // 멀리 터진 폭발은 멀리에서 녹음한 폭발로 건너간다 (2026-11-02, docs/소리.md 2.3: 낮은 쪽이 사라지고 꼬리가 길다)
+    const d = at ? Math.hypot(at[0] - listener[0], at[1] - listener[1], at[2] - listener[2]) : 0;
+    const k = type === "frag" && clips.grenade_fragfar ? farMix(d) : 0;
+    const opts = { at, bypass: deaf, wet: 0.5 };
+    let played = false;
+    if (k < 1) played = play(`grenade_${type}`, gain * Math.sqrt(1 - k), 0.03, opts) || played;
+    if (k > 0) played = play("grenade_fragfar", gain * Math.sqrt(k), 0.03, opts) || played;
+    if (played && deaf) ringing(type === "flash" ? 4200 : 3600, 0.06, type === "flash" ? 2.8 : 3.0);
+    return +k.toFixed(3);
   },
   // 탄이 벽, 바닥, 상자, 문에 맞음: 재질마다 다른 녹음 (dist: 귀에서 맞은 곳까지 m, 멀수록 작게).
   // 하네스가 이름으로 셀 수 있게 재질마다 따로 부른다 (impactStone, impactWood, impactMetal)
@@ -375,10 +441,17 @@ export const sounds = {
     // 총소리보다 훨씬 작게 (2-16 판은 다음 권총 소리의 무게중심을 끌고 갔다)
     play("shell", Math.min(0.08, 0.015 + speed * 0.015), 0.08, { speed: SHELL_SPEED[kind] ?? 1 });
   },
-  // 남이 쏜 총소리 (weapon: 그 사람의 총, 되쏘는 군인은 소총). origin: 쏜 자리
+  // 남이 쏜 총소리 (weapon: 그 사람의 총, 되쏘는 군인은 소총). origin: 쏜 자리.
+  // 멀면 같은 총을 멀리에서 녹음한 소리로 건너간다 (FAR, farMix). 돌려주는 것: 먼 소리의 몫 (하네스가 본다)
   enemyShot(origin = null, weapon = "rifle") {
-    if (!ctx) return;
-    play(`shot_${weapon}`, SHOT_GAIN[weapon] ?? 0.42, 0.05, origin ? { at: origin, wet: 0.3 } : {});
+    if (!ctx) return 0;
+    const d = origin ? Math.hypot(origin[0] - listener[0], origin[1] - listener[1], origin[2] - listener[2]) : 0;
+    const k = clips[`shotfar_${weapon}`] ? farMix(d) : 0;
+    const g = SHOT_GAIN[weapon] ?? 0.42;
+    const opts = origin ? { at: origin, wet: 0.3 } : {};
+    if (k < 1) play(`shot_${weapon}`, g * Math.sqrt(1 - k), 0.05, opts);
+    if (k > 0) play(`shotfar_${weapon}`, g * Math.sqrt(k), 0.05, opts);
+    return +k.toFixed(3);
   },
   // 내가 맞음: 탄이 몸에 박히는 둔한 소리. 머리면 헬멧에 맞는 소리를 더한다
   hurt(head) {
@@ -396,7 +469,9 @@ export const sounds = {
   footstep(material = "dirt") {
     const name = clips[`footstep_${material}`] ? `footstep_${material}` : "footstep_dirt";
     if (!ctx) return name;
-    play(name, name === "footstep_metal" ? 0.11 : 0.14, 0.08);
+    const g = (name === "footstep_metal" ? 0.11 : 0.14) * (1 + (Math.random() * 2 - 1) * STEP_JITTER.gain);
+    // 발소리는 꼬리로 조금만 보낸다 (걸음마다 방 울림이 붙으면 그것이 '울려 퍼짐' 으로 들린다)
+    play(name, g, STEP_JITTER.rate, { wet: 0.25 });
     return name; // 고른 파일 이름 (하네스가 재질마다 다른 파일인지 본다)
   },
   // 무기 꺼내기: 무기마다 파일

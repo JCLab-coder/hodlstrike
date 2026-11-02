@@ -44,6 +44,12 @@ export function createSession({ game, plan, goal, seed, sink }) {
           log.events.push({ tick, type: ev.type, hit: ev.hit?.kind ?? null });
         } else if (["burst", "throw", "playerHit", "playerDown", "playerRespawn"].includes(ev.type)) {
           log.events.push({ tick, type: ev.type, at: ev.at?.map(r4) ?? null, weapon: ev.weapon ?? null });
+        } else if (ev.type === "footstep") {
+          // 발소리: 밟은 바닥 재질까지 적는다 (3장 소리 고치기. 하네스가 재질마다 몇 걸음인지 안다)
+          log.events.push({ tick, type: ev.type, material: ev.material });
+        } else if (ev.type === "enemyShot") {
+          // 남이 쏜 총소리: 쏜 자리를 적어 두면 하네스가 얼마나 멀리서 났는지 안다 (3장 소리 고치기)
+          log.events.push({ tick, type: ev.type, at: ev.origin?.map(r4) ?? null, weapon: ev.weapon ?? "rifle" });
         }
       }
       log.done = brain.done;

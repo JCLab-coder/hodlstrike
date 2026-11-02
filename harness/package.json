@@ -42,7 +42,9 @@
     "sounds": "node soundtap.mjs",
     "soundformat": "node soundformat.mjs",
     "soundworld": "node soundworld.mjs",
-    "soundscene": "node soundscene.mjs"
+    "soundscene": "node soundscene.mjs",
+    "soundref": "node soundref.mjs",
+    "soundstep": "node soundstep.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

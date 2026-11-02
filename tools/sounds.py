@@ -43,6 +43,17 @@ SHOTS = {
     "sniper": [("1917/B_24P.wav", 1.31), ("1917/B_24P.wav", 6.73), ("Tikka/W_29P.wav", 0.58)],
 }
 
+# 멀리서 들리는 총소리 (3장, 2026-11-02): 같은 묶음의 mid distance 녹음. 같은 총을 더 멀리에서 녹음한 것이라
+# 거리 차이를 흉내 내지 않고 진짜 차이를 가져온다 (docs/소리.md 2.3: 낮은 쪽 몫이 떨어지고 담에서 돌아오는 꼬리가 붙는다).
+# 자른 길이가 가까운 소리보다 길다 (진짜 꼬리를 남긴다)
+SHOTS_FAR = {
+    "rifle": [("AK-47/C_31P.wav", 0.354), ("AK-47/C_31P.wav", 4.417)],
+    "pistol": [("Walther PPQ/X_31P.wav", 1.084), ("Walther PPQ/X_31P.wav", 5.241)],
+    "sniper": [("1917/B_16P.wav", 0.605), ("Tikka/W_24P.wav", 0.754)],
+}
+FAR_SECONDS = 1.3  # 멀리서 들리는 한 발을 자르는 길이 (초). 저격총은 FAR_SECONDS_SNIPER
+FAR_SECONDS_SNIPER = 1.6
+
 
 # ------------------------------------------------------------ 바탕
 
@@ -170,7 +181,9 @@ def shot(raw, weapon, k):
         # 중간 무게: 녹음(250Hz~3kHz 로 거름) + 0.75 빠르기로 늘여 낮춘 녹음의 300Hz 아래 + 노리쇠가 돌아오는 '척'(AK-47 원본) + 0.35초 꼬리
         out = np.zeros(int(0.6 * RATE))
         place(out, sosfilt(sos("bandpass", [250, 3000], 2), rec) * 1.4, 0)
-        place(out, lowpass(stretch(rec, 0.75), 300) * 0.35, 0.001)
+        # 0.35 에서 0.6 으로 (2026-11-02): 낮은 쪽 몫이 8.1% 로 진짜 가까운 AK-47(15.0%)의 절반이었다. 저자가 '총소리가
+        # 현실감이 떨어진다' 고 한 소리다. 0.75 로 올렸더니 변주끼리 무게중심이 1.30배로 벌어져 금(1.3배)에 걸렸다
+        place(out, lowpass(stretch(rec, 0.75), 300) * 0.6, 0.001)
         place(out, 0.18 * grab(raw, ff("AK-47", "C_1"), 0.29, 0.06, 1500), 0.045 + rng.uniform(0, 0.006))
         place(out, tail(rng, 0.6, [300, 2200], 0.09, 0.22, 0.015), 0)
         return finish(out, 0.42)
@@ -193,6 +206,19 @@ def shot(raw, weapon, k):
     place(out, tail(rng, 1.4, [60, 500], 0.32, 0.45, 0.02), 0)
     place(out, tail(rng, 1.4, [400, 1600], 0.12, 0.12, 0.02), 0)
     return finish(out, 1.15)
+
+
+def far_shot(raw, weapon, k):
+    """멀리서 들리는 총소리 한 발: mid distance 녹음을 그대로 자른다. 꼬리를 합성으로 붙이지 않는다
+    (담과 건물에서 돌아오는 소리가 녹음에 이미 있다). 40Hz 아래만 거르고 최고점을 -1dBFS 로 맞춘다"""
+    rel, at = SHOTS_FAR[weapon][k]
+    x = sosfiltfilt(sos("highpass", 40), source(raw, os.path.join(FFSL, rel)))
+    i = int(at * RATE)
+    w = x[max(0, i - int(0.05 * RATE)) : i + int(0.05 * RATE)]
+    top = np.abs(w).max()
+    on = max(0, i - int(0.05 * RATE)) + int(np.argmax(np.abs(w) > top * 0.1))
+    sec = FAR_SECONDS_SNIPER if weapon == "sniper" else FAR_SECONDS
+    return finish(x[max(0, on - 48) : on + int((sec + 0.1) * RATE)] / (top + 1e-12), sec)
 
 
 # ------------------------------------------------------------ 손 소리 (FFSL 원본 판, 같은 총의 녹음)
@@ -294,6 +320,88 @@ def hand_raw(raw, act, w, k):
     raise ValueError(f"{act}_{w}")
 
 
+# ------------------------------------------------------------ 발소리 (사람이 걸은 녹음에서 걸음을 하나씩 자른다, 3장)
+
+# 2026-11-02: 저자가 '탁탁탁 하는 딱딱한 클릭 같다' 고 했다. 앞의 판은 녹음 한둘을 대역만 바꿔 다섯 재질로 만들고
+# 재질마다 변주를 3~4개만 두어, 변주끼리 파형 상관이 0.97 까지 닮았다 (docs/소리.md 3.1 의 '앞의 판').
+# 이제 바닥마다 서로 다른 CC0 걸음 녹음을 두고, 사람이 걷는 녹음에서 걸음을 하나씩 잘라 재질마다 여덟 개를 만든다.
+# 대역을 바꾸지 않는다: 신발 밑창과 바닥의 낮은 몸통(80~350Hz)과 뒤꿈치와 앞꿈치가 두 번 닿는 꼴이 녹음에 이미 있다.
+
+# 재질: [(Freesound 번호, 그 녹음에서 몇 번째 걸음인지)...] (docs/출처.md)
+FOOTSTEPS = {
+    # 다진 흙: 자갈과 흙. 등산화 자갈(556002), 바깥 자갈(505831), 자갈(429182), 흙과 자갈(352870), 한 걸음 녹음 셋
+    "dirt": [(556002, 0), (556002, 9), (505831, 2), (429182, 10), (352870, 4), (488070, 0), (487866, 1), (223154, 0)],
+    # 돌: 돌 바닥(637555), 돌계단(811375), 돌과 운동화(677069), 등산화와 돌(521590)
+    "stone": [(637555, 1), (637555, 5), (811375, 3), (811375, 11), (677069, 2), (677069, 12), (521590, 1), (521590, 4)],
+    # 닳은 타일: 타일 바닥(117631), 낡은 콘크리트 판(868548), 콘크리트(459964)
+    "tile": [(117631, 3), (117631, 6), (868548, 1), (868548, 4), (459964, 2), (459964, 10), (117631, 0), (868548, 2)],
+    # 녹슨 철판: 쇠판과 양철(466618), 쇠 계단(749712, 749713), 쇠 바닥(834029, 463811)
+    # 쇠 걸음은 실제로 울린다. 쇠 계단 녹음(749712, 749713)과 쇠 바닥(834029)의 걸음은 줄 음 몫이 30% 를 넘어
+    # 받아만 두고 쓰지 않았다. 쇠판과 양철(466618), 쇠 바닥(463811)에서 줄 음 몫 0.5% 아래인 걸음을 골랐고,
+    # 무게중심이 100Hz 에서 865Hz 까지 벌어지게 (쇠판을 어디를 밟는지에 따라 다르다) 골랐다 (2026-11-02)
+    "metal": [(466618, 2), (466618, 18), (466618, 26), (466618, 11), (466618, 1), (463811, 5), (463811, 7), (463811, 9)],
+    # 나무: 군화와 판자(463670), 나무 바닥(543685), 나무 위 걸음(682774), 빈 나무(459970)
+    "wood": [(463670, 2), (463670, 5), (543685, 3), (543685, 12), (682774, 2), (682774, 6), (459970, 4), (543685, 7)],  # 459970 의 19, 7번째 걸음은 146Hz 로 울려(줄 음 몫 42~57%) 다른 녹음으로 바꿨다
+}
+STEP_MAX = 0.30  # 한 걸음을 자르는 가장 긴 길이 (초)
+STEP_MIN = 0.12  # 이보다 짧게밖에 못 자르면 그 걸음은 쓰지 않는다 (다음 걸음이 바로 붙은 곳)
+STEP_QUIET_DB = -12.0  # 묶음 안에서 이보다 작은 변주는 끌어올린다 (걸음마다 크기가 흔들려야 하지만 안 들리면 안 된다)
+
+
+def onsets(x, share=0.2, gap=0.14, win=0.01):
+    """소리가 시작하는 자리들 (초): win 초 크기가 문턱(가장 큰 크기 × share)을 넘는 곳, 서로 gap 초 넘게 떨어진 것"""
+    n = int(win * RATE)
+    e = np.sqrt(np.convolve(x * x, np.ones(n) / n, mode="same"))
+    th = e.max() * share
+    above = e > th
+    out = []
+    last = -1e9
+    for i in range(1, len(e)):
+        if above[i] and not above[i - 1] and i / RATE - last > gap:
+            last = i / RATE
+            out.append(last)
+    return out
+
+
+def step_cut(raw, rel, index):
+    """녹음의 index 번째 걸음. 다음 걸음 앞에서 자르고 끝 15ms 를 줄인다. 크기는 그대로 둔다 (묶음에서 함께 맞춘다).
+    60Hz 아래만 거른다: 100Hz 로 거르면 신발 밑창과 바닥의 몸통(80~350Hz)이 깎인다"""
+    x = sosfiltfilt(sos("highpass", 60), source(raw, rel))
+    o = onsets(x)
+    if index >= len(o):
+        raise ValueError(f"{rel}: {index} 번째 걸음이 없다 (걸음 {len(o)}개)")
+    start = max(0.0, o[index] - 0.004)
+    end = min(start + STEP_MAX, o[index + 1] - 0.015 if index + 1 < len(o) else start + STEP_MAX)
+    if end - start < STEP_MIN:
+        raise ValueError(f"{rel}: {index} 번째 걸음이 너무 짧다 ({end - start:.3f}초)")
+    y = x[int(start * RATE) : int(end * RATE)].copy()
+    # 앞 무음 1ms 이하 (finish 와 같은 규칙): 걸음 시작을 10ms 창으로 찾으므로 봉우리까지 몇 ms 가 남는다.
+    # 그대로 두니 실제 크롬에서 풀었을 때 앞 무음이 8.9ms 로 재졌다 (금 5ms, 2026-11-02)
+    top = np.abs(y).max()
+    first = int(np.argmax(np.abs(y) > top * 0.1))
+    y = y[max(0, first - int(LEAD * RATE * 0.5)) :].copy()
+    n = int(0.015 * RATE)
+    y[-n:] *= np.linspace(1, 0, n) ** 2
+    return y
+
+
+def footsteps(raw):
+    """바닥 재질마다 변주 여덟. 묶음 안에서 가장 큰 변주가 -1dBFS 가 되게 한 배율을 모두에게 같이 걸어,
+    걸음마다 크기가 다른 것을 그대로 남긴다 (변주마다 따로 -1dBFS 로 맞추면 크기 흩어짐이 0 이 된다)"""
+    out = {}
+    for mat, specs in FOOTSTEPS.items():
+        clips = [step_cut(raw, fs(i), k) for i, k in specs]
+        top = max(np.abs(c).max() for c in clips)
+        g = 10 ** (PEAK_DB / 20) / (top + 1e-12)
+        for n, c in enumerate(clips, 1):
+            y = c * g
+            peak = np.abs(y).max()
+            if 20 * np.log10(peak + 1e-12) < STEP_QUIET_DB:
+                y = y * (10 ** (STEP_QUIET_DB / 20) / peak)
+            out[f"footstep_{mat}_{n}"] = y
+    return out
+
+
 # ------------------------------------------------------------ 맞는 소리, 쓰러짐, 발소리, 탄 맞는 소리, 탄피, 조준경 (녹음)
 
 # 이름: (변주마다 [(녹음, 자리(초), 길이, 크기, 놓을 자리(초))...], 자를 길이)
@@ -314,34 +422,6 @@ FOLEY = {
         ],
         1.1,
     ),
-    # 발소리: 바닥 재질마다 (기획서 2-2-6). 모두 같은 CC0 녹음을 자른 것이고, 재질마다 쓰는 녹음과 띠, 빠르기가 다르다.
-    #   다진 흙: 자갈과 흙 발소리 그대로 (488070, 488071, 487866, 223154)
-    #   닳은 타일: 콘크리트를 가볍게 친 '탁'(321477)에 부스러기를 조금, 높은 쪽을 살리고 조금 빠르게
-    #   돌: 같은 '탁' 을 낮은 띠로 눅이고 흙 발소리를 겹쳐 (타일과 흙 사이)
-    #   녹슨 철판: 쇠 손수레(532874)와 쇠를 친 소리(321482), 높고 빠르게
-    #   나무 (상자와 지붕 위): 판자를 친 녹음 (569723, 547414, 381617)
-    "footstep_dirt": ([[(fs(488070), 0.0, 0.3, 1, 0)], [(fs(488071), 0.0, 0.3, 1, 0)], [(fs(487866), 0.0, 0.3, 1, 0)], [(fs(223154), 0.01, 0.2, 1, 0)]], 0.3),
-    "footstep_tile": ([
-        [(fs(321477), 0.0, 0.12, 1, 0), (fs(223154), 0.01, 0.10, 0.22, 0.004)],
-        [(fs(321477), 0.0, 0.12, 0.9, 0), (fs(513694), 0.10, 0.12, 0.18, 0.006)],
-        [(fs(321477), 0.0, 0.12, 1, 0), (fs(370805), 0.12, 0.10, 0.15, 0.005)],
-    ], 0.22, {"band": [350, 9000], "speed": 1.15}),
-    "footstep_stone": ([
-        [(fs(321477), 0.0, 0.13, 1.0, 0), (fs(513694), 0.10, 0.12, 0.3, 0.006)],
-        [(fs(321477), 0.0, 0.13, 0.9, 0), (fs(223154), 0.01, 0.1, 0.2, 0.005)],
-        [(fs(513694), 0.10, 0.14, 0.8, 0), (fs(321477), 0.0, 0.1, 0.5, 0.004)],
-    ], 0.2, {"band": [260, 7000], "speed": 1.05}),
-    "footstep_metal": ([
-        [(fs(532874), 0.05, 0.16, 0.8, 0), (fs(223154), 0.01, 0.10, 0.2, 0.003)],
-        [(fs(321482), 0.18, 0.16, 0.7, 0), (fs(223154), 0.01, 0.10, 0.2, 0.004)],
-        [(fs(532874), 0.05, 0.14, 0.75, 0), (fs(321482), 0.18, 0.12, 0.35, 0.006)],
-    ], 0.26, {"band": [420, 13000], "speed": 1.35}),
-    "footstep_wood": ([
-        [(fs(569723), 0.0, 0.14, 0.8, 0), (fs(223154), 0.01, 0.09, 0.15, 0.003)],
-        # 둘째 변주에 자갈을 조금 겹친다: 판자 녹음만 쓰면 판이 울려 줄 음이 50% 였다 (2026-11-01 soundtap)
-        [(fs(547414), 0.14, 0.14, 0.8, 0), (fs(223154), 0.01, 0.09, 0.18, 0.003)],
-        [(fs(381617), 0.12, 0.16, 0.8, 0), (fs(223154), 0.01, 0.08, 0.12, 0.004)],
-    ], 0.22, {"band": [170, 2600], "speed": 0.88}),
     # 탄이 돌과 회벽에: 도끼로 콘크리트를 친 '탁'(321477) 과 돌이 떨어지며 부스러지는 소리(513694)
     "impact_stone": ([[(fs(321477), 0.0, 0.16, 1, 0), (fs(513694), 0.10, 0.2, 0.5, 0.01)], [(fs(513694), 0.10, 0.25, 1, 0), (fs(223154), 0.01, 0.15, 0.4, 0)]], 0.25),
     # 나무: 판자를 친 소리 (569723, 547414, 381617)
@@ -385,11 +465,8 @@ def foley(raw, name, k):
 
 # ------------------------------------------------------------ 수류탄 (2-17, 2026-10-12 녹음으로)
 
-# 녹음에서 쓰는 발: 폭발 앞소리는 12게이지 산탄총을 반 빠르기로 늘여 낮게, 섬광 앞소리는 .380 권총의 날카로운 한 발
-GRENADE_SHOTS = {
-    "frag": [("Mossberg/N_30P.wav", 1.70), ("Mossberg/N_30P.wav", 4.96)],
-    "flash": [("Bersa/F_47P.wav", 0.33)],
-}
+# 2026-11-02: 폭발과 섬광의 앞소리로 쓰던 총 녹음(산탄총을 반 빠르기로 늘인 것, .380 권총 한 발)은 쓰지 않는다.
+# 진짜 바깥 폭발과 진짜 섬광 수류탄 녹음으로 바꿨다 (grenade 함수).
 
 
 def stretch(x, k):
@@ -439,38 +516,39 @@ def loop(x, sec, fade=0.1):
 
 
 def grenade(raw, name, k=0):
-    rng = np.random.default_rng(7000 + 97 * ["frag", "flash", "smoke", "throw", "pin", "bounce"].index(name) + k)
+    rng = np.random.default_rng(7000 + 97 * ["frag", "fragfar", "flash", "smoke", "throw", "pin", "bounce"].index(name) + k)
     if name == "frag":
-        # 폭발: 산탄총 앞소리를 반 빠르기로 + 숲에서 터진 폭발 녹음(530162) + 그 녹음을 반 빠르기로 늘인 120Hz 아래(긴 낮은 충격)
-        # + 파편 알갱이 + 2초 넘는 꼬리
-        rel, at = GRENADE_SHOTS["frag"][k]
-        front = stretch(recorded_shot(raw, rel, at), 0.5)
-        blast = grab(raw, fs(530162), 0.0, 2.0, 30)
+        # 폭발 (2026-11-02 고침): 진짜 바깥 폭발 녹음을 바탕에 둔다. 첫 변주는 들판에서 터진 수류탄(752629),
+        # 둘째는 숲에서 터진 폭발(530162)이고 숲의 긴 되울림은 0.35초로 줄인다 (공간 울림은 게임이 선 자리에 맞게 건다).
+        # 앞의 판은 산탄총 한 발을 반 빠르기로 늘인 것을 앞소리로 썼다: 저자가 '현실감이 떨어진다' 고 한 소리다.
+        src, cut = [(fs(752629), 2.2), (fs(530162), 2.0)][k]
+        blast = grab(raw, src, 0.0, cut, 30)
+        if k == 1:
+            t = t_axis(len(blast) / RATE)
+            blast = blast * np.minimum(1, np.maximum(0, 1 - (t - 0.25) / 0.35))
         low = even(lowpass(stretch(blast, 0.5), 120), 0.6)
-        # 30~60Hz 는 위의 고르게 편 낮은 울림 하나만: 앞소리와 폭발 녹음의 낮은 소리가 겹쳐 서로 지워, 터진 뒤 0.1초에
-        # 그 대역이 20dB 가까이 꺼지는 판이 있었다 (2026-10-12)
-        front = sosfilt(sos("highpass", 80), front)
-        # 녹음의 3kHz 위는 터지는 순간만 (1/e 0.06초): 그 뒤의 높은 소리는 파편 알갱이가 낸다 (파편 낱소리가 묻히지 않게)
-        hi = sosfilt(sos("highpass", 3000), blast) * np.exp(-np.arange(len(blast)) / RATE / 0.06)
-        # 몸통은 1.5kHz 아래 (8차): 4차 3kHz 로는 숲의 되울림이 0.5초에도 3kHz 위에 -30dB 남아, 먹먹함을 재는 권총의
-        # 고음을 판마다 흔들었다 (2026-10-12)
-        blast = sosfilt(sos("highpass", 80), lowpass(blast, 1500, 8)) + hi
+        hi = sosfilt(sos("highpass", 3000), blast) * np.exp(-np.arange(len(blast)) / RATE / 0.08)
+        body = sosfilt(sos("highpass", 35), lowpass(blast, 1500, 8)) + hi
         out = np.zeros(int(3.0 * RATE))
-        place(out, front * 1.6, 0)
-        place(out, blast * [1.0, 0.9][k], 0.001)
-        place(out, low * 1.0, 0.0)
-        place(out, debris(raw, rng, 2.0, 46, 0.15, 1.5) * 0.35, 0)
-        place(out, tail(rng, 3.0, [80, 900], 0.75, 0.35, 0.03), 0)
-        place(out, tail(rng, 3.0, [600, 3000], 0.35, 0.10, 0.05), 0)
-        return finish(out, 2.6)
+        place(out, body * 1.6, 0)
+        place(out, low * 0.9, 0.0)
+        place(out, debris(raw, rng, 2.0, 46, 0.15, 1.5) * 0.3, 0)
+        # 합성 꼬리는 받침으로만 (0.22 에서 0.08 로, 2026-11-02): 진짜 바깥 폭발 녹음에 꼬리가 이미 있고,
+        # 합성 꼬리가 크면 가까운 폭발이 먼 폭발보다 꼬리가 길어진다 (거꾸로다)
+        place(out, tail(rng, 2.2, [80, 900], 0.45, 0.08, 0.03), 0)
+        return finish(out, 2.2)
+    if name == "fragfar":
+        # 멀리서 터진 폭발 (3장, 2026-11-02): 건물 사이에서 멀리 터지는 폭발을 녹음한 것(613671)에서 터짐 하나.
+        # 낮은 쪽이 없고 꼬리가 길다 (docs/소리.md 2.3). 꼬리를 합성으로 붙이지 않는다
+        blast = grab(raw, fs(613671), [0.517, 1.766][k], 1.7, 30)
+        return finish(sosfilt(sos("highpass", 40), blast), 1.6)
     if name == "flash":
-        # 섬광: .380 권총의 찢는 앞소리 + 섬광 화약이 터진 녹음(784163) + 높은 '빵'(3kHz 위 잡음 받침). 귀 울림은 게임이 따로 낸다
-        rel, at = GRENADE_SHOTS["flash"][0]
-        front = recorded_shot(raw, rel, at)
+        # 섬광 (2026-11-02 고침): 들판에서 터뜨린 진짜 섬광 수류탄 녹음(752628). 앞의 판은 .380 권총 한 발을
+        # 앞소리로 쓰고 폭죽 녹음을 얹었다. 귀 울림은 게임이 따로 낸다
+        bang = grab(raw, fs(752628), 0.0, 0.7, 40)
         out = np.zeros(int(0.8 * RATE))
-        place(out, sosfilt(sos("highpass", 600, 2), front) * 1.6, 0)
-        place(out, grab(raw, fs(784163), 0.0, 0.75, 40) * 0.3, 0.004)  # 찢는 앞소리가 가장 크게 (5m 에서도 올라감 3ms 안)
-        place(out, tail(rng, 0.6, [3000, 12000], 0.05, 0.4, 0.003), 0)
+        place(out, bang * 1.4, 0)
+        place(out, tail(rng, 0.6, [3000, 12000], 0.05, 0.25, 0.003), 0)
         return finish(out, 0.6)
     if name == "smoke":
         # 연막: 깡통이 터지는 '퐁'(물 폭죽 녹음 195181 을 2.5kHz 아래로) 뒤에 연기가 퍼지는 동안 쉬익(분무기 녹음 464428 을 이어서)
@@ -499,7 +577,7 @@ def grenade(raw, name, k=0):
     raise ValueError(name)
 
 
-GRENADES = {"frag": 2, "flash": 1, "smoke": 1, "throw": 1, "pin": 1, "bounce": 2}
+GRENADES = {"frag": 2, "fragfar": 2, "flash": 1, "smoke": 1, "throw": 1, "pin": 1, "bounce": 2}
 
 
 # 손 소리 파일과 변주 수
@@ -518,6 +596,10 @@ def all_sounds(raw):
     for w in SHOTS:
         for k in range(len(SHOTS[w])):
             out[f"shot_{w}_{k + 1}"] = shot(raw, w, k)
+    for w in SHOTS_FAR:
+        for k in range(len(SHOTS_FAR[w])):
+            out[f"shotfar_{w}_{k + 1}"] = far_shot(raw, w, k)
+    out.update(footsteps(raw))
     for name, n in HANDS.items():
         for k in range(n):
             out[f"{name}_{k + 1}" if n > 1 else name] = hand(raw, name, k)

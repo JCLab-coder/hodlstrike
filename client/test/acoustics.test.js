@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { buildColliders } from "../src/sim/collision.js";
-import { SPACE, createMixer, measureSpace, stepMixer } from "../src/view/acoustics.js";
+import { SLAP, SPACE, createMixer, farMix, measureSpace, slapTaps, stepMixer } from "../src/view/acoustics.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const boxes = buildColliders(plan);
@@ -40,4 +40,29 @@ test("공간이 바뀌면 mixSeconds 동안 곧게 섞고, 섞는 도중에 또 
   assert.ok(Math.abs(mid.roof - 0.5) < 1e-9 && Math.abs(mid.alley - 0.5) < 1e-9);
   const sum = Object.values(mid).reduce((a, b) => a + b, 0);
   assert.ok(Math.abs(sum - 1) < 1e-9);
+});
+
+// ------------------------------------------------------------ 소리에 쓰는 셈 (3장, 2026-11-02)
+
+test("담에서 되튀는 소리: 가까운 담부터 넷, 늦음은 2d/340 초, 멀수록 작다", () => {
+  const taps = slapTaps([3, 30, 8, 1, 12, 20, 6, 40, 5, 9, 25, 7]);
+  assert.equal(taps.length, SLAP.taps);
+  assert.deepEqual(
+    taps.map((t) => t.meters),
+    [3, 5, 6, 7],
+  ); // 1m 는 너무 가깝고(minM 1.5) 30, 40m 는 너무 멀다(maxM 24)
+  assert.ok(Math.abs(taps[0].seconds - (2 * 3) / 340) < 1e-9);
+  for (let i = 1; i < taps.length; i++) assert.ok(taps[i].gain < taps[i - 1].gain, `${i} 번째가 더 작아야 한다`);
+});
+
+test("되튈 담이 없으면 되튐도 없다 (들판)", () => {
+  assert.equal(slapTaps([30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]).length, 0);
+});
+
+test("먼 소리 몫: 8m 안은 0, 25m 밖은 1, 사이는 곧게", () => {
+  assert.equal(farMix(0), 0);
+  assert.equal(farMix(8), 0);
+  assert.equal(farMix(30), 1);
+  assert.equal(farMix(25), 1);
+  assert.ok(Math.abs(farMix(16.5) - 0.5) < 1e-9);
 });

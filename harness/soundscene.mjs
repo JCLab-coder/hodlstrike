@@ -37,7 +37,46 @@ export const SCENES = [
   { id: "맞히고_쓰러뜨리기", query: "?play=hunt&seed=1", seconds: 30 },
   // 볕골은 96m 라 군인을 만나기까지 걷는 시간이 길다 (첫 블록 20m 에서는 14초에 머리를 둘 맞혔다)
   { id: "머리_맞히기", query: "?play=hunt:head&seed=1", seconds: 30 },
+  // 3장 소리 고치기 (2026-11-02): 저자가 두 귀로 견줄 장면들. 걷는 소리는 바닥과 공간이 다른 세 곳에서,
+  // 총소리는 무기 넷을 하늘로 쏘고, 남의 총소리는 되쏘는 군인이 보는 가장 먼 자리에서 듣는다
+  { id: "트인_큰길_걷기", query: "?play=goto:74,12&seed=1", seconds: 26, doc: true },
+  { id: "지붕_덮인_시장_골목_걷기", query: "?play=goto:16,30&seed=1", seconds: 26, doc: true },
+  { id: "우물터_돌바닥_걷기", query: "?play=goto:80,66&seed=1", seconds: 32, doc: true },
+  { id: "무기_넷_쏘기", query: "", act: fourWeapons, doc: true },
+  // 되쏘는 군인(target_04, 74/17)이 플레이어를 볼 수 있는 가장 먼 자리다. 14.4m: 둘레 0.6m 까지 모두 보이는 자리로
+  // 골랐다 (65, 5 는 보이는 선이 담 모서리에 아슬아슬해, 도착 자리가 0.3m 어긋나자 군인이 못 보고 쏘지 않았다, 2026-11-02).
+  // 저자가 말한 30m 는 지금 볕골에서는 일어나지 않는다 (가장 먼 시선이 15.4m. docs/소리.md 4.5)
+  { id: "남의_총소리", query: "?play=goto:66,5&seed=1", seconds: 36, doc: true },
 ];
+
+// 무기 넷을 하늘로 쏜다 (탄이 벽에 맞는 소리가 섞이지 않게). 소총 한 발과 연사, 권총, 저격총, 칼, 수류탄 하나
+async function fourWeapons(page) {
+  const k = page.keyboard;
+  const m = page.mouse;
+  const press = async (code, wait) => (await k.press(code, { delay: 90 }), await sleep(wait));
+  const fire = async (n, gap) => {
+    for (let i = 0; i < n; i++) (await m.down(), await sleep(60), await m.up(), await sleep(gap));
+  };
+  for (let s = 1; s <= 20; s++) await m.move(CX, CY - (CY * s) / 20); // 하늘을 본다
+  await sleep(800);
+  await fire(2, 700); // 소총 한 발씩
+  await m.down();
+  await sleep(900); // 소총 연사
+  await m.up();
+  await sleep(1200);
+  await press("Digit2", 900);
+  await fire(3, 600); // 권총
+  await press("Digit1", 900);
+  await press("Digit1", 1400); // 저격총
+  await fire(1, 1800);
+  await press("Digit3", 900); // 칼
+  await fire(1, 900);
+  await press("Digit4", 900); // 수류탄
+  await m.down();
+  await sleep(120);
+  await m.up();
+  await sleep(4000); // 던지고 터질 때까지
+}
 
 async function reloads(page) {
   const k = page.keyboard;
@@ -113,7 +152,7 @@ async function scene(browser, url, s) {
   else await sleep(s.seconds * 1000);
   await sleep(600);
   const rec = await pull(page);
-  const info = await page.evaluate(() => ({ starts: window.__tap.starts, bot: window.__autoplay ? { events: window.__autoplay.events, kills: window.__autoplay.kills } : null }));
+  const info = await page.evaluate(() => ({ starts: window.__tap.starts, bot: window.__autoplay ? { events: window.__autoplay.events, kills: window.__autoplay.kills, ticks: window.__autoplay.ticks } : null }));
   await page.close();
   return { rec, gpu, errors, seconds: (Date.now() - t0) / 1000, ...info };
 }
@@ -151,6 +190,7 @@ export async function recordScenes(clientDir, label, out) {
       const ev = r.bot?.events ?? [];
       results.push({
         id: s.id,
+        doc: !!s.doc,
         seconds: +(l.length / r.rec.rate).toFixed(2),
         gpu: r.gpu,
         errors: r.errors,
@@ -171,6 +211,18 @@ export async function recordScenes(clientDir, label, out) {
         heads: ev.filter((e) => e.type === "hit" && e.part === "head").length,
         kills: ev.filter((e) => e.type === "hit" && e.killed).length,
         knifeHits: ev.filter((e) => (e.type === "swing" || e.type === "stab") && e.hit === "target").length,
+        // 3장: 걸음 소리(파일 이름으로 센다), 내 총소리, 남의 총소리와 그 거리
+        steps: ev.filter((e) => e.type === "footstep").length,
+        stepMaterials: [...new Set(ev.filter((e) => e.type === "footstep").map((e) => e.material))],
+        shots: ev.filter((e) => e.type === "shot").length,
+        enemyShots: ev.filter((e) => e.type === "enemyShot").length,
+        enemyDist: (() => {
+          const me = r.bot?.ticks;
+          return ev.filter((e) => e.type === "enemyShot" && e.at).map((e) => {
+            const t = me?.find((q) => q[0] >= e.tick) ?? me?.at(-1);
+            return t ? +Math.hypot(e.at[0] - t[1], e.at[1] - t[2]).toFixed(1) : null;
+          });
+        })(),
         playerHits: ev.filter((e) => e.type === "playerHit").length,
         events: ev,
         wav: `${base}.wav`,
@@ -194,11 +246,24 @@ export function judgeScenes(res) {
   add("장면이 일어났다: 칼이 군인에 닿고 쓰러뜨린다", g("칼").knifeHits >= 2 && g("칼").kills >= 1, `닿음 ${g("칼").knifeHits}, 쓰러뜨림 ${g("칼").kills}`);
   add("장면이 일어났다: 맞히고 쓰러뜨린다", g("맞히고_쓰러뜨리기").hits >= 5 && g("맞히고_쓰러뜨리기").kills >= 2, `맞힘 ${g("맞히고_쓰러뜨리기").hits}, 쓰러뜨림 ${g("맞히고_쓰러뜨리기").kills}, 내가 맞음 ${g("맞히고_쓰러뜨리기").playerHits}`);
   add("장면이 일어났다: 머리를 맞힌다", g("머리_맞히기").heads >= 2, `머리 ${g("머리_맞히기").heads}`);
+  // 3장 소리 고치기: 걷는 장면 셋에서 실제로 걸었고, 총 장면에서 쏘았고, 남의 총소리가 났는가
+  for (const id of ["트인_큰길_걷기", "지붕_덮인_시장_골목_걷기", "우물터_돌바닥_걷기"]) {
+    const r = g(id);
+    add(`장면이 일어났다: ${id.replace(/_/g, " ")} (걸음 소리가 났다)`, (r?.steps ?? 0) >= 6, `걸음 ${r?.steps ?? 0}, 시작된 소리 ${r?.starts ?? 0}`);
+  }
+  // 무기 넷 쏘기는 플레이 프로그램 없이 사람처럼 키와 마우스로 하는 장면이라 봇 기록이 없다.
+  // 그래서 시작된 소리 수와 귀 울림(가까이 터진 수류탄이 낸다)으로 장면이 일어났는지 본다
+  const four = g("무기_넷_쏘기");
+  add("장면이 일어났다: 무기 넷을 쏘고 수류탄을 터뜨렸다", (four?.starts ?? 0) >= 40 && (four?.rings ?? 0) >= 1, `시작된 소리 ${four?.starts ?? 0}, 귀 울림 ${four?.rings ?? 0}`);
+  const far = g("남의_총소리");
+  add("장면이 일어났다: 남이 쏘는 소리를 들었다", (far?.enemyShots ?? 0) >= 2, `남의 총소리 ${far?.enemyShots ?? 0}발, 거리 ${far?.enemyDist?.join(", ") ?? "-"}m`);
   // 게임 안 소리는 모두 녹음을 다듬은 파일이다. 그 자리에서 만든 소리(발진기, 풀지 않고 만든 버퍼)는 귀 울림 하나만 남겼고
   // 이 장면들에서는 귀가 울 만큼 가까이 터지지 않는다 (docs/기획서.md '2-1 더함. 총과 손의 소리' 의 소리 목록)
   for (const r of res) {
     add(`${r.id}: 그 자리에서 만든 소리 0 (시작된 소리 ${r.starts}개가 파일과 귀 울림)`, r.starts > 0 && r.made === 0, `만든 소리 ${r.made}${r.made ? ` (${Object.entries(r.madeKinds).map(([k, v]) => `${k} ${v}`).join(", ")})` : ""}, 파일 ${r.files}, 귀 울림 ${r.rings}`);
-    add(`${r.id}: 귀 울림은 수류탄 터짐마다 많아야 하나`, r.rings <= r.bursts, `귀 울림 ${r.rings}, 터짐 ${r.bursts}`);
+    // 봇 기록이 없는 장면(사람처럼 하는 장면)은 터짐을 셀 수 없어 하나까지로 본다
+    const cap = r.events.length ? r.bursts : 1;
+    add(`${r.id}: 귀 울림은 수류탄 터짐마다 많아야 하나`, r.rings <= cap, `귀 울림 ${r.rings}, 터짐 ${r.events.length ? r.bursts : "셀 수 없다"}`);
   }
   add("클리핑 0 (두 귀, 장면 모두)", res.every((r) => r.clips === 0), res.map((r) => `${r.id} ${r.clips}`).join(", "));
   return checks;
@@ -210,7 +275,7 @@ async function sideBySide(beforeDir, afterRes, out) {
   try {
     const files = [];
     const labels = [];
-    for (const r of afterRes) {
+    for (const r of afterRes.filter((x) => x.doc)) {
       const b = join(beforeDir, `고치기전-${r.id}.png`);
       if (!existsSync(b)) throw new Error(`고치기 전 그림이 없다: ${b}`);
       files.push(b, r.png);
@@ -236,8 +301,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`나란한 그림: ${pic}`);
     if (DOC) {
       const docs = join(ROOT, "docs", "실제화면");
-      copyFileSync(pic, join(docs, "소리장면_스펙트로그램_고치기전_고친뒤.png"));
-      for (const r of res) {
+      // 2장의 그림(소리장면_스펙트로그램_고치기전_고친뒤.png)은 그때 장면 넷을 담은 것이라 덮지 않는다 (2026-11-02)
+      copyFileSync(pic, join(docs, "소리장면_스펙트로그램_걷기와_총소리.png"));
+      // 사람이 두 귀로 견줄 장면만 docs 에 둔다 (doc: true). 2장 장면들의 파일은 그때 두어 그대로 있다
+      for (const r of res.filter((x) => x.doc)) {
         copyFileSync(join(resolve(BEFORE), `고치기전-${r.id}.m4a`), join(docs, `소리장면_${r.id}_고치기전.m4a`));
         copyFileSync(r.m4a, join(docs, `소리장면_${r.id}_고친뒤.m4a`));
       }

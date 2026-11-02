@@ -38,7 +38,10 @@ test("손 동작 소리 신호마다 총의 소리 파일이 있다 (안전핀�
   assert.ok(n >= 10, `신호 ${n}`);
 });
 
-test("소리 파일 전체가 400KB 안이다 (기획서 '소리 파일 전체')", () => {
+test("소리 파일 전체가 예산 안이다 (docs/소리.md 3.4 의 '소리 파일 전체')", () => {
+  const md = readFileSync(new URL("../../docs/소리.md", import.meta.url), "utf8");
+  const row = md.slice(md.indexOf("### 3.4 소리 파일 예산")).split("\n").find((l) => l.startsWith("| 소리 파일 전체"));
+  const budget = Number(/(\d+)KB/.exec(row.split("|")[2])[1]);
   const total = [...readdirSync(dir)].filter((f) => f.endsWith(".m4a")).reduce((s, f) => s + statSync(new URL(f, dir)).size, 0);
-  assert.ok(total <= 400 * 1024, `${(total / 1024).toFixed(1)}KB`);
+  assert.ok(total <= budget * 1024, `${(total / 1024).toFixed(1)}KB / ${budget}KB`);
 });

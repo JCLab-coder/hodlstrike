@@ -17,18 +17,24 @@
 
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { buildColliders } from "../client/src/sim/collision.js";
-import { SPACE_NAME, measureSpace } from "../client/src/view/acoustics.js";
+import { SPACE_NAME, measureSpace, slapTaps } from "../client/src/view/acoustics.js";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
-import { bandDistance, measure, onsetOf, wav } from "./soundlib.mjs";
+import { readReverbTargets } from "./soundlimits.mjs";
+import { bandDistance, measure, onsetOf, reverb, wav } from "./soundlib.mjs";
 import { audioTap, picture, pull } from "./soundtap.mjs";
 import { dryPistolLength } from "./soundworld.mjs";
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SHOT_WINDOW = 0.6; // 한 발을 재는 창 (초). 그 뒤는 탄피 소리가 섞인다
 const EAR = 1.5;
 const ONLY_BLOCK = process.argv.includes("--block");
+// --client <폴더>/client: 다른 판(고치기 전 빌드)으로 재서 견준다. 맵 파일과 금은 이 저장소의 것을 쓴다
+const args = process.argv.slice(2);
+const CLIENT_DIR = resolve(args.includes("--client") ? args[args.indexOf("--client") + 1] : CLIENT);
+const LABEL = args.includes("--label") ? args[args.indexOf("--label") + 1] : "지금";
 const DOC = join(ROOT, "docs", "맵.md");
 
 // 재는 자리. 볕골은 갈래와 지점의 성격이 다른 곳마다 하나씩 (docs/맵.md 3.4, 3.5),
@@ -73,16 +79,21 @@ async function runMap(M, dir, dry) {
   // 1) 공간 고르기: 평면도의 충돌 상자로 (게임과 같은 함수)
   const plan = JSON.parse(readFileSync(join(ROOT, "maps", M.plan), "utf8"));
   const boxes = buildColliders(plan);
-  const spots = M.spots.map((s) => ({ ...s, ...measureSpace(boxes, [s.at[0], s.at[1], EAR]) }));
+  const spots = M.spots.map((s) => {
+    const sp = measureSpace(boxes, [s.at[0], s.at[1], EAR]);
+    const taps = slapTaps(sp.dists);
+    return { ...s, ...sp, nearWall: taps.length ? +taps[0].meters.toFixed(2) : null, taps: taps.map((t) => +(t.seconds * 1000).toFixed(1)) };
+  });
 
   // 2) 소리 꼬리: 실제 크롬에서 자리마다 권총 빈 방아쇠
-  const server = await startServer(M.port);
+  const server = await startServer(M.port, CLIENT_DIR);
   const browser = await launchLive();
   const errors = [];
   let gpu;
   let rec;
   let trace;
   const marks = {};
+  const shotMarks = {};
   try {
     const page = await browser.newPage({ viewport: VIEWPORT });
     await page.addInitScript({ content: `(${pointerLockStandIn})();(${audioTap})()` });
@@ -109,6 +120,12 @@ async function runMap(M, dir, dry) {
       await sleep(900);
       marks[s.id] = await H(() => (window.__harness.shoot(), performance.now()));
       await sleep(2600);
+      // 울림 숫자(docs/소리.md 3.2)는 한 발 쏘아 잰다: 기준으로 쓴 실제 바깥 녹음이 총소리와 폭발이라
+      // 같은 꼴의 소리로 재야 견줄 수 있다 (빈 방아쇠는 꼬리 길이만 잰다)
+      await H(() => window.__harness.setAmmo(12));
+      await sleep(500);
+      shotMarks[s.id] = await H(() => (window.__harness.shoot(), performance.now()));
+      await sleep(2600);
     }
     await sleep(300);
     trace = await H(() => window.__harness.audioTrace(false));
@@ -130,11 +147,29 @@ async function runMap(M, dir, dry) {
     const x = x0.subarray(on, on + Math.round(2.0 * rate));
     s.length = +measure(x, rate, "span").length.toFixed(3);
     s.tail = +(s.length - dry).toFixed(3);
-    const f = join(dir, `${M.id}_${s.id}.wav`);
+    const f = join(dir, `${LABEL}-${M.id}_${s.id}.wav`);
     writeFileSync(f, wav(x, rate));
     try {
-      picture(f, join(dir, `${M.id}_${s.id}.png`));
+      picture(f, join(dir, `${LABEL}-${M.id}_${s.id}.png`));
     } catch {} // ffmpeg 가 없으면 그림은 건너뛴다
+
+    // 공간 응답은 빈 방아쇠로 잰다 (26ms '딱' 하나라 남는 것이 거의 공간뿐이다, docs/소리.md 3.2)
+    Object.assign(s, reverb(x, rate));
+    // 한 발은 0.60초 창으로 재어 실제 바깥 가까운 총소리(0.244초)와 바로 견준다. 그 뒤로는 탄피가
+    // 바닥에 떨어지는 소리가 섞인다 (0.7~1.6초에 -30dB 쯤으로 솟아 2초 창에서는 꼬리가 1.6초로 재졌다, 2026-11-02)
+    const sf = Math.max(0, Math.round((rec.ctxOf(shotMarks[s.id]) - rec.t0) * rate));
+    const s0 = rec.x.subarray(sf, sf + Math.round(1.0 * rate));
+    const son = onsetOf(s0, rate) ?? 0;
+    const sx = s0.subarray(son, son + Math.round(SHOT_WINDOW * rate));
+    const sr = reverb(sx, rate);
+    s.shotTailS = sr.tailS;
+    s.shotOver = sr.tailOver;
+    s.shotReverbDb = sr.reverbDb;
+    const g = join(dir, `${LABEL}-${M.id}_${s.id}_한 발.wav`);
+    writeFileSync(g, wav(sx, rate));
+    try {
+      picture(g, join(dir, `${LABEL}-${M.id}_${s.id}_한 발.png`));
+    } catch {}
   }
   // 판정은 95번째 백분위로 한다 (장마다 재면 운영체제가 끼어든 장 하나가 몇 배로 튄다. 2026-11-01)
   const ms = trace.map((t) => t.spaceMs ?? 0).sort((a, b) => a - b);
@@ -143,6 +178,14 @@ async function runMap(M, dir, dry) {
 }
 
 // ------------------------------------------------------------ 바닥 재질마다 소리가 다른가 (파일로)
+
+// 소리 파일 하나를 48kHz 모노로
+function clipSamples(name) {
+  const f = join(ROOT, "assets", "sounds", `${name}.m4a`);
+  const out = spawnSync("ffmpeg", ["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+  if (!out?.length) throw new Error(`소리 파일을 읽지 못했다: ${name}`);
+  return new Float32Array(out.buffer, out.byteOffset, out.length / 4);
+}
 
 // 소리 파일 하나의 지문 (soundlib 의 measure: 길이, 무게중심, 저음 몫, 1/3 옥타브 26 대역)
 function clipMeasure(name) {
@@ -185,7 +228,7 @@ function soundChecks(minDist, add) {
 const out = makeOutDir("mapspace");
 const dir = join(out, "소리");
 mkdirSync(dir, { recursive: true });
-const dry = dryPistolLength(CLIENT);
+const dry = dryPistolLength(CLIENT_DIR);
 const M = readTargets(readFileSync(DOC, "utf8"), "공간 울림 목표");
 for (const k of ["space_tail_ratio", "space_same", "space_ms", "space_sound_dist"]) if (!M[k]) throw new Error(`docs/맵.md 의 공간 울림 목표 표에 '${k}' 줄이 없다`);
 
@@ -208,9 +251,10 @@ const by = runs.find((r) => r.map === "byeotgol");
 if (by) {
   const open = by.spots.find((s) => s.want === "open");
   const roof = by.spots.find((s) => s.want === "roof");
-  const ratio = open.tail / Math.max(0.001, roof.tail);
-  add(`볕골: 넓은 큰길의 꼬리가 지붕 덮인 시장 골목의 ${M.space_tail_ratio.min}배 넘게 길다`, ratio >= M.space_tail_ratio.min,
-    `${ratio.toFixed(2)}배 (${open.tail}초 / ${roof.tail}초)`);
+  // 2026-11-02 에 뒤집혔다: 긴 꼬리는 지붕 덮인 곳에만 둔다 (docs/맵.md 의 까닭)
+  const ratio = roof.tail / Math.max(0.001, open.tail);
+  add(`볕골: 지붕 덮인 시장 골목의 꼬리가 넓은 큰길의 ${M.space_tail_ratio.min}배 넘게 길다`, ratio >= M.space_tail_ratio.min,
+    `${ratio.toFixed(2)}배 (${roof.tail}초 / ${open.tail}초)`);
   // 같은 공간이면 시험장에서와 같게 들린다 (맵이 바뀌어도 공간의 소리는 그대로다)
   const block = runs.find((r) => r.map === "block");
   if (block) {
@@ -227,14 +271,40 @@ if (by) {
 
 soundChecks(M.space_sound_dist.min, add);
 
+// 울림 (docs/소리.md 3.2): 빈 방아쇠로 공간 응답을, 한 발로 실제 바깥 녹음과 견줄 꼬리를 잰다
+const R = readReverbTargets();
+// 견줄 바탕: 빈 방아쇠 소리 파일 홀로의 값 (공간이 더한 몫만 보려고)
+const BASE = reverb(clipSamples("dry_pistol"), 48000);
+for (const r of runs) {
+  const open = r.spots.filter((s) => s.want === "open");
+  const roof = r.spots.filter((s) => s.want === "roof");
+  const longShot = open.filter((s) => s.shotTailS === null || s.shotTailS >= R.openShotTail || s.shotOver);
+  add(`${r.id} 트인 곳: 한 발의 꼬리가 ${R.openShotTail}초 아래이고 ${R.shotWindow}초 창 끝에 남지 않는다 (${open.length} 자리)`,
+    open.length > 0 && !longShot.length, open.map((s) => `${s.id} ${s.shotTailS ?? "-"}초${s.shotOver ? " (창 끝에 남았다)" : ""}`).join(", "));
+  const longDry = open.filter((s) => s.tailS === null || s.tailS >= R.openTail);
+  add(`${r.id} 트인 곳: 빈 방아쇠의 울림 시간 ${R.openTail}초 아래`, open.length > 0 && !longDry.length, open.map((s) => `${s.id} ${s.tailS ?? "-"}초`).join(", "));
+  const wetOpen = open.filter((s) => s.reverbDb >= R.openReverbDb);
+  add(`${r.id} 트인 곳: 빈 방아쇠의 직접음 대비 울림 ${R.openReverbDb}dB 아래`, open.length > 0 && !wetOpen.length, open.map((s) => `${s.id} ${s.reverbDb}dB`).join(", "));
+  const quiet = open.filter((s) => s.earlyDb - BASE.earlyDb < R.openEarly);
+  add(`${r.id} 트인 곳: 이른 되울림이 소리 파일 홀로보다 ${R.openEarly}dB 이상 크다 (담에서 되튄다)`, open.length > 0 && !quiet.length,
+    open.map((s) => `${s.id} +${(s.earlyDb - BASE.earlyDb).toFixed(2)}dB (담 ${s.nearWall ?? "-"}m, 되튐 ${s.taps.join("/")}ms)`).join(", "));
+  if (!roof.length) continue;
+  const rt = roof.filter((s) => s.tailS === null || s.tailS < R.roofTailLo || s.tailS > R.roofTailHi);
+  add(`${r.id} 지붕 덮인 곳: 빈 방아쇠의 울림 시간 ${R.roofTailLo}~${R.roofTailHi}초 (${roof.length} 자리)`, !rt.length, roof.map((s) => `${s.id} ${s.tailS ?? "-"}초`).join(", "));
+  const ratio = Math.min(...roof.map((s) => s.tailS ?? 0)) / Math.max(...open.map((s) => s.tailS ?? 1e-9));
+  add(`${r.id}: 지붕 덮인 곳의 울림 시간이 트인 곳의 ${R.roofTailRatio}배 이상`, ratio >= R.roofTailRatio, `${ratio.toFixed(2)}배 (지붕 ${roof.map((s) => s.tailS).join(", ")}초, 트임 ${open.map((s) => s.tailS).join(", ")}초)`);
+  const diff = Math.min(...roof.map((s) => s.reverbDb)) - Math.max(...open.map((s) => s.reverbDb));
+  add(`${r.id}: 지붕 덮인 곳이 트인 곳보다 ${R.roofOverOpen}dB 넘게 울린다`, diff >= R.roofOverOpen, `${diff.toFixed(2)}dB (지붕 ${roof.map((s) => s.reverbDb).join(", ")}dB, 트임 ${open.map((s) => s.reverbDb).join(", ")}dB)`);
+}
+
 for (const r of runs) {
   console.log(`\n${r.id} 공간 울림 (${r.gpu}, 빠진 토막 ${r.gaps})\n`);
-  console.log(table(["자리", "고른 공간", "덮인 몫", "폭 (m)", "꼬리 (초)"],
-    r.spots.map((s) => [s.id, SPACE_NAME[s.space], String(s.cover), s.width.toFixed(1), s.tail.toFixed(3)])));
+  console.log(table(["자리", "고른 공간", "덮인 몫", "폭 (m)", "꼬리 (초)", "빈 방아쇠 울림", "직접음 대비", "이른 되울림 (파일보다)", "첫 되튐", "한 발 꼬리"],
+    r.spots.map((s) => [s.id, SPACE_NAME[s.space], String(s.cover), s.width.toFixed(1), s.tail.toFixed(3), `${s.tailS ?? "-"}초`, `${s.reverbDb}dB`, `+${(s.earlyDb - BASE.earlyDb).toFixed(2)}dB`, `${s.slapMs ?? "없다"}ms`, `${s.shotTailS ?? "-"}초${s.shotOver ? "+" : ""}`])));
 }
 console.log();
 console.log(table(["확인", "결과", "값"], checks.map((c) => [c.label, c.ok ? "○" : "×", c.got])));
-writeFileSync(join(out, "결과.json"), JSON.stringify({ dry, runs, checks }, null, 1));
+writeFileSync(join(out, `${LABEL}-결과.json`), JSON.stringify({ label: LABEL, client: CLIENT_DIR, dry, runs, checks }, null, 1));
 console.log(`\n녹음과 그림: ${dir}`);
 const failed = checks.filter((c) => !c.ok).length;
 console.log(failed ? `\n실패 ${failed}\n` : "\n모두 통과\n");

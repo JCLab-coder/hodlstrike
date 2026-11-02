@@ -20,7 +20,8 @@ import { buildColliders, rayBoxes } from "../client/src/sim/collision.js";
 import { rayBox } from "../client/src/sim/raycast.js";
 import { build, serveStatic } from "./playlive.mjs";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
-import { lineShare, measure, onsetOf, similarity, differ, wav } from "./soundlib.mjs";
+import { readBudget, readShotTargets } from "./soundlimits.mjs";
+import { lineShare, measure, onsetOf, reverb, sections, similarity, differ, wav } from "./soundlib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -65,7 +66,9 @@ export function audioTap(opts = {}) {
   }
   registerProcessor("hodl-tap", Tap);`;
   AudioNode.prototype.connect = function (dest, ...rest) {
-    if (tap.dry && this instanceof ConvolverNode) return dest; // 공간 꼬리를 잇지 않는다
+    // 공간 울림을 잇지 않는다: 길게 우는 꼬리(ConvolverNode)와 담에서 되튀는 소리(DelayNode. 게임은 되튐에만 쓴다).
+    // 되튐을 끊지 않던 처음 판은 '무기 자체의 소리' 를 견주는 이 검사에서 소총과 권총의 무게중심을 1.5~1.8배로 벌렸다 (2026-11-02)
+    if (tap.dry && (this instanceof ConvolverNode || this instanceof DelayNode)) return dest;
     if (!(dest instanceof AudioDestinationNode)) return connect.call(this, dest, ...rest);
     const ctx = dest.context;
     let bus = buses.get(ctx);
@@ -371,7 +374,7 @@ export function readSoundTargets() {
     variantCentroid: num("같은 총 변주끼리 무게중심"),
     clips: num("클리핑"),
     latency: num("내 총소리 늦음"),
-    budgetKB: num("소리 파일 전체"),
+    budgetKB: readBudget().budgetKB, // 예산만 docs/소리.md 3.4 에 있다 (3장에서 올렸다)
     leadMs: num("풀었을 때 앞 무음"),
     lineShare: num("줄 음 몫") / 100,
   };
@@ -384,6 +387,81 @@ export const PAIRS = {
   장전: [["소총 장전", "권총 장전"], ["소총 장전", "저격총 장전"], ["권총 장전", "저격총 장전"]],
   칼: [["칼 휘두르기", "칼 찌르기"]],
 };
+
+// 멀리서 들리는 소리 검사 (docs/소리.md 3.3): 가까이 녹음한 소리와 멀리 녹음한 소리를 파일로 견준다.
+// clips 는 이름마다의 변주들이고, 숫자는 그 가운데값으로 본다
+function farChecks(clips, S, add) {
+  const mid = (v) => (v.length ? [...v].sort((a, b) => a - b)[Math.floor((v.length - 1) / 2)] : null);
+  const of = (name, key) => {
+    const set = clips[name];
+    return set?.length ? mid(set.map((c) => c[key])) : null;
+  };
+  const weapons = [["소총", "rifle"], ["권총", "pistol"], ["저격총", "sniper"]];
+  // 권총은 애초에 200Hz 아래가 거의 없다 (진짜 녹음도 멀리서 오히려 늘었다, docs/소리.md 3.3)
+  const lowWeapons = weapons.filter(([, id]) => id !== "pistol");
+  const got = [];
+  let ok = true;
+  for (const [w, id] of lowWeapons) {
+    const near = of(`shot_${id}`, "lowShare");
+    const far = of(`shotfar_${id}`, "lowShare");
+    if (near === null || far === null) {
+      ok = false;
+      got.push(`${w} 파일 없음`);
+      continue;
+    }
+    if (far > near * S.farLowRatio) ok = false;
+    got.push(`${w} ${(near * 100).toFixed(1)}% → ${(far * 100).toFixed(1)}% (${(far / Math.max(near, 1e-9)).toFixed(2)}배)`);
+  }
+  add(`30m 밖 총소리의 낮은 쪽 몫이 내 총소리의 ${S.farLowRatio}배 아래 (소총과 저격총)`, ok, got.join(", "));
+  const rifleLow = of("shot_rifle", "lowShare");
+  add(`내 소총 소리의 낮은 쪽 몫 ${S.nearLow * 100}% 이상`, rifleLow !== null && rifleLow >= S.nearLow, `${((rifleLow ?? 0) * 100).toFixed(1)}%`);
+  const slaps = [];
+  let slapOk = true;
+  for (const [w, id] of weapons) {
+    const set = clips[`shotfar_${id}`] ?? [];
+    for (const c of set) {
+      slaps.push(`${w} ${c.slapMs ?? "없다"}ms`);
+      if (c.slapMs === null || c.slapMs < S.farSlapLo || c.slapMs > S.farSlapHi) slapOk = false;
+    }
+  }
+  add(`30m 밖 총소리의 첫 되튐이 ${S.farSlapLo}~${S.farSlapHi}ms 안에 있다 (${slaps.length}개)`, slaps.length >= 6 && slapOk, slaps.join(", "));
+  const tails = [];
+  let tailOk = true;
+  for (const [w, id] of weapons) {
+    const near = of(`shot_${id}`, "tailS");
+    const far = of(`shotfar_${id}`, "tailS");
+    if (near === null || far === null) {
+      tailOk = false;
+      tails.push(`${w} 파일 없음`);
+      continue;
+    }
+    if (far < near * S.farTail) tailOk = false;
+    tails.push(`${w} ${near}초 → ${far}초 (${(far / Math.max(near, 1e-9)).toFixed(2)}배)`);
+  }
+  add(`30m 밖 총소리의 울림 시간이 내 총소리의 ${S.farTail}배 이상`, tailOk, tails.join(", "));
+  // 먼 소리끼리도 무기마다 다르다
+  const pairs = [["소총", "rifle", "권총", "pistol"], ["소총", "rifle", "저격총", "sniper"], ["권총", "pistol", "저격총", "sniper"]];
+  const dists = [];
+  let distOk = true;
+  for (const [an, ai, bn, bi] of pairs) {
+    const A = clips[`shotfar_${ai}`]?.[0];
+    const B = clips[`shotfar_${bi}`]?.[0];
+    if (!A || !B) {
+      distOk = false;
+      dists.push(`${an}, ${bn} 파일 없음`);
+      continue;
+    }
+    const d = differ(A, B, S.farDist);
+    if (!d.ok) distOk = false;
+    dists.push(`${an}, ${bn} ${d.dist}dB (${d.many}/3)`);
+  }
+  add(`먼 총소리끼리 대역 지문 거리 ${S.farDist}dB 이상, 길이와 무게중심과 저음 몫 가운데 둘 이상 다르다`, distOk, dists.join(", "));
+  // 폭발
+  const bn = of("grenade_frag", "lowShare");
+  const bf = of("grenade_fragfar", "lowShare");
+  add(`가까운 폭발의 낮은 쪽 몫 ${S.burstLow * 100}% 이상`, bn !== null && bn >= S.burstLow, `${((bn ?? 0) * 100).toFixed(1)}%`);
+  add(`먼 폭발의 낮은 쪽 몫이 가까운 것의 ${S.burstFarRatio}배 아래`, bn !== null && bf !== null && bf <= bn * S.burstFarRatio, `${((bn ?? 0) * 100).toFixed(1)}% → ${((bf ?? 0) * 100).toFixed(1)}% (${(bf / Math.max(bn, 1e-9)).toFixed(2)}배)`);
+}
 
 export function judge(r, T) {
   const checks = [];
@@ -460,6 +538,8 @@ export function judge(r, T) {
     const top = set.reduce((a, b) => (b.lineShare > a.lineShare ? b : a), { lineShare: 0, file: "-" });
     add(`${label} 줄 음 몫 ${T.lineShare * 100}% 아래 (${set.length}개)`, set.length > 0 && !over.length, over.length ? `${over.length}개: ${over.map((f) => `${base(f)} ${(f.lineShare * 100).toFixed(1)}% (${f.lines.join(", ")}Hz)`).join(", ")}` : `가장 큰 ${(top.lineShare * 100).toFixed(1)}% (${base(top)})`);
   }
+  // 멀리서 들리는 총소리와 폭발 (docs/소리.md 3.3). 같은 총을 멀리에서 녹음한 소리를 그대로 쓰므로 파일로 잰다
+  if (r.clips) farChecks(r.clips, readShotTargets(), add);
   add(`소리 파일 전체 ${T.budgetKB}KB 안`, r.files.totalKB <= T.budgetKB, `${r.files.totalKB}KB (${r.files.list.length}개)`);
   if (r.files.list.length) {
     const lead = r.files.list.reduce((a, b) => (b.leadMs > a.leadMs ? b : a));
@@ -522,20 +602,22 @@ export async function record(clientDir, label, out) {
     // 크롬이 알려 주는 출력 장치 지연 (화면 없는 크롬의 가짜 출력 장치는 24ms). 늦음은 이것을 뺀, 소리가 브라우저를 떠나기까지
     const latencyInfo = await page.evaluate(() => ({ base: window.__tap.ctx.baseLatency, output: window.__tap.ctx.outputLatency }));
     const files = await filesOf(page, dist);
-    // 소리 파일의 총소리 변주마다 잰다 (ffmpeg 로 풀어 soundlib 로, 녹음과 같은 셈)
+    // 배포 빌드의 소리 파일마다 잰다 (ffmpeg 로 풀어 soundlib 로, 녹음과 같은 셈). 파일 하나를 한 번만 풀고
+    // 줄 음 몫, 지문, 울림, 토막 몫을 함께 잰다. clips 는 이름(변주 번호를 뗀 것)마다 모은 것이다
     const variants = {};
+    const clips = {};
     for (const f of files.list) {
       const pcm = spawnSync("ffmpeg", ["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
-      const ls = lineShare(new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4), 48000);
+      const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
+      const ls = lineShare(x, 48000);
       f.lineShare = ls.share;
       f.lines = ls.lines;
-    }
-    for (const f of files.list) {
-      const m = /shot_(\w+?)_(\d+)-/.exec(f.file);
-      if (!m) continue;
-      const out = spawnSync("ffmpeg", ["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", String(48000), "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
-      const x = new Float32Array(out.buffer, out.byteOffset, out.length / 4);
-      (variants[m[1]] ??= []).push({ k: +m[2], file: f.file, ...measure(x, 48000, "shot") });
+      const base = f.file.split("/").at(-1).replace(/-[\w-]+\.\w+$/, "");
+      const name = base.replace(/_\d+$/, "");
+      const one = { file: f.file, ...measure(x, 48000, "shot"), ...reverb(x, 48000), ...sections(x, 48000) };
+      (clips[name] ??= []).push(one);
+      const m = /^shot_(\w+?)_(\d+)$/.exec(base);
+      if (m) (variants[m[1]] ??= []).push({ k: +m[2], ...one });
     }
     const dir = join(out, `${label}-소리`);
     mkdirSync(dir, { recursive: true });
@@ -560,7 +642,7 @@ export async function record(clientDir, label, out) {
       const B = seg(b);
       if (A && B) similar[`${a}|${b}`] = similarity(rec.x.subarray(A.onset), rec.x.subarray(B.onset), rec.rate);
     }
-    return { label, gpu, rate: rec.rate, gaps: rec.gaps, gapAt: rec.gapAt, slope: rec.slope, latencyInfo, files, variants, similar, info, errors, segs: segs.map(({ from, to, onset, ...r }) => r), dir };
+    return { label, gpu, rate: rec.rate, gaps: rec.gaps, gapAt: rec.gapAt, slope: rec.slope, latencyInfo, files, variants, clips, similar, info, errors, segs: segs.map(({ from, to, onset, ...r }) => r), dir };
   } finally {
     await browser.close();
     stat.stop();

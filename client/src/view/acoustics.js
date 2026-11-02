@@ -105,3 +105,32 @@ export function stepMixer(mx, space, now) {
   for (const s of SPACES) mx.mix[s] = mx.from[s] * (1 - k) + (s === space ? 1 : 0) * k;
   return mx.mix;
 }
+
+// ------------------------------------------------------------ 소리에 쓰는 셈 (audio.js 가 쓴다, 순수 함수라 시험한다)
+
+export const SLAP = {
+  taps: 4, // 가까운 담 넷
+  minM: 1.5, // 이보다 가까운 담은 세지 않는다 (제 몸에 붙은 벽)
+  maxM: 24, // 이보다 먼 담의 되튐은 들리지 않는다
+  gain: 3.6, // 되튐 크기 (아래 ref 와 거리로 나눈다). mapspace.mjs 로 재서 정했다: 되튐이 들리고 트인 곳의 울림 몫은 금 안
+  ref: 6, // 크기 = gain × ref / (ref + 2d)
+  lowpass: 3200, // 담에 먹히는 고음
+  glide: 0.2, // 걸으며 거리가 바뀔 때 이 시간으로 옮긴다 (끊기지 않게)
+};
+// 담에서 되튀는 소리 넷: 둘레 담까지 거리(measureSpace 의 dists) 가운데 가까운 것부터. 늦음은 소리가 담까지 갔다 오는 2d/340 초,
+// 크기는 1/(ref + 2d) 로 멀수록 작다. 거리가 금 밖이면 그 자리는 비운다
+export const SOUND_SPEED = 340;
+export function slapTaps(dists, opt = SLAP) {
+  const near = dists.filter((d) => d >= opt.minM && d <= opt.maxM).sort((a, b) => a - b).slice(0, opt.taps);
+  return near.map((d) => ({ meters: d, seconds: (2 * d) / SOUND_SPEED, gain: (opt.gain * opt.ref) / (opt.ref + 2 * d) / opt.taps }));
+}
+
+// 멀리서 들리는 남의 총소리와 폭발: 가까이 녹음한 소리와 멀리 녹음한 소리를 거리로 섞는 몫 (audio.js, docs/소리.md 2.3).
+// nearM 안은 가까운 것만(0), farM 밖은 먼 것만(1), 사이는 곧게. 크기는 힘이 더해지도록 audio.js 에서 제곱근으로 쓴다.
+// 거리를 흉내 내지 않고 같은 총을 멀리에서 녹음한 소리를 그대로 쓴다: 낮은 쪽이 사라지고 담에서 돌아오는 꼬리가 붙는 것이
+// 진짜 녹음에 들어 있다 (2026-11-02)
+export const FAR = { nearM: 8, farM: 25 };
+export function farMix(dist) {
+  return Math.min(1, Math.max(0, (dist - FAR.nearM) / (FAR.farM - FAR.nearM)));
+}
+

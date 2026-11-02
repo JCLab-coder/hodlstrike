@@ -16,7 +16,7 @@ import { join, resolve } from "node:path";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { audioTap, picture, pull, readSoundTargets } from "./soundtap.mjs";
 import { YARD } from "./spots.mjs";
-import { bandFrames, differ, highDb, measure, onsetOf, powerSpectrum, ringing, riseMs, rmsDb, wav } from "./soundlib.mjs";
+import { bandFrames, burstRiseMs, differ, highDb, measure, onsetOf, powerSpectrum, ringing, rmsDb, wav } from "./soundlib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -239,7 +239,7 @@ function analyse(rec, run, dir) {
     const meas = measure(y, R, "span");
     const ring = ringing(y, R);
     pics.push([picture(save(name, y), join(dir, `${name.replace(/[\s()]/g, "_")}.png`)), `${name}: ${meas.length}s, ${meas.centroid}Hz, 저음 ${(meas.lowShare * 100).toFixed(0)}%, 최고 ${meas.peakDb}dBFS`]);
-    return { ...meas, bands: undefined, shock: +shock.toFixed(2), debris, ring, rise: riseMs(y, R), onsetMs: onset(name, 1, 0.05)?.ms ?? null };
+    return { ...meas, bands: undefined, shock: +shock.toFixed(2), debris, ring, rise: burstRiseMs(y, R), onsetMs: onset(name, 1, 0.05)?.ms ?? null };
   };
   m.frag5 = blast("폭발 5m", 4);
   m.flash5 = blast("섬광 5m", 4);
@@ -418,6 +418,14 @@ export function readWorldTargets() {
     if (!row) throw new Error(`기획서 폭발과 공간 표에 '${name}' 줄이 없다`);
     return [...row.split("|")[2].matchAll(/(\d+(?:\.\d+)?)/g)].map((m) => Number(m[1]));
   };
+  // 꼬리 금은 한쪽만 막는다 ('0.15초 아래' 또는 '0.40초 이상'). 울림을 둘로 나눈 뒤 트인 곳의 꼬리는 0 에 가까워
+  // ±% 로 가둘 값이 아니다 (docs/소리.md 3.2)
+  const bound = (name) => {
+    const row = rows.find((l) => l.split("|")[1].trim() === name);
+    if (!row) throw new Error(`기획서 폭발과 공간 표에 '${name}' 줄이 없다`);
+    const cell = row.split("|")[2];
+    return { sec: Number(cell.match(/(\d+(?:\.\d+)?)/)[1]), over: cell.includes("이상") };
+  };
   const fm = nums("폭발 먹먹함"); // 터진 뒤 0.5, 1.0, 1.5초 권총이 10dB 넘게 작고, 2.6초 뒤는 3dB 안
   return {
     shock: nums("폭발 충격")[0],
@@ -434,7 +442,7 @@ export function readWorldTargets() {
     hiss: nums("연막 쉬익")[4],
     smallBlast: nums("작은 스피커로 먼 폭발").at(-1),
     smallEnemy: nums("작은 스피커로 15m 군인").at(-1),
-    tails: { alley: nums("골목 꼬리"), open: nums("트임 꼬리"), roof: nums("지붕 아래 꼬리") },
+    tails: { alley: bound("골목 꼬리"), open: bound("트임 꼬리"), roof: bound("지붕 아래 꼬리") },
     mix: nums("공간 섞기"),
     spaceMs: nums("공간 재기")[0],
     delay: { speed: nums("남이 낸 소리 늦음")[0], tol: nums("남이 낸 소리 늦음")[1] },
@@ -453,8 +461,12 @@ export function judgeWorld(r, T, S, dryLength) {
   const checks = [];
   const add = (label, ok, got) => checks.push({ label, ok: !!ok, got: String(got) });
   add("콘솔 오류 없음", r.errors.length === 0, r.errors.join(" / ") || 0);
-  const lost = (r.gapAt ?? []).filter((g) => g.s > 1);
-  add("녹음에 빠진 토막이 없다", lost.length === 0, lost.length ? JSON.stringify(lost) : 0);
+  // 소리 그래프가 막 켜질 때(1초 앞)와 녹음이 멈추는 끝 0.3초는 세지 않는다 (soundtap.mjs, soundstep.mjs, soundscene.mjs 와 같은 까닭:
+  // 끝에는 뒤에 볼 토막이 없어 끊김을 가릴 수 없다. 2026-11-02 에 67.92초 녹음의 67.917초에서 128 표본이 겹쳐 잡혔고,
+  // 재는 일은 모두 64.5초에 끝나 있었다)
+  const end = r.seconds ? r.seconds - 0.3 : Infinity;
+  const lost = (r.gapAt ?? []).filter((g) => g.s > 1 && g.s < end);
+  add("녹음에 빠진 토막이 없다 (켜고 1초 뒤부터 끝 0.3초 앞까지)", lost.length === 0, lost.length ? JSON.stringify(lost) : `0 (그 밖 ${(r.gapAt ?? []).length})`);
   const f = m.frag5;
   add(`폭발 5m: 30~60Hz 충격 ${T.shock}초 넘게`, f.shock > T.shock, `${f.shock}초`);
   add(`폭발 5m: 파편 낱소리 ${T.debris}개 넘게`, f.debris > T.debris, `${f.debris}개`);
@@ -493,11 +505,11 @@ export function judgeWorld(r, T, S, dryLength) {
     const d = differ(h[a], h[b], S.dist, S.ratio);
     add(`${name[a]}, ${name[b]} 가 서로 다르다 (지문 거리 ${S.dist}dB 이상, 셋 가운데 둘 이상 ${S.ratio}배 넘게)`, d.ok, `거리 ${d.dist}dB, 길이 ${d.parts.length}배, 무게중심 ${d.parts.centroid}배, 저음 몫 ${d.parts.lowShare}배`);
   }
-  for (const [name, [want, pct]] of Object.entries(T.tails)) {
+  for (const [name, b] of Object.entries(T.tails)) {
     const tail = +(m.spaces[name].length - dryLength).toFixed(3);
     const space = m.spaceAt?.[name] ?? null;
     add(`${SPACE_NAMES[name]} (${SPOTS[name].join(", ")}): 공간을 '${SPACE_NAMES[name]}' 로 고른다`, space === name, space ? SPACE_NAMES[space] ?? space : "없음");
-    add(`${SPACE_NAMES[name]}: 꼬리 ${want}초 ±${pct}%`, Math.abs(tail - want) <= (want * pct) / 100, `${tail}초 (빈 방아쇠 ${m.spaces[name].length}초 - 파일 ${dryLength}초)`);
+    add(`${SPACE_NAMES[name]}: 꼬리 ${b.sec}초 ${b.over ? "이상" : "아래"}`, b.over ? tail >= b.sec : tail < b.sec, `${tail}초 (빈 방아쇠 ${m.spaces[name].length}초 - 파일 ${dryLength}초)`);
   }
   const mx = m.trace.mixTimes ?? [];
   add(`공간 섞기 ${T.mix[0]}초 ±${T.mix[1]}초`, mx.length >= 2 && mx.every((t) => Math.abs(t - T.mix[0]) <= T.mix[1]), mx.length ? `${mx.join(", ")}초` : "섞기 없음");
@@ -567,7 +579,7 @@ export async function recordWorld(clientDir, label, out) {
     const { sheet } = await import("./playlive.mjs");
     await sheet(browser, pics.map((p) => p[0]), pics.map((p) => `${label} ${p[1]}`), join(out, `${label}-소리모음.png`), 3, 600);
     void stereo;
-    return { label, gpu, errors, gaps: rec.gaps, gapAt: rec.gapAt, outputMs: rec.outputMs, marks: run.marks, bounceTicks: run.bounceTicks, probeShots: run.probeShots, m };
+    return { label, gpu, errors, gaps: rec.gaps, gapAt: rec.gapAt, seconds: +(rec.xl.length / rec.rate).toFixed(3), outputMs: rec.outputMs, marks: run.marks, bounceTicks: run.bounceTicks, probeShots: run.probeShots, m };
   } finally {
     await browser.close();
     server.stop();
