@@ -192,13 +192,22 @@ function analyse(rec, run, dir) {
   };
   const m = {};
   const pics = [];
-  // 권총으로 잰 먹먹함: 권총이 더한 3kHz 위 힘 = 쏜 뒤 60ms 의 힘 - 쏘기 바로 앞 60ms 의 힘 (먹먹함을 거치지 않는 폭발이나
-  // 섬광의 꼬리가 남아 있어도 권총 몫만). 시작은 앞 50ms 보다 4배 큰 곳, 못 찾으면(폭발에 묻힘) 당긴 뒤 35ms
+  // 권총으로 잰 먹먹함: 권총이 더한 3kHz 위 힘 = 총소리 창(앞머리보다 15ms 앞에서 열어 120ms)의 힘 - 그 바로 앞 창의
+  // 힘 (먹먹함을 거치지 않는 폭발이나 섬광의 꼬리가 남아 있어도 권총 몫만). 시작은 앞 50ms 보다 4배 큰 곳, 못 찾으면
+  // (폭발에 묻힘) 당긴 뒤 35ms.
+  // 창을 앞머리보다 앞에서 열고 길게 두는 까닭: 힘을 재는 창(1024점, 무게가 가운데에서 1 이고 양 끝에서 0)을 총소리
+  // 앞머리에 딱 맞춰 열면 가장 센 앞머리가 무게 0 쪽에서 깎여 들어간다. 2026-11-02 에 같은 한 발을 창 시작만 5ms 씩
+  // 옮겨 재니 28.2dB(앞머리에 맞춰 열기)에서 34.2dB(앞머리보다 앞에서 열기)까지 6dB 가 움직였다. 그래서 폭발 꼬리가
+  // 남은 2.6초 자리에서는 꼬리가 시작 찾기를 25ms 일찍 걸어 앞머리가 창 가운데로 들어오고, 참조(조용한 데서 쏘아
+  // 앞머리에 딱 맞은 셋)보다 3.9dB 크게 읽혔다 (금 3dB). 앞 15ms 를 두고 120ms 로 재면 시작이 25ms 흔들려도 값이
+  // 같다 (저장된 녹음으로 다시 재니 참조 셋 34.3, 33.0, 33.2 에 2.6초 33.9dB, 곧 +0.4dB)
+  const MUFFLE_LEAD = 0.015; // 앞머리 앞에 두는 여유
+  const MUFFLE_WIN = 0.12; // 재는 창 (총소리 한 발이 다 든다)
   const pistolHigh = (name) => {
     const s = at(marks[name]);
-    const o = onset(name, 0.15, 0.0)?.at ?? s + Math.round(0.035 * R);
-    const p = (from) => 10 ** (highDb(rec.x.subarray(from), R, 3000, 0.06) / 10);
-    const shot = p(o) - p(s - Math.round(0.07 * R));
+    const o = (onset(name, 0.15, 0.0)?.at ?? s + Math.round(0.035 * R)) - Math.round(MUFFLE_LEAD * R);
+    const p = (from) => 10 ** (highDb(rec.x.subarray(from), R, 3000, MUFFLE_WIN) / 10);
+    const shot = p(o) - p(o - Math.round((MUFFLE_WIN + 0.01) * R));
     return 10 * Math.log10(Math.max(shot, 1e-12));
   };
   const refs = [1, 2, 3].map((k) => pistolHigh(`권총 참조 ${k}`)).filter((v) => v !== null);

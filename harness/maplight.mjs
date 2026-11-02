@@ -20,14 +20,25 @@ const DOC = join(ROOT, "docs", "맵.md");
 
 const T = readTargets(readFileSync(DOC, "utf8"), "빛 굽기 목표");
 
+// 실내 칸 (배치의 'o') 을 사각형으로. 실내를 향한 담 면의 밝기를 따로 재는 데 쓴다 (docs/맵.md 3.9, 3.15)
+const plan = JSON.parse(readFileSync(join(ROOT, "maps", "byeotgol.json"), "utf8"));
+const indoorRects = [];
+if (plan.layout) {
+  const S = plan.module;
+  const H = plan.size[1];
+  plan.layout.forEach((line, r) => [...line].forEach((ch, c) => {
+    if (ch === "o") indoorRects.push([c * S, H - (r + 1) * S, (c + 1) * S, H - r * S]);
+  }));
+}
+
 const out = makeOutDir("maplight");
 const { page, gpu, hasLight, shoot, close } = await openMap(GLB, 5184);
 const chan = hasLight ? await page.evaluate(() => window.__lightChannel) : 0;
-let m = hasLight ? await page.evaluate(([s, c]) => window.__measure(s, c), [SUN, chan]) : null;
+let m = hasLight ? await page.evaluate(([s, c, rr]) => window.__measure(s, c, rr), [SUN, chan, indoorRects]) : null;
 if (!hasLight) {
   // 라이트맵을 끈 판: 어디나 같은 밝기인 1픽셀 라이트맵으로 같은 검사를 돌린다
   await page.evaluate(() => window.__flat());
-  m = await page.evaluate((s) => window.__measure(s, 0), SUN);
+  m = await page.evaluate(([s, rr]) => window.__measure(s, 0, rr), [SUN, indoorRects]);
 } else {
   console.log(`라이트맵이 쓰는 UV: ${chan}번 (glb 가 적어 둔 값). 잰 이음 ${m.seams}개`);
 }
@@ -50,6 +61,8 @@ console.log(`빛 굽기 검사: ${relative(ROOT, GLB)} (${gpu}), 라이트맵 ${
 check("해를 받는 담 / 그늘진 담 밝기", m ? m.lit / m.dark : NaN, T.light_contrast, "배");
 check("이웃한 같은 평면 두 면이 라이트맵에서 끊긴 몫", m ? m.seam : NaN, T.light_seam, "%", 1);
 check("담 아래 / 담 가운데 밝기", m ? m.low / m.mid : NaN, T.light_corner, "배");
+check("실내 담 / 바깥 그늘진 담 밝기", m ? m.indoor / m.dark : NaN, T.light_indoor, "배");
+if (m) rows.at(-1)[1] += ` (실내 면 ${m.indoorFaces}개)`;
 check("라이트맵 한 텍셀", m ? m.texelCm : NaN, T.light_texel, "cm", 1);
 console.log(table(["잰 것", "값", "목표 (docs/맵.md 3.9)", "결과"], rows));
 console.log(`\n그림: ${out} (켠_*.png, 끈_*.png)`);

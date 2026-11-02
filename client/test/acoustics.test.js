@@ -30,7 +30,7 @@ test("맵에 공간을 적지 않는다: 같은 자리도 상자가 바뀌면 �
 
 test("공간이 바뀌면 mixSeconds 동안 곧게 섞고, 섞는 도중에 또 바뀌면 그 몫에서 다시 섞는다", () => {
   const mx = createMixer("open");
-  assert.deepEqual(stepMixer(mx, "open", 0), { alley: 0, open: 1, roof: 0 });
+  assert.deepEqual(stepMixer(mx, "open", 0), { alley: 0, open: 1, roof: 0, indoor: 0 });
   stepMixer(mx, "alley", 1);
   const half = stepMixer(mx, "alley", 1 + SPACE.mixSeconds / 2);
   assert.ok(Math.abs(half.alley - 0.5) < 1e-9 && Math.abs(half.open - 0.5) < 1e-9);

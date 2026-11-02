@@ -43,12 +43,12 @@ const TRI_BUDGET = num(mapRow[2]);
 const [W, H] = plan.size;
 const S = plan.module;
 const inRect = (x, y, [x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1;
-const inBlock = (x, y) => {
-  if (x < 0 || y < 0 || x > W || y > H) return true;
-  return plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] !== ".";
-};
+// 배치의 글자 ('#' 덩어리, '.' 바깥 길, 'o' 1층 실내. 맵 밖은 덩어리, docs/맵.md 3.15)
+const charAt = (x, y) => (x < 0 || y < 0 || x > W || y > H ? "#" : plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] ?? "#");
+const inBlock = (x, y) => charAt(x, y) !== ".";
 const rowsAt = (x, y) => plan.heights?.find((h) => inRect(x, y, h.rect))?.rows ?? plan.wallRows ?? 2;
-const isLandmark = (x, y) => (plan.landmarks ?? []).some((lm) => inRect(x, y, lm.rect));
+// 담을 돌로 세울 자리 ("stone": false 인 이름표는 회벽이다, blender/build_byeotgol.py 와 같은 규칙)
+const isLandmark = (x, y) => (plan.landmarks ?? []).some((lm) => inRect(x, y, lm.rect) && (lm.stone ?? true));
 
 const need = {};
 const add = (id, n, why) => {
@@ -71,7 +71,8 @@ for (const w of plan.walls) {
     const cy = ay + dy * (S * i + S / 2);
     // 담 양쪽 반 칸 안쪽 가운데: 덩어리 쪽을 찾는다
     const sides = [[cx - dy * 0.5, cy + dx * 0.5], [cx + dy * 0.5, cy - dx * 0.5]];
-    const [bxk, byk] = sides.find(([x, y]) => inBlock(x, y)) ?? sides[0];
+    // 담 높이는 덩어리 쪽에서 읽는다 (덩어리가 없으면 실내 쪽). 충돌, 세우기, 세우기 검사와 같은 규칙
+    const [bxk, byk] = sides.find(([x, y]) => charAt(x, y) === "#") ?? sides.find(([x, y]) => charAt(x, y) === "o") ?? sides[0];
     const rows = rowsAt(bxk, byk);
     top = Math.max(top, rows);
     add(isLandmark(bxk, byk) ? "wall_stone" : "wall", rows, "담 칸 x 줄 수");
@@ -82,11 +83,11 @@ for (const w of plan.walls) {
 for (const rows of corners.values()) add("corner", rows, "담이 꺾이는 점 x 줄 수");
 
 // 바닥: 길 칸마다, 바닥 구역의 재질 (구역 밖은 materials.default.floor)
-const floorPiece = { dirt: "floor_dirt", tile: "floor_tile", stone: "floor_stone", metal: "floor_metal" };
+const floorPiece = { dirt: "floor_dirt", tile: "floor_tile", stone: "floor_stone", metal: "floor_metal", wood: "floor_wood" };
 const defaultFloor = plan.materials?.default?.floor ?? "stone";
 for (let r = 0; r < plan.layout.length; r++) {
   for (let c = 0; c < plan.layout[r].length; c++) {
-    if (plan.layout[r][c] !== ".") continue;
+    if (!".o".includes(plan.layout[r][c])) continue; // 바깥 길과 1층 실내에 바닥을 깐다
     const x = c * S + S / 2;
     const y = H - r * S - S / 2;
     const mat = plan.floors?.find((f) => inRect(x, y, f.rect))?.material ?? defaultFloor;
@@ -107,8 +108,12 @@ for (const cr of plan.crates) add(cr.material === "metal" ? "crate_metal" : cr.s
 // 장식 단계에서 평면도에 올릴 것: 지금 수
 add("doorway", (plan.doors ?? []).length, "평면도의 문 (장식 2-2-4 에서 놓음)");
 add("door", (plan.doors ?? []).filter((d) => d.kind === "closed").length, "닫힌 문 (장식 2-2-4)");
-add("window", (plan.windows ?? []).length, "평면도의 창 (장식 2-2-4)");
+add("window", 0, "덧문 장식 (장식 2-2-4, 세우기는 띠 조각으로 낸다)");
 add("arch_door", 0, "장식 2-2-4 에서 놓음");
+// 1층 실내 (docs/맵.md 3.15)
+add("gate_open", (plan.doors ?? []).filter((d) => d.kind === "indoor").length, "실내 출입구 (doors 의 kind indoor)");
+add("wall_window", (plan.windows ?? []).length, "뚫린 창 (평면도의 windows)");
+for (const pr of plan.props ?? []) add(pr.kind, 1, "실내 소품 (평면도의 props)");
 add("wall_low", (plan.lowWalls ?? []).length, "낮은 담 (장식 2-2-4)");
 add("wall_end", (plan.lowWalls ?? []).length * 2, "낮은 담의 양 끝 (장식 2-2-4)");
 

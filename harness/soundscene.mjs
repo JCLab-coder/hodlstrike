@@ -33,7 +33,8 @@ const CY = VIEWPORT.height / 2;
 // 장면: 이름, 주소 뒤에 붙일 것, 녹음 길이(초) 또는 사람처럼 할 일
 export const SCENES = [
   { id: "장전", query: "", act: reloads },
-  { id: "칼", query: "?play=knife&seed=1", seconds: 22 },
+  // 실내가 생긴 뒤로는 적을 찾기까지 더 걷는다 (sim 에서 첫 칼 17.5초, 쓰러뜨림 19.1초. 2026-11-02)
+  { id: "칼", query: "?play=knife&seed=1", seconds: 28 },
   { id: "맞히고_쓰러뜨리기", query: "?play=hunt&seed=1", seconds: 30 },
   // 볕골은 96m 라 군인을 만나기까지 걷는 시간이 길다 (첫 블록 20m 에서는 14초에 머리를 둘 맞혔다)
   { id: "머리_맞히기", query: "?play=hunt:head&seed=1", seconds: 30 },

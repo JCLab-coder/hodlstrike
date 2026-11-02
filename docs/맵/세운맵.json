@@ -124,9 +124,10 @@
   },
   "45,90": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "47,90": {
    "material": "wall_stone",
@@ -134,9 +135,10 @@
   },
   "55,90": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "57,90": {
    "material": "wall_stone",
@@ -201,7 +203,8 @@
    "material": "wall_stone",
    "windows": [
     0
-   ]
+   ],
+   "hole": true
   },
   "57,84": {
    "material": "wall_stone",
@@ -299,6 +302,16 @@
     0
    ]
   },
+  "45,78": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "47,78": {
+   "material": "wall",
+   "windows": []
+  },
   "69,78": {
    "material": "wall_worn",
    "windows": [
@@ -347,6 +360,30 @@
   "15,72": {
    "material": "wall",
    "windows": []
+  },
+  "25,72": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "27,72": {
+   "material": "wall",
+   "windows": [
+    2
+   ]
+  },
+  "29,72": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
+  },
+  "31,72": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
   },
   "43,72": {
    "material": "wall_worn",
@@ -452,11 +489,34 @@
    "material": "wall_stone",
    "windows": [
     0
-   ]
+   ],
+   "hole": true
   },
   "85,68": {
    "material": "wall_stone",
    "windows": []
+  },
+  "25,66": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "27,66": {
+   "material": "wall_pale",
+   "windows": []
+  },
+  "29,66": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
+  },
+  "31,66": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
   },
   "35,66": {
    "material": "wall",
@@ -540,9 +600,10 @@
   },
   "77,64": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "79,64": {
    "material": "wall_stone",
@@ -666,10 +727,20 @@
    "material": "wall_pale",
    "windows": []
   },
+  "77,58": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
+  "79,58": {
+   "material": "wall_pale",
+   "windows": []
+  },
   "81,58": {
    "material": "wall_pale",
    "windows": [
-    0
+    1
    ]
   },
   "87,58": {
@@ -726,10 +797,20 @@
     1
    ]
   },
+  "57,56": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
+  "59,56": {
+   "material": "wall",
+   "windows": []
+  },
   "61,56": {
    "material": "wall_pale",
    "windows": [
-    0
+    1
    ]
   },
   "13,54": {
@@ -744,7 +825,9 @@
   },
   "17,54": {
    "material": "wall_stone",
-   "windows": [],
+   "windows": [
+    1
+   ],
    "door": true,
    "sign": true,
    "awning": true
@@ -824,21 +907,40 @@
    "material": "wall_stone",
    "windows": []
   },
-  "51,50": {
+  "45,50": {
    "material": "wall_stone",
    "windows": [
     0
+   ]
+  },
+  "47,50": {
+   "material": "wall_stone",
+   "windows": []
+  },
+  "49,50": {
+   "material": "wall_stone",
+   "windows": []
+  },
+  "51,50": {
+   "material": "wall_stone",
+   "windows": [
+    0,
+    1
    ]
   },
   "53,50": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "57,50": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "59,50": {
    "material": "wall_stone",
@@ -852,9 +954,24 @@
   },
   "15,48": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "17,48": {
+   "material": "wall_stone",
+   "windows": [
+    1
+   ]
+  },
+  "19,48": {
+   "material": "wall_stone",
+   "windows": [
+    0
+   ]
+  },
+  "21,48": {
    "material": "wall_stone",
    "windows": []
   },
@@ -925,11 +1042,16 @@
   },
   "47,44": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "49,44": {
    "material": "wall_stone",
-   "windows": [],
+   "windows": [
+    1
+   ],
    "door": true,
    "sign": true,
    "awning": true
@@ -952,11 +1074,16 @@
   },
   "81,44": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "83,44": {
    "material": "wall_stone",
-   "windows": [],
+   "windows": [
+    1
+   ],
    "door": true,
    "sign": true,
    "awning": true
@@ -1051,6 +1178,29 @@
    "material": "wall",
    "windows": [
     1
+   ]
+  },
+  "79,38": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
+  "81,38": {
+   "material": "wall",
+   "windows": []
+  },
+  "83,38": {
+   "material": "wall_pale",
+   "windows": [
+    1,
+    2
+   ]
+  },
+  "85,38": {
+   "material": "wall",
+   "windows": [
+    0
    ]
   },
   "37,36": {
@@ -1228,9 +1378,10 @@
   },
   "47,28": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "49,28": {
    "material": "wall_stone",
@@ -1238,7 +1389,9 @@
   },
   "51,28": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "47,22": {
    "material": "wall_stone",
@@ -1252,7 +1405,9 @@
   },
   "51,22": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "53,22": {
    "material": "wall_pale",
@@ -1310,6 +1465,28 @@
     2
    ]
   },
+  "63,20": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
+  "65,20": {
+   "material": "wall_pale",
+   "windows": []
+  },
+  "67,20": {
+   "material": "wall",
+   "windows": [
+    1
+   ]
+  },
+  "69,20": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
   "17,16": {
    "material": "wall_worn",
    "windows": [
@@ -1337,20 +1514,82 @@
     0
    ]
   },
-  "37,12": {
+  "29,16": {
    "material": "wall",
    "windows": [
     0
    ]
   },
-  "39,12": {
+  "33,16": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "35,16": {
    "material": "wall_pale",
    "windows": []
+  },
+  "37,16": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
+  },
+  "39,16": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
+  "41,16": {
+   "material": "wall",
+   "windows": []
+  },
+  "31,14": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "29,12": {
+   "material": "wall_pale",
+   "windows": [
+    0
+   ]
+  },
+  "31,12": {
+   "material": "wall_worn",
+   "windows": [
+    2
+   ]
+  },
+  "33,12": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
+  },
+  "35,12": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
+  "37,12": {
+   "material": "wall",
+   "windows": []
+  },
+  "39,12": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
   },
   "41,12": {
    "material": "wall_worn",
    "windows": [
-    1
+    0
    ]
   },
   "45,12": {
@@ -1373,29 +1612,45 @@
    "material": "wall_worn",
    "windows": []
   },
-  "63,12": {
-   "material": "wall_worn",
+  "57,12": {
+   "material": "wall",
+   "windows": [
+    1
+   ]
+  },
+  "59,12": {
+   "material": "wall_pale",
    "windows": [
     0
    ]
   },
-  "65,12": {
+  "61,12": {
    "material": "wall_pale",
    "windows": []
   },
-  "67,12": {
-   "material": "wall",
+  "63,12": {
+   "material": "wall_stone",
    "windows": [
     1
-   ],
+   ]
+  },
+  "65,12": {
+   "material": "wall_stone",
+   "windows": [
+    0
+   ]
+  },
+  "67,12": {
+   "material": "wall_stone",
+   "windows": [],
    "door": true,
    "sign": true,
    "awning": true
   },
   "69,12": {
-   "material": "wall",
+   "material": "wall_stone",
    "windows": [
-    0
+    1
    ]
   },
   "29,10": {
@@ -1490,7 +1745,9 @@
   },
   "61,6": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "37,4": {
    "material": "wall_pale",
@@ -1709,11 +1966,16 @@
   },
   "12,51": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "12,53": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "12,57": {
    "material": "wall_stone",
@@ -1898,16 +2160,19 @@
   },
   "22,49": {
    "material": "wall_stone",
-   "windows": [],
+   "windows": [
+    1
+   ],
    "door": true,
    "sign": true,
    "awning": true
   },
   "22,51": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "22,53": {
    "material": "wall_stone",
@@ -1967,19 +2232,22 @@
    "windows": []
   },
   "24,67": {
-   "material": "wall_worn",
+   "material": "wall_stone",
    "windows": [
+    0,
     1
-   ]
+   ],
+   "hole": true
   },
   "24,69": {
-   "material": "wall_worn",
-   "windows": [
-    0
-   ]
+   "material": "wall_stone",
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "24,71": {
-   "material": "wall",
+   "material": "wall_stone",
    "windows": [],
    "door": true,
    "sign": true,
@@ -2077,6 +2345,12 @@
     2
    ]
   },
+  "30,15": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
   "30,45": {
    "material": "wall_pale",
    "windows": [
@@ -2118,6 +2392,30 @@
   "30,87": {
    "material": "wall_worn",
    "windows": []
+  },
+  "32,15": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
+  "32,67": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
+  },
+  "32,69": {
+   "material": "wall",
+   "windows": [
+    2
+   ]
+  },
+  "32,71": {
+   "material": "wall_worn",
+   "windows": [
+    1
+   ]
   },
   "32,79": {
    "material": "wall_worn",
@@ -2247,7 +2545,10 @@
   },
   "42,15": {
    "material": "wall_worn",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "42,17": {
    "material": "wall_pale",
@@ -2371,11 +2672,16 @@
   },
   "44,47": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "44,49": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "44,51": {
    "material": "wall_stone",
@@ -2392,15 +2698,27 @@
    "material": "wall_stone",
    "windows": []
   },
-  "44,83": {
-   "material": "wall_stone",
+  "44,79": {
+   "material": "wall_pale",
    "windows": [
     0
    ]
   },
+  "44,81": {
+   "material": "wall_pale",
+   "windows": []
+  },
+  "44,83": {
+   "material": "wall_stone",
+   "windows": [
+    1
+   ]
+  },
   "44,85": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ]
   },
   "44,87": {
    "material": "wall_stone",
@@ -2412,7 +2730,7 @@
   "44,89": {
    "material": "wall_stone",
    "windows": [
-    0
+    1
    ]
   },
   "46,5": {
@@ -2429,11 +2747,16 @@
   },
   "46,25": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "46,27": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "48,7": {
    "material": "wall_stone",
@@ -2449,15 +2772,28 @@
    "material": "wall_stone",
    "windows": []
   },
-  "48,83": {
-   "material": "wall_stone",
+  "48,79": {
+   "material": "wall",
    "windows": [
     0
    ]
   },
+  "48,81": {
+   "material": "wall_pale",
+   "windows": []
+  },
+  "48,83": {
+   "material": "wall_stone",
+   "windows": [
+    1
+   ]
+  },
   "48,85": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "48,87": {
    "material": "wall_stone",
@@ -2469,7 +2805,7 @@
   "48,89": {
    "material": "wall_stone",
    "windows": [
-    0
+    1
    ]
   },
   "50,31": {
@@ -2556,7 +2892,9 @@
   },
   "52,23": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "52,25": {
    "material": "wall_stone",
@@ -2592,11 +2930,16 @@
   },
   "54,47": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "54,49": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "54,85": {
    "material": "wall_stone",
@@ -2610,21 +2953,29 @@
   },
   "54,89": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "56,7": {
    "material": "wall_stone",
    "windows": [
     0
-   ]
+   ],
+   "hole": true
   },
   "56,9": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "56,11": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "56,35": {
    "material": "wall_pale",
@@ -2640,11 +2991,16 @@
   },
   "56,53": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "56,55": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "58,23": {
    "material": "wall",
@@ -2710,11 +3066,16 @@
   },
   "58,87": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "58,89": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "60,51": {
    "material": "wall_stone",
@@ -2724,11 +3085,16 @@
   },
   "60,53": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "60,55": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    1
+   ]
   },
   "62,7": {
    "material": "wall_stone",
@@ -2738,11 +3104,38 @@
   },
   "62,9": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "62,11": {
    "material": "wall_stone",
+   "windows": [
+    1
+   ]
+  },
+  "62,13": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
+  "62,15": {
+   "material": "wall_pale",
    "windows": []
+  },
+  "62,17": {
+   "material": "wall_pale",
+   "windows": [
+    1
+   ]
+  },
+  "62,19": {
+   "material": "wall_worn",
+   "windows": [
+    0
+   ]
   },
   "62,37": {
    "material": "wall_pale",
@@ -2862,23 +3255,29 @@
    ]
   },
   "70,13": {
-   "material": "wall",
+   "material": "wall_stone",
    "windows": [
     0
    ]
   },
   "70,15": {
-   "material": "wall",
-   "windows": []
+   "material": "wall_stone",
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "70,17": {
-   "material": "wall_worn",
+   "material": "wall_stone",
    "windows": [
     1
-   ]
+   ],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "70,19": {
-   "material": "wall_pale",
+   "material": "wall_stone",
    "windows": [
     0
    ]
@@ -3025,10 +3424,20 @@
     1
    ]
   },
-  "76,63": {
+  "76,59": {
    "material": "wall_stone",
    "windows": [
     0
+   ]
+  },
+  "76,61": {
+   "material": "wall_stone",
+   "windows": []
+  },
+  "76,63": {
+   "material": "wall_stone",
+   "windows": [
+    1
    ]
   },
   "76,73": {
@@ -3142,13 +3551,18 @@
   },
   "78,39": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0,
+    1
+   ],
+   "hole": true
   },
   "78,41": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "78,43": {
    "material": "wall_stone",
@@ -3168,11 +3582,15 @@
    "material": "wall_stone",
    "windows": [
     0
-   ]
+   ],
+   "hole": true
   },
   "80,61": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "80,63": {
    "material": "wall_stone",
@@ -3227,18 +3645,31 @@
   },
   "82,65": {
    "material": "wall_stone",
-   "windows": [
-    0
-   ]
+   "windows": [],
+   "door": true,
+   "sign": true,
+   "awning": true
   },
   "82,67": {
    "material": "wall_stone",
    "windows": []
   },
+  "86,39": {
+   "material": "wall",
+   "windows": [
+    0
+   ]
+  },
+  "86,41": {
+   "material": "wall_pale",
+   "windows": [
+    2
+   ]
+  },
   "86,43": {
    "material": "wall_stone",
    "windows": [
-    0
+    1
    ]
   },
   "86,53": {
@@ -3265,7 +3696,10 @@
   },
   "86,67": {
    "material": "wall_stone",
-   "windows": []
+   "windows": [
+    0
+   ],
+   "hole": true
   },
   "88,43": {
    "material": "wall_worn",

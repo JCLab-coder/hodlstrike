@@ -103,6 +103,7 @@ KENNEY = [
     ("floor_tile", "floor", "바닥 (닳은 타일)", "tile", "tile", False),
     ("floor_stone", "floor", "바닥 (돌)", "stone", "stone", False),
     ("floor_metal", "floor", "바닥 (녹슨 철판)", "rust", "rust", False),
+    ("floor_wood", "floor", "바닥 (낡은 나무, 실내)", "timber", "timber", False),
 ]
 # 직접 만드는 조각: id, 이름, 만드는 함수 이름 (아래 build_custom)
 # 장식 조각 (2-2-4). trim_* 은 한 변 1m 짜리 상자로, 세우기가 띠, 난간, 지붕판, 간판, 전깃줄, 덧문으로 늘려 쓴다
@@ -115,6 +116,8 @@ CUSTOM = [
     ("trim_rust", "쇠 띠 2m (물통, 전깃줄, 문짝)"),
     ("trim_dark", "어두운 띠 2m (덧문, 그을음)"),
     ("gate_frame", "문틀 (가로 0.9m, 높이 2.1m 구멍)"),
+    ("gate_open", "실내 출입구 문틀 (가로 1.6m, 높이 2.4m 구멍)"),
+    ("wall_window", "창이 뚫린 담 (가로 1.0m, 창턱 1.1m, 높이 1.2m 구멍)"),
     ("drum", "드럼통 (지붕 위)"),
     ("wall_end", "담 끝 (낮은 담의 끝 기둥)"),
     ("arch", "아치 (4m 병목을 가로지름)"),
@@ -123,6 +126,10 @@ CUSTOM = [
     ("crate_big", "나무 상자 1.2m"),
     ("crate_small", "나무 상자 0.8m"),
     ("crate_metal", "쇠 상자 1.2m"),
+    ("pillar", "실내 나무 기둥 (한 층)"),
+    ("table", "실내 나무 탁자 (1.2m x 0.8m)"),
+    ("sacks", "실내 자루 더미 (0.9m)"),
+    ("lamp", "실내 등 (천장에 매단 쇠 등갓)"),
 ]
 
 # 조각이 맵에서 하는 일. 담과 바닥만 모래빛을 잰다 (docs/화풍.md 2.4). 쇠, 나무, 천은 모래빛이 아니다
@@ -134,6 +141,8 @@ ROLE = {
     "crate_big": "그 밖", "crate_small": "그 밖", "crate_metal": "그 밖",
     "trim_plaster": "담", "trim_stone": "담", "trim_timber": "그 밖", "trim_rust": "그 밖",
     "trim_dark": "그 밖", "gate_frame": "담", "drum": "그 밖",
+    "gate_open": "담", "wall_window": "담", "floor_wood": "그 밖",
+    "pillar": "그 밖", "table": "그 밖", "sacks": "그 밖", "lamp": "그 밖",
 }
 
 # 모래빛 기준이 되는 사진 (docs/화풍.md 2.4). 볕에 바랜 흙 회벽, 흙벽돌, 사암 담, 마른 흙바닥의 CC0 사진.
@@ -554,6 +563,49 @@ def build_custom(pid, mats, collection):
         add_box(bm, (t, 1.0 - hw, WALL_ROW), (0, (1.0 + hw) / 2, WALL_ROW / 2), 0, mats["plaster"]["tile"])
         add_box(bm, (t, 2 * hw, WALL_ROW - dh), (0, 0, (WALL_ROW + dh) / 2), 0, mats["plaster"]["tile"])
         return finish(pid, bm, [mats["plaster"]], collection)
+    if pid == "gate_open":
+        # 실내 출입구 (docs/맵.md 3.15): 담 한 칸에 가로 1.6m, 높이 2.4m 구멍. 두께 0.2m 로 게임 충돌과 같다.
+        # 문짝이 없어 몸이 지나간다. 평면도의 collision.openHalfWidth, openHeight 와 같은 값이어야 한다
+        t, hw, dh = 0.2, 0.8, 2.4
+        add_box(bm, (t, 1.0 - hw, WALL_ROW), (0, -(1.0 + hw) / 2, WALL_ROW / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, 1.0 - hw, WALL_ROW), (0, (1.0 + hw) / 2, WALL_ROW / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, 2 * hw, WALL_ROW - dh), (0, 0, (WALL_ROW + dh) / 2), 0, mats["plaster"]["tile"])
+        return finish(pid, bm, [mats["plaster"]], collection)
+    if pid == "wall_window":
+        # 창이 뚫린 담 (docs/맵.md 3.15): 창턱 아래, 창 위, 창 좌우 네 토막.
+        # 두께는 담과 같은 0.1m 다. 0.2m 로 두면 아래 토막의 바닥면이 담 아래 띠(plinth)의 바닥면과
+        # 같은 평면에서 겹쳐 한 면이 사라지고, 세우기 검사의 막힘 지도가 그 칸을 '덜 막힘' 으로 잡는다.
+        # 문틀이 0.2m 인 것은 담 아래 띠가 문 칸을 비우기 때문이다. 평면도의 decor.window 의
+        # width, sill, height 와 collision.windowThick 과 같은 값이어야 한다
+        t, w, sill, h = 0.1, 1.0, 1.1, 1.2
+        add_box(bm, (t, 2.0, sill), (0, 0, sill / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, 2.0, WALL_ROW - sill - h), (0, 0, (sill + h + WALL_ROW) / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, (2.0 - w) / 2, h), (0, -(2.0 + w) / 4, sill + h / 2), 0, mats["plaster"]["tile"])
+        add_box(bm, (t, (2.0 - w) / 2, h), (0, (2.0 + w) / 4, sill + h / 2), 0, mats["plaster"]["tile"])
+        return finish(pid, bm, [mats["plaster"]], collection)
+    if pid == "pillar":
+        # 실내 나무 기둥 (docs/맵.md 3.15): 한 변 0.3m, 바닥에서 천장까지. 눈 높이를 넘어 시야를 끊는다
+        add_box(bm, (0.3, 0.3, 2.8), (0, 0, 1.4), 0, mats["timber"]["tile"])
+        return finish(pid, bm, [mats["timber"]], collection)
+    if pid == "table":
+        # 실내 나무 탁자: 판 하나와 다리 넷. 눈 높이 아래라 시야는 막지 않고 몸만 막는다
+        add_box(bm, (1.2, 0.8, 0.08), (0, 0, 0.76), 0, mats["timber"]["tile"])
+        for sx in (-0.5, 0.5):
+            for sy in (-0.3, 0.3):
+                add_box(bm, (0.08, 0.08, 0.72), (sx, sy, 0.36), 0, mats["timber"]["tile"])
+        return finish(pid, bm, [mats["timber"]], collection)
+    if pid == "sacks":
+        # 실내 자루 더미: 아래 둘과 위 하나를 비스듬히 얹는다 (삼베 자루)
+        add_box(bm, (0.5, 0.42, 0.38), (-0.18, 0, 0.19), 0, mats["cloth"]["tile"])
+        add_box(bm, (0.5, 0.42, 0.38), (0.2, 0.04, 0.19), 0, mats["cloth"]["tile"])
+        add_box(bm, (0.46, 0.4, 0.32), (0, -0.02, 0.54), 0, mats["cloth"]["tile"])
+        return finish(pid, bm, [mats["cloth"]], collection)
+    if pid == "lamp":
+        # 실내 등 (docs/맵.md 3.15): 천장에 매단 줄과 쇠 등갓. 조각의 원점은 천장에 닿는 자리다.
+        # 굽기에서는 이 자리에 점 광원을 두어 방 안을 밝힌다 (게임에는 실시간 빛이 없다)
+        add_box(bm, (0.04, 0.04, 0.3), (0, 0, -0.15), 0, mats["rust"]["tile"])
+        add_box(bm, (0.28, 0.28, 0.16), (0, 0, -0.38), 0, mats["rust"]["tile"])
+        return finish(pid, bm, [mats["rust"]], collection)
     if pid == "drum":
         # 지붕에 올리는 드럼통. 열 모서리 기둥
         n, r, h = 10, 0.3, 0.9

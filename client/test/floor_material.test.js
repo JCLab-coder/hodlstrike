@@ -54,7 +54,7 @@ test("바닥을 쏘면 그 자리의 바닥 재질이 맞은 일에 실린다", 
     return traceShot(g, [x, y, 1.6], [0, 0, -1], 5);
   };
   assert.equal(shoot(42, 8).material, "dirt");
-  assert.equal(shoot(16, 54).material, "tile");
+  assert.equal(shoot(16, 58).material, "tile"); // 장터 한가운데. (16, 54) 는 가게 겉벽 위라 담에 맞는다 (실내를 넣은 뒤)
   assert.equal(shoot(78, 66).material, "stone");
   assert.equal(shoot(84, 54).material, "metal");
 });

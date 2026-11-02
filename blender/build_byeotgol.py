@@ -44,9 +44,13 @@ ARGS = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 WRONG = "--wrong" in ARGS  # 일부러 틀리게 세운다 (세우기 검사가 잡는지 보려고)
 TRUTH = "--truth" in ARGS  # 굽지 않고, 같은 자리를 Cycles 로 제대로 렌더해 '정답 그림' 을 만든다 (harness/maptruth.mjs)
 NOBAKE = "--nobake" in ARGS or WRONG or TRUTH  # 빛을 굽지 않는다 (빨리 돌려 볼 때, 그리고 라이트맵 끈 판을 만들 때)
-LIGHT_RES = 2048  # 라이트맵 한 변 (px)
+LIGHT_RES = 1728  # 라이트맵 한 변 (px). 2026-11-02 에 2048 에서 내렸다: 1층 실내가 들어와 면이 늘자
+# 맵 파일이 5.72MB 로 금(docs/맵.md 3.7 의 5.5MB)을 넘었다. 소품과 등까지 넣고 1792 로는 5.51MB 라 한 번 더 내렸다.
+# 한 텍셀은 19.5cm 에서 23cm 가 되고 금 40cm 안이다
 LIGHT_SAMPLES = 2048
 LIGHT_QUALITY = 94  # 라이트맵은 섬을 모아 담은 한 장이라 JPEG 가 뭉개면 담에 얼룩이 진다. 높게 둔다
+LAMP_WATT = 200.0  # 실내 등 하나의 세기 (W). 굽기와 정답 렌더에만 쓴다. 게임에는 실시간 빛이 없고
+# 라이트맵만 있다. 값은 '실내 담 / 바깥 그늘진 담 밝기' 가 docs/맵.md 3.9 의 0.25~0.9배에 들도록 맞췄다
 SKY_STRENGTH = 0.385  # 맵 장면의 하늘빛 (조각 장면 0.7 의 0.55배). 낮춰야 해를 받은 담과 그늘이 그 시절처럼 갈린다 (docs/맵.md 3.9)
 TRUTH_SAMPLES = 160  # 정답 그림의 Cycles 표본 수
 TRUTH_DIR = kb.project_path("docs", "맵", "정답")
@@ -98,10 +102,15 @@ def plan_helpers(plan):
     def in_rect(x, y, rect):
         return rect[0] < x < rect[2] and rect[1] < y < rect[3]
 
-    def in_block(x, y):
+    def char_at(x, y):
+        """배치의 글자: '#' 덩어리, '.' 바깥 길, 'o' 1층 실내 (docs/맵.md 3.15). 맵 밖은 덩어리로 친다"""
         if x < 0 or y < 0 or x > W or y > H:
-            return True
-        return plan["layout"][int((H - y) // s)][int(x // s)] != "."
+            return "#"
+        return plan["layout"][int((H - y) // s)][int(x // s)]
+
+    def in_block(x, y):
+        """건물 쪽 (덩어리와 실내). 담 높이와 층 수, 지붕을 고르는 쪽"""
+        return char_at(x, y) != "."
 
     def rows_at(x, y):
         for h in plan.get("heights", []):
@@ -110,16 +119,18 @@ def plan_helpers(plan):
         return plan.get("wallRows", 2)
 
     def is_landmark(x, y):
-        return any(in_rect(x, y, lm["rect"]) for lm in plan.get("landmarks", []))
+        # 이름은 붙었지만 담은 회벽인 것이 있다 ("stone": false). 시장 골목 가게처럼 긴 덩어리를 파낸 방은
+        # '이름 붙인 작은 건물' 이 아니라서 돌로 세우면 장마당 한 면이 통째로 바뀐다 (docs/화풍.md 2.4)
+        return any(in_rect(x, y, lm["rect"]) and lm.get("stone", True) for lm in plan.get("landmarks", []))
 
     def floor_piece(x, y):
         mat = plan.get("materials", {}).get("default", {}).get("floor", "stone")
         for f in plan.get("floors", []):
             if in_rect(x, y, f["rect"]):
                 mat = f["material"]
-        return {"dirt": "floor_dirt", "tile": "floor_tile", "stone": "floor_stone", "metal": "floor_metal"}[mat]
+        return {"dirt": "floor_dirt", "tile": "floor_tile", "stone": "floor_stone", "metal": "floor_metal", "wood": "floor_wood"}[mat]
 
-    return s, W, H, in_rect, in_block, rows_at, is_landmark, floor_piece
+    return s, W, H, in_rect, in_block, rows_at, is_landmark, floor_piece, char_at
 
 
 # ---------------------------------------------------------------- 세우기
@@ -131,9 +142,15 @@ def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, o
     wn = dec["window"]
     if door:
         g = dec["gate"]
+        # 실내 출입구('indoor')는 문짝이 없고 구멍이 넓고 높다 (docs/맵.md 3.15). 들보는 그 구멍 위에 얹는다
+        wide = door.get("kind") == "indoor"
+        hole_half = 0.8 if wide else 0.45
+        hole_top = 2.4 if wide else 2.1
         # 문짝: 게임 충돌과 같은 자리 (가로 0.9m, 높이 2.1m, 두께 0.2m)
-        put_box(g["leafPiece"], f"leaf_{cx}_{cy}", (cx, cy), (0.9, 0.2, 2.1), 0.0, yaw + math.pi / 2)
-        put_box(g["lintelPiece"], f"lintel_{cx}_{cy}", (cx + nx * 0.03, cy + ny * 0.03), (1.3, 0.16, 0.18), 2.1, yaw + math.pi / 2)
+        if not wide:
+            put_box(g["leafPiece"], f"leaf_{cx}_{cy}", (cx, cy), (0.9, 0.2, 2.1), 0.0, yaw + math.pi / 2)
+        put_box(g["lintelPiece"], f"lintel_{cx}_{cy}", (cx + nx * 0.03, cy + ny * 0.03),
+                (2 * hole_half + 0.4, 0.16, 0.18), hole_top, yaw + math.pi / 2)
         o = g["awningOut"]
         put_box(g["awningPiece"], f"awn_{cx}_{cy}", (cx + nx * o / 2, cy + ny * o / 2), (1.6, o, 0.08), g["awningZ"], yaw + math.pi / 2)
         sg = dec["sign"]
@@ -146,7 +163,7 @@ def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, o
             continue
         if only is not None and r != only:
             continue
-        if r == 0 and door:
+        if r == 0 and (door or rec.get("hole")):
             continue
         z = r * row_h + (wn["sill"] if r == 0 else wn["storeySill"])
         # 덧문은 담 바깥으로 wn["out"](2mm)만 내민다. 막힘 지도의 칸 가운데가 담 면에서 7.1mm 떨어진
@@ -165,7 +182,7 @@ def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, o
 
 
 def build_map(scene, pieces, plan):
-    s, W, H, in_rect, in_block, rows_at, is_landmark, floor_piece = plan_helpers(plan)
+    s, W, H, in_rect, in_block, rows_at, is_landmark, floor_piece, char_at = plan_helpers(plan)
     row_h = plan.get("rowHeight", kb.WALL_ROW)
     coll = scene.collection  # 물체는 장면에 바로 둔다 (배경 모드에서 자식 컬렉션은 깊이 계산이 꼬인다)
     counts = {}
@@ -194,6 +211,7 @@ def build_map(scene, pieces, plan):
     # ---- 장식 (기획서 2-2-4). 규칙은 평면도의 decor 에 있다
     dec = plan.get("decor", {})
     doors = {f"{d['at'][0]:g},{d['at'][1]:g}": d for d in plan.get("doors", [])}
+    windows = {f"{w['at'][0]:g},{w['at'][1]:g}": w for w in plan.get("windows", []) if isinstance(w, dict) and "at" in w}
     variants = dec.get("wallVariants", ["wall"])
     built_walls = {}  # 어느 칸에 무엇을 놓았는지 (docs/맵/세운맵.json, docs/맵.md 3.8 이 읽는다)
 
@@ -226,8 +244,9 @@ def build_map(scene, pieces, plan):
                 cy += dy * s
             # 담 양쪽 반 칸 안쪽 가운데에서 덩어리 쪽을 찾는다 (그 덩어리의 층 수가 이 담의 높이다)
             sides = [(cx - dy * 0.5, cy + dx * 0.5), (cx + dy * 0.5, cy - dx * 0.5)]
-            bxk, byk = next((p for p in sides if in_block(*p)), sides[0])
-            oxk, oyk = next((p for p in sides if not in_block(*p)), sides[0])
+            # 담 높이는 덩어리 쪽에서 읽고(없으면 실내 쪽), 장식은 열린 쪽을 향한다(바깥 길이 없으면 실내 쪽)
+            bxk, byk = next((p for p in sides if char_at(*p) == "#"), None) or next((p for p in sides if char_at(*p) == "o"), sides[0])
+            oxk, oyk = next((p for p in sides if char_at(*p) == "."), None) or next((p for p in sides if char_at(*p) == "o"), sides[0])
             out = (oxk - cx, oyk - cy)  # 길 쪽 (단위 벡터의 반)
             rows = rows_at(bxk, byk)
             top = max(top, rows)
@@ -235,11 +254,18 @@ def build_map(scene, pieces, plan):
             pid = "wall_stone" if stone else variant_of(cx, cy)
             key = f"{cx:g},{cy:g}"
             door = doors.get(key)
+            win = windows.get(key)
             rec = {"material": "wall_stone" if stone else pid, "windows": []}
             for r in range(rows):
                 if r == 0 and door:
-                    put(dec["gate"]["framePiece"], f"gate_{key}", cx, cy, 0.0, yaw)
+                    piece = dec["gate"]["openPiece"] if door.get("kind") == "indoor" else dec["gate"]["framePiece"]
+                    put(piece, f"gate_{key}", cx, cy, 0.0, yaw)
                     rec["door"] = True
+                elif r == 0 and win:
+                    # 뚫린 창 (docs/맵.md 3.15). 덧문 장식이 아니라 담에 난 구멍이다
+                    put(dec["window"]["holePiece"], f"hole_{key}", cx, cy, 0.0, yaw)
+                    rec["windows"].append(0)
+                    rec["hole"] = True
                 else:
                     put(pid, f"wall_{i}_{r}_{int(cx)}_{int(cy)}", cx, cy, r * row_h, yaw)
             put("cap", f"cap_{int(cx)}_{int(cy)}", cx, cy, rows * row_h, yaw)
@@ -336,6 +362,45 @@ def build_map(scene, pieces, plan):
                     put(rp["drumPiece"], f"drum_{c}_{r}", x0 + 1.2, y0 + 1.2, top, 0.0)
                     put_box(rp["tankPiece"], f"tank_{c}_{r}", (x1 - 1.4, y1 - 1.4), (1.6, 1.0, 0.9), top)
 
+    # 실내 소품: 기둥, 탁자, 자루, 등 (평면도의 props, docs/맵.md 3.15).
+    # 등은 천장에 매달므로 조각의 원점이 천장 높이다
+    ceil_z = (dec.get("ceiling") or {}).get("z", 2.8)
+    for pr in plan.get("props", []):
+        z0 = ceil_z if pr["kind"] == "lamp" else 0.0
+        put(pr["kind"], f"prop_{pr['id']}", pr["at"][0], pr["at"][1], z0, math.radians(pr.get("yaw", 0)))
+        if pr["kind"] == "lamp":
+            # 등갓 안의 점 광원. 굽기(와 정답 렌더)에만 쓰고 내보내기에는 들어가지 않는다 (export_lights=False)
+            ld = bpy.data.lights.new(kb.PREFIX + f"lamp_{pr['id']}", "POINT")
+            ld.energy = LAMP_WATT
+            ld.shadow_soft_size = 0.12
+            lob = bpy.data.objects.new(kb.PREFIX + f"lamp_{pr['id']}", ld)
+            lob.location = (pr["at"][0], pr["at"][1], ceil_z - 0.36)
+            coll.objects.link(lob)
+
+    # 실내 천장: 'o' 칸을 네모로 묶어 한 장씩 (docs/맵.md 3.15). 아래쪽 면이 천장 높이다.
+    # 그 위 층과 평평한 지붕은 따로 덮이므로, 1층 실내가 있는 집은 두 층 이상이어야 한다
+    if dec.get("ceiling"):
+        ce = dec["ceiling"]
+        cells = {(c, r) for r, line in enumerate(plan["layout"]) for c, ch in enumerate(line) if ch == "o"}
+        done2 = set()
+        for r in range(len(plan["layout"])):
+            for c in range(len(plan["layout"][r])):
+                if (c, r) in done2 or (c, r) not in cells:
+                    continue
+                w2 = 0
+                while (c + w2, r) in cells and (c + w2, r) not in done2:
+                    w2 += 1
+                h2 = 0
+                while all((c + i, r + h2) in cells and (c + i, r + h2) not in done2 for i in range(w2)):
+                    h2 += 1
+                for i in range(w2):
+                    for j2 in range(h2):
+                        done2.add((c + i, r + j2))
+                x0, x1 = c * s, (c + w2) * s
+                y1, y0 = H - r * s, H - (r + h2) * s
+                put_box(ce["piece"], f"ceiling_{c}_{r}", ((x0 + x1) / 2, (y0 + y1) / 2),
+                        (x1 - x0, y1 - y0, ce["thick"]), ce["z"])
+
     # 전깃줄: 담 칸에서 길 건너 맞은쪽 담까지 (눈 높이 위)
     if dec:
         wr = dec["wire"]
@@ -374,7 +439,7 @@ def build_map(scene, pieces, plan):
     grid = {}
     for r, line in enumerate(plan["layout"]):
         for c, ch in enumerate(line):
-            if ch == ".":
+            if ch in ".o":
                 grid[(c, r)] = floor_piece(c * s + s / 2, H - r * s - s / 2)
     taken = set()
     for r in range(len(plan["layout"])):
@@ -616,9 +681,14 @@ def pack_lightmap_uv(mesh, res, layer_name, scene=None, fine_rects=(), texel_sta
         ys = [v.co[va] for f in group for v in f.verts]
         # 지붕이 덮인 자리는 텍셀을 반으로 잘게 쓴다. 살 틈으로 드는 햇살 줄무늬가 가늘어서,
         # 여느 텍셀로는 뭉개져 정답과 어긋난다 (docs/맵.md 3.11)
-        cx = sum(v.co[0] for f in group for v in f.verts) / sum(len(f.verts) for f in group)
-        cy = sum(v.co[1] for f in group for v in f.verts) / sum(len(f.verts) for f in group)
-        fine = any(x0 <= cx <= x1 and y0 <= cy <= y1 for x0, y0, x1, y1 in fine_rects)
+        nv = sum(len(f.verts) for f in group)
+        cx = sum(v.co[0] for f in group for v in f.verts) / nv
+        cy = sum(v.co[1] for f in group for v in f.verts) / nv
+        cz = sum(v.co[2] for f in group for v in f.verts) / nv
+        # 네모는 (x0, y0, x1, y1) 이거나 (x0, y0, x1, y1, 높이 상한) 이다. 실내 사각형에는 상한을 주어
+        # 그 위 층과 지붕까지 잘게 굽지 않게 한다 (상한이 없으면 fine 섬이 4,334 에서 7,944 로 늘고
+        # 라이트맵 한 텍셀이 25.9cm 에서 28.5cm 로 커져 바깥 자리가 정답과 더 어긋났다. 2026-11-02)
+        fine = any(r[0] <= cx <= r[2] and r[1] <= cy <= r[3] and (len(r) < 5 or cz <= r[4]) for r in fine_rects)
         groups.append([group, ua, va, min(xs), min(ys), max(xs) - min(xs), max(ys) - min(ys), n0, True, fine])
 
     # 묻힌 면 (다른 조각 속에 들어가 보이지 않는 면) 은 라이트맵을 깔지 않는다. 섬 하나에 한 텍셀만 준다.
@@ -891,7 +961,13 @@ def build():
         return {"pieces": counts, "tris": tris, "truth": render_truth(scene, plan)}
     os.makedirs(os.path.dirname(GLB_OUT), exist_ok=True)
     # 지붕이 덮인 자리는 라이트맵을 잘게 깐다
-    bake_light.fine_rects = [tuple(rf["rect"]) for rf in plan.get("roofs", [])]
+    # 지붕이 덮인 자리와 1층 실내는 텍셀을 반으로 잘게 쓴다. 살 틈으로 드는 햇살 줄무늬가 가늘고,
+    # 실내는 작은 방을 등불 하나로 밝혀 밝기가 가파르게 바뀐다 (여느 텍셀로는 정답과 13.9% 어긋났다)
+    s0 = plan["module"]
+    H0 = plan["size"][1]
+    bake_light.fine_rects = [tuple(rf["rect"]) for rf in plan.get("roofs", [])] + [
+        (c * s0, H0 - (r + 1) * s0, (c + 1) * s0, H0 - r * s0, 3.1)
+        for r, line in enumerate(plan["layout"]) for c, ch in enumerate(line) if ch == "o"]
     light = None if NOBAKE else bake_light(scene, coll)
     export_glb(scene, coll)
     marked = 0 if NOBAKE else mark_lightmap_texcoord(GLB_OUT)

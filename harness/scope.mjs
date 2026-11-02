@@ -76,18 +76,23 @@ export function zoomScale(base, zoomed, R = 120) {
   return { scale: fine[1], err: fine[0], dy: fine[2] };
 }
 const cornersDark = (img) => [[8, 8], [W - 9, 8], [8, H - 9], [W - 9, H - 9]].every(([x, y]) => img[y * W + x] < 20);
-// 조준경 구멍의 가운데. 줄마다 검지 않은(밝기 25 넘는) 곳의 왼쪽 끝과 오른쪽 끝을 찾아, 가로 가운데는 그 가운데값, 세로 가운데는 원의 식
+// 조준경 구멍의 가운데. 줄마다 검지 않은(밝기 5 넘는) 곳의 왼쪽 끝과 오른쪽 끝을 찾아, 가로 가운데는 그 가운데값, 세로 가운데는 원의 식
 // (반너비² + y² = a + 2·cy·y) 에 최소제곱으로 맞춘다. 밝은 픽셀의 가운데로 찾으면 구멍이 아래로 흔들려 아랫부분이 HUD 줄(재지
 // 않는 곳)에 걸릴 때 위로 25~31px 치우쳤다 (2026-10-11)
-function holeCenter(img) {
+// 조준경 테두리 밖은 검정 그대로다 (PNG 사진이라 압축으로 흐려지지 않는다). 금을 25 로 두었더니 2026-11-02 에
+// 볕골에 실내가 생기고 나서 어두운 곳(밝기 8~14 인 그늘진 담과 덧문)을 테두리로 읽어, 서 있는데도 구멍의 가운데가
+// 화면 가운데에서 53px 치우쳤다 (639.5 → 692.5). 5 로 내리니 다시 639.5 다
+const HOLE_DARK = 5;
+
+export function holeCenter(img, w = W, h = H, skipBottom = 100) {
   const mids = [];
   const pts = [];
-  for (let y = 4; y < H - 100; y += 2) {
+  for (let y = 4; y < h - skipBottom; y += 2) {
     let l = -1, r = -1;
-    for (let x = 0; x < W; x++) if (img[y * W + x] > 25) { l = x; break; }
+    for (let x = 0; x < w; x++) if (img[y * w + x] > HOLE_DARK) { l = x; break; }
     if (l < 0) continue;
-    for (let x = W - 1; x >= 0; x--) if (img[y * W + x] > 25) { r = x; break; }
-    if (l === 0 || r === W - 1) continue; // 화면 끝에 닿은 줄은 원의 끝이 아니다
+    for (let x = w - 1; x >= 0; x--) if (img[y * w + x] > HOLE_DARK) { r = x; break; }
+    if (l === 0 || r === w - 1) continue; // 그림 끝에 닿은 줄은 원의 끝이 아니다
     mids.push((l + r) / 2);
     const half = (r - l) / 2;
     pts.push([y, half * half + y * y]);

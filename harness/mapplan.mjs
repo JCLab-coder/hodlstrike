@@ -65,31 +65,37 @@ const md = readFileSync(DOC, "utf8");
 const T = {
   ...readTargets(md, "도착 시간 목표"), ...readTargets(md, "시야 목표"), ...readTargets(md, "병목과 지점 목표"),
   ...readTargets(md, "갈래 성격 목표"), ...readTargets(md, "지점 성격 목표"), ...readTargets(md, "크기 목표"),
+  ...readTargets(md, "실내 목표"),
 };
 const need = ["defend_site", "attack_site", "attack_lane", "site_gap", "attack_site_diff", "mid", "mid_gap", "defend_rotate",
   "longest_line", "spot_sight", "sniper_range", "sniper_lines", "spawn_sight", "choke_width", "site_area",
   "open_sight", "open_width", "open_turns", "open_roof", "tight_sight", "tight_width", "tight_turns", "tight_roof",
   "wide_area", "wide_cover", "tight_area", "tight_cover", "tight_entry", "tight_peek",
-  "map_side", "walk_area", "mid_area", "wall_height", "tall_height", "tight_canyon"];
+  "map_side", "walk_area", "mid_area", "wall_height", "tall_height", "tight_canyon",
+  "indoor_share", "indoor_rooms", "indoor_through", "indoor_dead", "indoor_links", "indoor_shortcut",
+  "indoor_window", "window_sight", "room_area", "indoor_sight", "indoor_door", "indoor_ceiling"];
 for (const k of need) if (!T[k]) throw new Error(`docs/맵.md 의 목표 표에 '${k}' 줄이 없다`);
 
 // ------------------------------------------------------------ 배치에서 담 뽑기
 
-// layout: 북쪽 줄부터, 한 글자가 module 칸. '#' 건물 덩어리(들어갈 수 없음), '.' 길과 마당. 맵 밖은 덩어리로 친다.
-// 덩어리와 길이 맞닿는 선마다 담을 둔다. 한 줄로 이어지는 담은 하나로 합친다.
+// layout: 북쪽 줄부터, 한 글자가 module 칸. '#' 건물 덩어리(들어갈 수 없음), '.' 바깥 길과 마당,
+// 'o' 1층 실내 (천장이 덮이고 몸이 지나갈 수 있는 방, docs/맵.md 3.15). 맵 밖은 덩어리로 친다.
+// 글자가 다른 두 칸이 맞닿는 선마다 담을 둔다 (덩어리끼리는 담이 없다). 그래서 바깥 길과 실내 사이에도
+// 집의 겉벽이 서고, 실내는 doors 의 'indoor' 와 windows 로만 뚫린다. 한 줄로 이어지는 담은 하나로 합친다.
 function wallsFromLayout(plan) {
   const L = plan.layout;
   const s = plan.module;
   const R = L.length;
   const C = L[0].length;
   const H = plan.size[1];
-  const open = (r, c) => r >= 0 && c >= 0 && r < R && c < C && L[r][c] === ".";
+  const at = (r, c) => (r >= 0 && c >= 0 && r < R && c < C ? L[r][c] : "#");
+  const between = (r1, c1, r2, c2) => at(r1, c1) !== at(r2, c2) && !(at(r1, c1) === "#" && at(r2, c2) === "#");
   const walls = [];
   // 가로선: 줄 r-1 과 줄 r 사이 (y = H - s*r)
   for (let r = 0; r <= R; r++) {
     let start = null;
     for (let c = 0; c <= C; c++) {
-      const edge = c < C && open(r - 1, c) !== open(r, c);
+      const edge = c < C && between(r - 1, c, r, c);
       if (edge && start === null) start = c;
       if (!edge && start !== null) {
         walls.push({ from: [start * s, H - s * r], to: [c * s, H - s * r] });
@@ -101,7 +107,7 @@ function wallsFromLayout(plan) {
   for (let c = 0; c <= C; c++) {
     let start = null;
     for (let r = R; r >= -1; r--) {
-      const edge = r >= 0 && open(r, c - 1) !== open(r, c);
+      const edge = r >= 0 && between(r, c - 1, r, c);
       if (edge && start === null) start = r;
       if (!edge && start !== null) {
         walls.push({ from: [s * c, H - s * (start + 1)], to: [s * c, H - s * (r + 1)] });
@@ -174,13 +180,21 @@ for (let k = 0; k < walkBlocked.length; k++) {
   if (x < CLEARANCE || y < CLEARANCE || x > W - CLEARANCE || y > H - CLEARANCE) walkBlocked[k] = 1;
 }
 stamp(walk, walkBlocked, colliders.filter((b) => b.zMin < PLAYER.height), CLEARANCE);
-// 배치의 덩어리 안쪽(담에 둘러싸여 닿을 수 없는 곳)도 막는다. 담만으로도 막히지만 그림과 넓이 셈을 깔끔하게.
-const inBlock = (x, y) => {
+// 배치의 칸 판정 (docs/맵.md 3.15). 쓰는 곳마다 뜻이 달라 셋으로 나눈다:
+//   charAt  그 자리의 글자 ('#' 덩어리, '.' 바깥 길, 'o' 실내. 맵 밖은 '#')
+//   inSolid 몸이 들어갈 수 없는 칸 (덩어리와 맵 밖)
+//   isBuilding 건물인 칸 (덩어리와 실내. 담 높이와 층 수를 읽는 쪽)
+const charAt = (x, y) => {
   const c = Math.floor(x / plan.module);
   const r = Math.floor((H - y) / plan.module);
-  return plan.layout[r]?.[c] !== ".";
+  return plan.layout[r]?.[c] ?? "#";
 };
-for (let k = 0; k < walkBlocked.length; k++) if (inBlock(...walk.center(k))) walkBlocked[k] = 1;
+const isRoad = (x, y) => charAt(x, y) === ".";
+const isIndoor = (x, y) => charAt(x, y) === "o";
+const inSolid = (x, y) => !isRoad(x, y) && !isIndoor(x, y);
+const isBuilding = (x, y) => !isRoad(x, y);
+// 덩어리 안쪽(담에 둘러싸여 닿을 수 없는 곳)도 막는다. 담만으로도 막히지만 그림과 넓이 셈을 깔끔하게.
+for (let k = 0; k < walkBlocked.length; k++) if (inSolid(...walk.center(k))) walkBlocked[k] = 1;
 
 // 시야 격자: 눈 높이에 걸치는 것. 칸 가운데에서 칸 대각선 반만큼 안에 걸치면 막아 얇은 담에 빈틈이 없게 한다.
 const sight = makeGrid(SIGHT_CELL);
@@ -203,6 +217,18 @@ function ray(x, y, dx, dy, max = 120) {
 const sees = ([ax, ay], [bx, by]) => {
   const d = Math.hypot(bx - ax, by - ay);
   return ray(ax, ay, (bx - ax) / d, (by - ay) / d, d) >= d;
+};
+
+// 그 자리에서 가장 가까운, 몸이 설 수 있는 칸의 가운데
+const nearestFree = ([x, y]) => {
+  let [i, j] = walk.toCell(x, y);
+  for (let r = 0; r < 40; r++) {
+    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
+      const k = walk.idx(Math.min(walk.nx - 1, Math.max(0, i + di)), Math.min(walk.ny - 1, Math.max(0, j + dj)));
+      if (!walkBlocked[k]) return walk.center(k);
+    }
+  }
+  return [x, y];
 };
 
 // ------------------------------------------------------------ 가장 짧은 길
@@ -362,7 +388,7 @@ must("담이 배치에서 뽑은 것과 같다", same, same ? `담 ${plan.walls.
 for (const lm of plan.landmarks ?? []) {
   const [x0, y0, x1, y1] = lm.rect;
   let ok = true;
-  for (let y = y0 + 1; y < y1; y += plan.module) for (let x = x0 + 1; x < x1; x += plan.module) if (!inBlock(x, y)) ok = false;
+  for (let y = y0 + 1; y < y1; y += plan.module) for (let x = x0 + 1; x < x1; x += plan.module) if (!isBuilding(x, y)) ok = false;
   must(`덩어리 ${lm.name}: 배치의 덩어리 칸`, ok, ok ? "같음" : "배치에서 길인 칸이 있다");
 }
 
@@ -376,11 +402,11 @@ must(`바닥 기본 재질 ${plan.materials?.default?.floor}: 재질 표에 있�
 for (const fl of plan.floors ?? []) {
   // 구역 안의 이름 붙인 덩어리(가게, 우물집 같은 작은 건물)는 괜찮다
   const inLandmark = (x, y) => (plan.landmarks ?? []).some((lm) => x > lm.rect[0] && x < lm.rect[2] && y > lm.rect[1] && y < lm.rect[3]);
-  const ok = cellsAll(fl.rect, (x, y) => !inBlock(x, y) || inLandmark(x, y)) && kinds.includes(fl.material);
+  const ok = cellsAll(fl.rect, (x, y) => !inSolid(x, y) || inLandmark(x, y)) && kinds.includes(fl.material);
   must(`바닥 ${fl.name}: 길 위(작은 건물은 괜찮음), 재질 표에 있음`, ok, ok ? fl.material : "덩어리에 걸치거나 재질 표에 없음");
 }
 for (const ht of plan.heights ?? []) {
-  const ok = cellsAll(ht.rect, inBlock) && Number.isInteger(ht.rows) && ht.rows >= 1;
+  const ok = cellsAll(ht.rect, isBuilding) && Number.isInteger(ht.rows) && ht.rows >= 1;
   must(`높이 ${ht.name}: 덩어리 위`, ok, ok ? `${ht.rows}줄` : "길에 걸치거나 줄 수가 이상함");
 }
 
@@ -557,7 +583,7 @@ const roofs = plan.roofs ?? [];
 for (const rf of roofs) {
   const [x0, y0, x1, y1] = rf.rect;
   let ok = true;
-  for (let y = y0 + 0.5; y < y1; y += 1) for (let x = x0 + 0.5; x < x1; x += 1) if (inBlock(x, y)) ok = false;
+  for (let y = y0 + 0.5; y < y1; y += 1) for (let x = x0 + 0.5; x < x1; x += 1) if (!isRoad(x, y)) ok = false;
   must(`지붕 ${rf.name}: 길 위에 있다`, ok, ok ? "길 위" : "건물 덩어리 위에 걸침");
 }
 const laneStats = [];
@@ -676,18 +702,194 @@ for (const kind of ["wide", "tight"]) {
   }
 }
 
-// ------------------------------------------------------------ 시야
+// ------------------------------------------------------------ 실내 (docs/맵.md 3.15)
 
-const nearestFree = ([x, y]) => {
-  let [i, j] = walk.toCell(x, y);
-  for (let r = 0; r < 40; r++) {
-    for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di++) {
-      const k = walk.idx(Math.min(walk.nx - 1, Math.max(0, i + di)), Math.min(walk.ny - 1, Math.max(0, j + dj)));
-      if (!walkBlocked[k]) return walk.center(k);
+// layout 의 'o' 칸을 네 방향으로 이어 방 하나로 본다. 출입구는 doors 의 kind 'indoor', 창은 windows 다.
+// 둘 다 담 칸 하나를 뚫은 것이라 at 은 담 칸의 가운데이고, 그 양쪽 반 칸이 두 칸의 안쪽에 든다.
+const indoor = { rooms: [], links: [], pairs: [], windows: [] };
+{
+  const S = plan.module;
+  const R = plan.layout.length;
+  const C = plan.layout[0].length;
+  const cellAt = (c, r) => (r >= 0 && c >= 0 && r < R && c < C ? plan.layout[r][c] : "#");
+  const cellKey = (c, r) => c * 4096 + r;
+  const cellOf = (x, y) => [Math.floor(x / S), Math.floor((H - y) / S)];
+
+  const seen = new Set();
+  for (let r = 0; r < R; r++) {
+    for (let c = 0; c < C; c++) {
+      if (cellAt(c, r) !== "o" || seen.has(cellKey(c, r))) continue;
+      const stack = [[c, r]];
+      seen.add(cellKey(c, r));
+      const cells = [];
+      while (stack.length) {
+        const [cc, rr] = stack.pop();
+        cells.push([cc, rr]);
+        for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          if (cellAt(cc + dc, rr + dr) === "o" && !seen.has(cellKey(cc + dc, rr + dr))) {
+            seen.add(cellKey(cc + dc, rr + dr));
+            stack.push([cc + dc, rr + dr]);
+          }
+        }
+      }
+      const mid2 = [cells.reduce((a, p) => a + p[0] * S + S / 2, 0) / cells.length, cells.reduce((a, p) => a + H - p[1] * S - S / 2, 0) / cells.length];
+      const lm = (plan.landmarks ?? []).find((l) => inRect(mid2, l.rect));
+      indoor.rooms.push({ cells, doors: [], windows: [], name: lm?.name ?? `실내 (${mid2[0].toFixed(0)}, ${mid2[1].toFixed(0)})` });
     }
   }
-  return [x, y];
-};
+  const roomAt = new Map();
+  indoor.rooms.forEach((rm, i) => rm.cells.forEach(([c, r]) => roomAt.set(cellKey(c, r), i)));
+
+  // 구멍의 양쪽: 담이 가로선이면 (y 가 칸 눈금) 남북으로, 세로선이면 동서로 반 칸
+  const sidesOf = (at) => (Math.abs(at[1] / S - Math.round(at[1] / S)) < 1e-6
+    ? [[at[0], at[1] - 0.5], [at[0], at[1] + 0.5]]
+    : [[at[0] - 0.5, at[1]], [at[0] + 0.5, at[1]]]);
+  const bad = [];
+  for (const h of [...(plan.doors ?? []).filter((d) => d.kind === "indoor").map((d) => ({ ...d, kind2: "문" })),
+                   ...(plan.windows ?? []).map((w) => ({ ...w, kind2: "창" }))]) {
+    const sides = sidesOf(h.at);
+    const inside = sides.find((p) => isIndoor(p[0], p[1]));
+    const outside = sides.find((p) => isRoad(p[0], p[1]));
+    const i = inside ? roomAt.get(cellKey(...cellOf(inside[0], inside[1]))) : undefined;
+    if (i === undefined || !outside) { bad.push(h.id); continue; }
+    const dir = [outside[0] - inside[0], outside[1] - inside[1]];
+    const rec = { ...h, inside, outside, front: [outside[0] + dir[0], outside[1] + dir[1]], back: [inside[0] - dir[0], inside[1] - dir[1]] };
+    if (h.kind2 === "문") indoor.rooms[i].doors.push(rec);
+    else indoor.rooms[i].windows.push(rec);
+  }
+  must("실내 출입구와 창은 바깥 길과 실내 사이에 있다", !bad.length,
+    bad.length ? `아닌 것 ${bad.join(", ")}` : `출입구 ${indoor.rooms.reduce((a, rm) => a + rm.doors.length, 0)}개, 창 ${indoor.rooms.reduce((a, rm) => a + rm.windows.length, 0)}개`);
+  must("출입구가 하나도 없는 방은 없다", !indoor.rooms.some((rm) => !rm.doors.length),
+    indoor.rooms.filter((rm) => !rm.doors.length).map((rm) => rm.name).join(", ") || "없음");
+
+  // 몫: 몸이 설 수 있는 바닥 가운데 실내 (3.6 의 walk_area 와 같은 셈)
+  let freeAll = 0;
+  let freeIn = 0;
+  for (let k = 0; k < walkBlocked.length; k++) {
+    if (walkBlocked[k]) continue;
+    freeAll++;
+    if (isIndoor(...walk.center(k))) freeIn++;
+  }
+  check("실내가 몸이 설 수 있는 바닥에서 차지하는 몫", freeAll ? (100 * freeIn) / freeAll : 0, T.indoor_share, "%", 1);
+  rows.at(-1)[1] += ` (실내 ${(freeIn * WALK_CELL * WALK_CELL).toFixed(0)}m², 전체 ${(freeAll * WALK_CELL * WALK_CELL).toFixed(0)}m²)`;
+  check("방의 수", indoor.rooms.length, T.indoor_rooms, "개", 0);
+  const through = indoor.rooms.filter((rm) => rm.doors.length >= 2);
+  const dead = indoor.rooms.filter((rm) => rm.doors.length === 1);
+  check("지나갈 수 있는 방 (출입구 둘 이상)", through.length, T.indoor_through, "개", 0);
+  if (through.length) rows.at(-1)[1] += ` (${through.map((rm) => rm.name).join(", ")})`;
+  check("문이 하나뿐인 막힌 방", dead.length, T.indoor_dead, "개", 0);
+  if (dead.length) rows.at(-1)[1] += ` (${dead.map((rm) => rm.name).join(", ")})`;
+
+  // 지름길: 방 칸과 그 둘레 반 칸을 막고 두 출입구 앞 사이를 바깥으로 돌아 재어 본다.
+  // 돌아가는 길이 4m 넘게 길어지는 짝만 지름길로 센다 (한 길에 문 둘이 난 옆방과 모퉁이 집은 짝이 아니다)
+  const LINK_MIN = 4;
+  const where2 = ([x, y]) => plan.sites.find((s) => inRect([x, y], s.rect))?.name ?? plan.areas.find((a) => inRect([x, y], a.rect))?.name ?? "길";
+  for (const rm of through) {
+    const mask = new Uint8Array(walk.nx * walk.ny);
+    for (const [c, r] of rm.cells) {
+      const [i0, j0] = walk.toCell(c * S - 0.5, H - (r + 1) * S - 0.5);
+      const [i1, j1] = walk.toCell(c * S + S + 0.5, H - r * S + 0.5);
+      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) mask[walk.idx(i, j)] = 1;
+    }
+    for (let a = 0; a < rm.doors.length; a++) {
+      const pa = nearestFree(rm.doors[a].front);
+      const open2 = distances([pa]);
+      const around = distances([pa], mask);
+      for (let b = a + 1; b < rm.doors.length; b++) {
+        const pb = nearestFree(rm.doors[b].front);
+        const kb = walk.idx(...walk.toCell(pb[0], pb[1]));
+        const dIn = open2.dist[kb];
+        const dOut = around.dist[kb];
+        const rec2 = { room: rm.name, from: where2(pa), to: where2(pb), gain: sec(dOut - dIn), longer: dOut - dIn, around: dOut, through: dIn };
+        indoor.pairs.push(rec2);
+        if (dOut - dIn > LINK_MIN) indoor.links.push(rec2);
+      }
+    }
+  }
+  check("지나갈 수 있는 방이 잇는 지름길 짝", indoor.links.length, T.indoor_links, "짝", 0);
+  if (indoor.links.length) rows.at(-1)[1] += ` (${indoor.links.map((l) => `${l.room}: ${wa(l.from)} ${l.to}`).join(", ")})`;
+  const gains = indoor.links.map((l) => l.gain);
+  check("실내를 지나면 줄어드는 시간 (가장 적은 짝)", gains.length ? Math.min(...gains) : NaN, T.indoor_shortcut);
+  check("실내를 지나면 줄어드는 시간 (가장 많은 짝)", gains.length ? Math.max(...gains) : NaN, T.indoor_shortcut);
+
+  // 창: 창이 난 방의 수와, 창 안쪽 1m 에서 창으로 보이는 가장 긴 시야
+  const withWindow = indoor.rooms.filter((rm) => rm.windows.length);
+  check("창이 난 방", withWindow.length, T.indoor_window, "개", 0);
+  let farWindow = { d: NaN };
+  for (const rm of indoor.rooms) {
+    for (const w of rm.windows) {
+      // 창 구멍의 양 끝을 지나는 방향 사이만 쏜다. 그래야 문으로 나간 광선을 창 시야로 세지 않는다
+      const half = (plan.decor?.window?.width ?? 1) / 2;
+      const along = Math.abs(w.at[1] / plan.module - Math.round(w.at[1] / plan.module)) < 1e-6 ? [1, 0] : [0, 1];
+      let best = 0;
+      let at = null;
+      for (let u = -half + 0.02; u <= half - 0.02; u += 0.04) {
+        const gx = w.at[0] + along[0] * u;
+        const gy = w.at[1] + along[1] * u;
+        for (let a = 0; a < 360; a += 0.25) {
+          const t = (a * Math.PI) / 180;
+          const dx = Math.cos(t);
+          const dy = Math.sin(t);
+          // 눈은 창 안쪽 1m, 광선은 창 구멍의 한 점을 지나야 한다
+          const ex = gx - w.back[0];
+          const ey = gy - w.back[1];
+          const len = Math.hypot(ex, ey);
+          if (Math.abs((ex / len) * dy - (ey / len) * dx) > 0.02) continue;
+          if ((ex / len) * dx + (ey / len) * dy < 0) continue;
+          const d = ray(w.back[0], w.back[1], dx, dy);
+          if (d <= best || d <= len) continue;
+          best = d;
+          at = [w.back[0], w.back[1], w.back[0] + dx * d, w.back[1] + dy * d];
+        }
+      }
+      w.sight = best;
+      if (!(farWindow.d >= best)) farWindow = { d: best, id: w.id, room: rm.name, at };
+    }
+  }
+  // 상한은 창마다(어느 창도 저격 거리보다 멀리 보지 않는다), 하한은 방마다 가장 멀리 보는 창으로
+  // (뒷담에 난 창은 짧게 보아도 되지만, 방마다 길을 지킬 창이 하나는 있어야 한다)
+  const sights = indoor.rooms.flatMap((rm) => rm.windows.map((w) => w.sight)).filter((d) => d > 0);
+  const best2 = indoor.rooms.filter((rm) => rm.windows.length).map((rm) => Math.max(...rm.windows.map((w) => w.sight)));
+  check("창에서 보이는 가장 긴 시야 (창마다)", sights.length ? Math.max(...sights) : NaN, { min: null, max: T.window_sight.max, name: T.window_sight.name }, "m");
+  if (farWindow.id) rows.at(-1)[1] += ` (${farWindow.room} ${farWindow.id})`;
+  check("방마다 가장 멀리 보는 창", best2.length ? Math.min(...best2) : NaN, { min: T.window_sight.min, max: null, name: T.window_sight.name }, "m");
+
+  // 방 하나의 넓이 (설계 단위인 칸 넓이)
+  const areas2 = indoor.rooms.map((rm) => rm.cells.length * S * S);
+  check("가장 작은 방의 넓이", areas2.length ? Math.min(...areas2) : NaN, T.room_area, "m²", 0);
+  check("가장 큰 방의 넓이", areas2.length ? Math.max(...areas2) : NaN, T.room_area, "m²", 0);
+
+  // 한 방 안에서 보이는 가장 긴 시야 (같은 방의 두 자리끼리. 먼 짝부터 보아 처음 보이는 짝에서 멈춘다).
+  // 방과 방 사이를 재면 두 집의 문과 그 사이 바깥 길이 한 줄로 늘어선 자리에서 20m 를 넘는다. 그것은
+  // 실내가 좁은지와 다른 것이고, 창과 문으로 내다보이는 거리는 창 시야 줄이 잰다 (2026-11-02)
+  let inSight = indoor.rooms.length ? 0 : NaN;
+  let inSightAt = null;
+  for (const rm of indoor.rooms) {
+    const pts = [];
+    for (const [c, r] of rm.cells) {
+      for (let y = H - (r + 1) * S + 0.5; y < H - r * S; y += 1) for (let x = c * S + 0.5; x < (c + 1) * S; x += 1) {
+        if (!walkBlocked[walk.idx(...walk.toCell(x, y))]) pts.push([x, y]);
+      }
+    }
+    const pairs = [];
+    for (let a = 0; a < pts.length; a++) for (let b = a + 1; b < pts.length; b++) pairs.push([a, b, Math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1])]);
+    pairs.sort((p, q) => q[2] - p[2]);
+    for (const [a, b, d] of pairs) {
+      if (d <= inSight) break;
+      if (sees(pts[a], pts[b])) { inSight = d; inSightAt = [...pts[a], ...pts[b], rm.name]; break; }
+    }
+  }
+  check("실내 안에서 보이는 가장 긴 시야", inSight, T.indoor_sight, "m");
+  if (inSightAt) rows.at(-1)[1] += ` (${inSightAt[4]}, (${inSightAt[0]}, ${inSightAt[1]}) - (${inSightAt[2]}, ${inSightAt[3]}))`;
+
+  // 출입구 폭과 천장 높이 (충돌과 세우기가 함께 읽는 값)
+  const C2 = plan.collision ?? {};
+  check("실내 출입구의 폭", indoor.rooms.length ? (C2.openHalfWidth ?? NaN) * 2 : NaN, T.indoor_door, "m", 2);
+  check("실내 천장 높이", indoor.rooms.length ? (plan.decor?.ceiling?.z ?? NaN) : NaN, T.indoor_ceiling, "m", 2);
+  indoor.windows = indoor.rooms.flatMap((rm) => rm.windows);
+}
+
+// ------------------------------------------------------------ 시야
 
 // 주요 자리
 const spots = [
@@ -768,6 +970,8 @@ console.log(`\n참고: 맨눈 머리 크기 ${T.sniper_range.min}m ${HEAD_PX(T.s
 console.log("\n갈래마다: " + laneStats.map((l) => `${l.site.name} ${l.ch.lane}(${l.ch.character ?? "-"}) 시야 ${l.sight.toFixed(1)}m, 폭 ${l.width.toFixed(1)}m, 꺾임 ${l.turns}, 지붕 ${l.roof.toFixed(0)}m, 구간 ${l.length.toFixed(0)}m, 가장 긴 시야 ${l.sightAt ? `(${l.sightAt.map((v) => v.toFixed(0)).join(", ")})` : "-"}`).join(" / "));
 const xy = ([x, y]) => `(${x.toFixed(0)}, ${y.toFixed(0)})`;
 console.log("저격 직선: " + clusters.map((c) => `${c.len.toFixed(1)}m ${xy(c.p)}-${xy(c.q)}`).join(", "));
+console.log("실내 출입구 짝마다: " + (indoor.pairs.length ? indoor.pairs.map((l) => `${l.room} ${wa(l.from)} ${l.to}: 지나면 ${l.through.toFixed(1)}m, 돌면 ${Number.isFinite(l.around) ? l.around.toFixed(1) + "m" : "못 돔"}, ${Number.isFinite(l.longer) ? "+" + l.longer.toFixed(1) + "m " + l.gain.toFixed(1) + "초" : "-"}`).join(" / ") : "없음"));
+console.log("실내 창마다: " + (indoor.windows.length ? indoor.windows.map((w) => `${w.id} ${w.sight?.toFixed(1) ?? "-"}m`).join(", ") : "없음"));
 console.log("주요 자리마다 가장 긴 시야: " + spotRows.map(([n, d]) => `${n} ${d.toFixed(1)}m`).join(", "));
 
 const OUT = makeOutDir("mapplan");
@@ -809,7 +1013,7 @@ function drawSvg() {
 
   // 바닥: 1m 칸마다 먼저 닿는 팀의 빛깔 (수비 파랑, 공격 주황, 1초 안으로 비슷하면 바탕색)
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    if (inBlock(x + 0.5, y + 0.5)) continue;
+    if (inSolid(x + 0.5, y + 0.5)) continue;
     let da = Infinity;
     let dd = Infinity;
     for (let j = 0; j < 10; j++) for (let i = 0; i < 10; i++) {
@@ -829,7 +1033,9 @@ function drawSvg() {
   }
   // 건물 덩어리
   plan.layout.forEach((row, r) => [...row].forEach((ch, c) => {
-    if (ch !== ".") out.push(`<rect x="${X(c * plan.module)}" y="${Y(H - r * plan.module)}" width="${plan.module * S}" height="${plan.module * S}" fill="#b8a888"/>`);
+    if (ch === "#") out.push(`<rect x="${X(c * plan.module)}" y="${Y(H - r * plan.module)}" width="${plan.module * S}" height="${plan.module * S}" fill="#b8a888"/>`);
+    // 1층 실내 (docs/맵.md 3.15): 덩어리보다 어둡고 바깥 길보다 짙은 빛깔
+    if (ch === "o") out.push(`<rect x="${X(c * plan.module)}" y="${Y(H - r * plan.module)}" width="${plan.module * S}" height="${plan.module * S}" fill="#8d7a5e"/>`);
   }));
   // 1m 눈금 (10m 마다 굵게)
   for (let v = 0; v <= W; v += 10) out.push(`<line x1="${X(v)}" y1="${Y(0)}" x2="${X(v)}" y2="${Y(H)}" stroke="#00000014"/><text x="${X(v)}" y="${Y(0) - -14}" text-anchor="middle" fill="#8a7d66" font-size="10">${v}</text>`);
@@ -878,6 +1084,9 @@ function drawSvg() {
   // 지붕 덮인 길: 빗금
   out.push(`<defs><pattern id="roof" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="7" height="7" fill="#6b4f2a33"/><line x1="0" y1="0" x2="0" y2="7" stroke="#6b4f2a" stroke-width="2"/></pattern></defs>`);
   for (const rf of plan.roofs ?? []) out.push(rect(rf.rect, `fill="url(#roof)" stroke="#6b4f2a" stroke-width="1"`));
+  // 실내 출입구(속을 채운 동그라미)와 뚫린 창(빈 동그라미)
+  for (const d of (plan.doors ?? []).filter((d) => d.kind === "indoor")) out.push(`<circle cx="${X(d.at[0])}" cy="${Y(d.at[1])}" r="3.2" fill="#2f6f3f"/>`);
+  for (const w of plan.windows ?? []) out.push(`<circle cx="${X(w.at[0])}" cy="${Y(w.at[1])}" r="3" fill="#f7f3ea" stroke="#2f6f3f" stroke-width="1.6"/>`);
   // 병목
   for (const ch of plan.chokepoints) {
     out.push(`<line x1="${X(ch.from[0])}" y1="${Y(ch.from[1])}" x2="${X(ch.to[0])}" y2="${Y(ch.to[1])}" stroke="#e1b12c" stroke-width="5" stroke-linecap="round" opacity="0.9"/>`);
@@ -938,12 +1147,17 @@ function drawSvg() {
   key("#5b3a1e", "눈 높이를 가리는 상자 (쌓은 것)", "box");
   key("#9a6a3c", "몸만 가리는 상자 (1.2m 이하)", "box");
   key("url(#roof)", "지붕 덮인 길", "box");
+  key("#8d7a5e", "1층 실내", "box");
+  key("#2f6f3f", "실내 출입구 (속 빈 것은 뚫린 창)", "box");
   py += 8;
   for (const [label, value, target, result] of rows) {
     if (/^(담이|덩어리 |지붕 |바닥 |높이 |.*자리 다섯)/.test(label)) continue;
     const bad = result !== "통과";
+    // 값 뒤에 붙인 이름 나열(지나갈 수 있는 방, 지름길 짝 …)은 그림에서 잘라 낸다. 그대로 두면
+    // 표 칸을 넘어 왼쪽 그림 위로 삐져나가 글자가 겹친다 (2026-11-02)
+    const short = String(value).replace(/\s*\(.*$/, "");
     out.push(`<text x="${px}" y="${py}" font-size="11.5" fill="${bad ? "#c0392b" : "#3b2f20"}">${esc(label)}</text>`);
-    out.push(`<text x="${px + PANEL - 30}" y="${py}" font-size="11.5" text-anchor="end" fill="${bad ? "#c0392b" : "#3b2f20"}" font-weight="700">${esc(value)} <tspan font-weight="400" fill="#8a7d66">(${esc(target)})</tspan></text>`);
+    out.push(`<text x="${px + PANEL - 30}" y="${py}" font-size="11.5" text-anchor="end" fill="${bad ? "#c0392b" : "#3b2f20"}" font-weight="700">${esc(short)} <tspan font-weight="400" fill="#8a7d66">(${esc(target)})</tspan></text>`);
     py += 15.5;
   }
   out.push("</svg>");

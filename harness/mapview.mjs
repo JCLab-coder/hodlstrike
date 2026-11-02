@@ -13,7 +13,9 @@ export const SHOT = { width: 960, height: 540 };  // blender/preview_byeotgol.py
 // 눈높이 그림과 같은 여덟 자리 (blender/preview_byeotgol.py 의 SHOTS)
 export const SHOTS = [["시장 골목", 26, 12, 0], ["장터 쪽길에서", 29, 53, 270], ["장터 안", 9, 47, 25],
   ["가운데 마당", 38, 38, 50], ["동쪽 큰길", 74, 16, 0], ["우물터 남문에서", 84, 57, 0],
-  ["공격 시작에서 가운데 길로", 50, 10, 350], ["수비 광장", 40, 88, 95]];
+  ["공격 시작에서 가운데 길로", 50, 10, 350], ["수비 광장", 40, 88, 95],
+  // 1층 실내 (2026-11-02, docs/맵.md 3.15). blender/preview_byeotgol.py 의 SHOTS 와 같아야 한다
+  ["장터 가운데 가게 안", 16, 50.5, 0], ["시장 골목 가게 안", 33, 13, 270]];
 // 해의 방향 (blender/kit_byeotgol.py 의 해와 같다). glTF 는 y 가 위라 블렌더 (x, y, z) -> (x, z, -y)
 export const SUN = [-0.6275, 0.643, -0.4394];
 
@@ -173,7 +175,9 @@ const sample = (u, v) => {
 };
 
 // 담 면(세로 면)의 삼각형을 모아 라이트맵 값을 잰다
-window.__measure = (sunDir, chan = 1) => {
+window.__measure = (sunDir, chan = 1, indoorRects = []) => {
+  // 실내를 향한 담 면은 따로 모은다 (docs/맵.md 3.9 의 실내 밝기). 면이 보는 쪽 0.3m 앞이 실내 칸이면 실내다
+  const inIndoor = (x, y) => indoorRects.some((r) => x > r[0] && y > r[1] && x < r[2] && y < r[3]);
   const S = new THREE.Vector3(...sunDir).normalize();
   const faces = [];
   let uvArea = 0, worldArea = 0;
@@ -243,7 +247,7 @@ window.__measure = (sunDir, chan = 1) => {
       seam.push(Math.hypot(pu - uvTrue[0], pv - uvTrue[1]) * lmW);  // 텍셀 단위
     }
   }
-  const lit = [], dark = [], blotch = [], low = [], mid = [];
+  const lit = [], dark = [], blotch = [], low = [], mid = [], inside = [];
   const PTS = [[0.25, 0.25], [0.5, 0.25], [0.25, 0.5], [0.15, 0.15], [0.6, 0.2], [0.2, 0.6], [0.4, 0.4], [0.1, 0.45], [0.45, 0.1]];
   for (const f of faces) {
     const vals = PTS.map(([u, v]) => at(f, u, v)).filter((v) => v !== null);
@@ -252,9 +256,15 @@ window.__measure = (sunDir, chan = 1) => {
     const sd = Math.sqrt(vals.reduce((s, v) => s + (v - m) * (v - m), 0) / vals.length);
     if (m > 0.02) blotch.push(sd / m);
     const facing = f.n.dot(S);
-    if (f.z > 1.0 && f.z < 4.5) (facing > 0.3 ? lit : facing < -0.1 ? dark : []).push(m);
-    // 담 아래 구석: 같은 면에서 무릎 아래와 눈높이를 견준다
-    if (facing > 0.3) {
+    // 면 가운데에서 보는 쪽으로 0.3m 간 자리 (glTF 는 y 가 위라 세상 y 는 -z 다)
+    const fx = (f.a.x + f.b.x + f.c.x) / 3 + f.n.x * 0.3;
+    const fy = -((f.a.z + f.b.z + f.c.z) / 3 + f.n.z * 0.3);
+    const indoors = inIndoor(fx, fy);
+    if (indoors) {
+      if (f.z > 1.0 && f.z < 2.6) inside.push(m);
+    } else if (f.z > 1.0 && f.z < 4.5) (facing > 0.3 ? lit : facing < -0.1 ? dark : []).push(m);
+    // 담 아래 구석: 같은 면에서 무릎 아래와 눈높이를 견준다 (바깥 담만)
+    if (facing > 0.3 && !indoors) {
       PTS.forEach(([u, v]) => {
         const z = zAt(f, u, v);
         const q = at(f, u, v);
@@ -266,7 +276,7 @@ window.__measure = (sunDir, chan = 1) => {
   const avg = (xs) => (xs.length ? xs.reduce((s, v) => s + v, 0) / xs.length : NaN);
   const pct = (xs, p) => (xs.length ? xs.slice().sort((a, b) => a - b)[Math.floor(xs.length * p)] : NaN);
   return {
-    faces: faces.length, lit: avg(lit), dark: avg(dark), blotch: pct(blotch, 0.95),
+    faces: faces.length, lit: avg(lit), dark: avg(dark), indoor: avg(inside), indoorFaces: inside.length, blotch: pct(blotch, 0.95),
     seam: seam.length ? seam.filter((v) => v > 1).length / seam.length * 100 : NaN, seams: seam.length,
     seamQ: [0.5, 0.9, 0.99, 1].map((q) => pct(seam, Math.min(q, 0.999))),
     low: avg(low), mid: avg(mid), texelCm: Math.sqrt(worldArea / uvArea) / lmW * 100, lmW,

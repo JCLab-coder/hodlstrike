@@ -298,13 +298,13 @@ console.log(`굽기 정답 검사: ${relative(ROOT, GLB)} (${gpu}), 라이트맵
 console.log(table(["자리", "그늘 어긋남", "무늬 사라진 칸", "밝기 (정답 → 화면)", "잔무늬 (색만 → 화면)"],
   per.map((p) => [p.name, `${p.offPct.toFixed(1)}%`, `${p.lostCount}칸`, `${p.truthMean.toFixed(3)} → ${p.shotMean.toFixed(3)}`,
     `${p.truthDetail.toFixed(3)} → ${p.shotDetail.toFixed(3)}`])));
-check("정답과 그늘 무늬가 어긋난 몫 (여덟 자리 평균)", meanOff, T.truth_shade, "%", 1);
+check(`정답과 그늘 무늬가 어긋난 몫 (${SHOTS.length}자리 평균)`, meanOff, T.truth_shade, "%", 1);
 check(`가장 나쁜 자리 (${worst.name})`, worst.offPct, T.truth_worst, "%", 1);
-check("무늬가 사라진 칸 (여덟 자리 모두)", lostTotal, T.truth_detail, "칸", 0);
+check(`무늬가 사라진 칸 (${SHOTS.length}자리 모두)`, lostTotal, T.truth_detail, "칸", 0);
 const bright = per.reduce((s, p) => s + p.shotMean / p.truthMean, 0) / per.length;
 check("화면 밝기 / 정답 밝기", bright, T.truth_bright, "배");
 check(`지붕 아래(${DARK_SHOT}) 바닥과 담 무늬의 너울`, dark.showLevels, T.truth_show, "단계", 2);
-// 재질마다 따로: 여덟 자리를 합쳐 재질마다 정답과 화면의 평균 밝기를 견준다.
+// 재질마다 따로: 모든 자리를 합쳐 재질마다 정답과 화면의 평균 밝기를 견준다.
 // 자리 평균만 보면 상자 하나가 새카매도 묻힌다 (2026-11-01 저자 판정)
 const matRows = [...mats.entries()]
   .filter(([, v]) => v.pixels >= OPT.matPixels)

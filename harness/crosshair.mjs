@@ -131,9 +131,6 @@ function reticleStrips(frameDir, from) {
   const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-start_number", String(from), "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${RETICLE}:${RETICLE}:${CX - RETICLE / 2}:${CY - RETICLE / 2}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = r.stdout.length / (RETICLE * RETICLE);
-  // 화면 전송 그림에는 십자선을 숨긴 장이 없으므로, 배경보다 많이 어두운 픽셀을 십자선이 덮은 것으로 본다. 금은 배경 밝기의
-  // 절반이다 (첫 블록의 모래 벽은 밝기 180 을 넘어 100 으로 고정해도 됐지만, 구운 빛을 쓰는 볕골의 담은 75쯤이라 벽까지
-  // 십자선으로 잡혔다. 2026-11-01 에 배경 밝기로 금을 정하게 고쳤다)
   // 조준경이 덮인 장만 잰다: 오린 그림의 네 모서리(가운데에서 424px)는 조준경 둥근 테두리(44vh, 317px) 밖이라 검다. 흔들림으로
   // 한 모서리는 테두리 안에 들 수 있어 셋 넘게 검으면 덮인 것이다 (쏘느라 확대가 풀린 장에서 총과 군인의 어두운 곳을 십자선으로
   // 잡았다, 2026-10-11)
@@ -147,12 +144,27 @@ function reticleStrips(frameDir, from) {
     };
     const e = RETICLE - 8;
     if ([corner(0, 0), corner(e, 0), corner(0, e), corner(e, e)].filter(Boolean).length < 3) return { gap: null, center: null, arms: [] };
-    // 배경 밝기: 조준경 안(가운데 300px 네모)의 가운데값. 십자선은 그 절반보다 어둡다
+    // 화면 전송 그림에는 십자선을 숨긴 장이 없으므로, 십자선이 덮은 픽셀을 그림 하나에서 가려내야 한다. 십자선은
+    // '어두운 곳' 이 아니라 '가는 검은 줄' 이라, 두 가지를 함께 본다: (1) 배경 밝기(가운데 300px 네모의 가운데값)의
+    // 절반보다 어둡고, (2) 양옆(또는 위아래) NEAR px 이 둘 다 배경 밝기의 1/4(적어도 10)만큼 밝다. 어둡기만 보면
+    // 넓고 어두운 것(문짝, 들보)을 갈래로 잡고, 가늘기만 보면 담의 이음매를 잡는다 (2026-11-02 볕골에 실내가
+    // 생긴 뒤 틈이 23.5px 대신 2px 로 읽혔다). 바탕은 아래로 내려다본 바닥이라 고르다 (liveWeapon 의 GROUND_DEG)
     const mid = [];
     for (let y = RETICLE / 2 - 150; y < RETICLE / 2 + 150; y += 3) for (let x = RETICLE / 2 - 150; x < RETICLE / 2 + 150; x += 3) mid.push(g[y * RETICLE + x]);
     mid.sort((a, b) => a - b);
     const thr = Math.max(20, Math.min(100, mid[mid.length >> 1] * 0.5));
-    for (let k = 0; k < cov.length; k++) cov[k] = g[k] < thr ? 1 : 0;
+    const step = Math.max(10, Math.min(60, (mid[mid.length >> 1] * 0.25) | 0));
+    const NEAR = 6; // 갈래 굵기 2px 와 JPEG 번짐 밖
+    const px = (x, y) => (x < 0 || y < 0 || x >= RETICLE || y >= RETICLE ? 255 : g[y * RETICLE + x]);
+    for (let y = 0; y < RETICLE; y++)
+      for (let x = 0; x < RETICLE; x++) {
+        const v = g[y * RETICLE + x];
+        cov[y * RETICLE + x] = 0;
+        if (v >= thr) continue;
+        const across = Math.min(px(x - NEAR, y), px(x + NEAR, y)) - v >= step; // 세로 갈래
+        const down = Math.min(px(x, y - NEAR), px(x, y + NEAR)) - v >= step; // 가로 갈래
+        cov[y * RETICLE + x] = across || down ? 1 : 0;
+      }
     return measureReticle(cov);
   });
 }
@@ -171,6 +183,27 @@ function strips(frameDir) {
 }
 
 // ------------------------------------------------------------ 배포 빌드를 사람처럼
+
+// 아래로 내려다볼 각 (도) 과 그만큼 움직일 마우스 픽셀. 45도면 눈 높이 1.7m 에서 1.7m 앞 바닥이 가운데에 와, 옆으로 걸어도 바닥만 보인다.
+// 더 내리지 않는 까닭: 마우스는 화면 안에서만 움직일 수 있어 가운데에서 360px(46도)까지다
+const GROUND_DEG = 45;
+const GROUND_PX = Math.round(((GROUND_DEG * Math.PI) / 180) / CONFIG.VIEW.mouseSensitivity);
+// 바탕이 얼마나 어두운가: 조준경 구멍 안(가운데에서 220px 테두리 안, 구멍 반지름 317px 보다 안쪽)에서
+// 밝기 40 아래인 픽셀의 몫. 네모로 재면 구멍 밖 검은 테두리가 모서리에 들어 늘 어둡게 나온다
+async function backdropDark(page) {
+  const R = 220;
+  const png = await page.screenshot({ clip: { x: CX - R, y: CY - R, width: 2 * R, height: 2 * R }, type: "png" });
+  const g = spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout;
+  let dark = 0;
+  let n = 0;
+  for (let y = 0; y < 2 * R; y++)
+    for (let x = 0; x < 2 * R; x++) {
+      if ((x - R) ** 2 + (y - R) ** 2 > R * R) continue;
+      n++;
+      if (g[y * 2 * R + x] < 40) dark++;
+    }
+  return +(dark / n).toFixed(4);
+}
 
 // 무기 하나: 새 페이지에서 게임이 세우는 공격 시작 자리(볕골은 42, 8, 북쪽을 봄)부터. 사람처럼 키와 마우스만 쓴다
 async function liveWeapon(browser, url, id, dir) {
@@ -209,6 +242,7 @@ async function liveWeapon(browser, url, id, dir) {
     await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
   });
   const marks = [];
+  let backdrop = null;
   const mark = (name) => marks.push({ name, t: Date.now() / 1000 });
   const shots = [];
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 95, maxWidth: W, maxHeight: H, everyNthFrame: 1 });
@@ -255,6 +289,14 @@ async function liveWeapon(browser, url, id, dir) {
     await sleep(60);
     await m.up({ button: "right" });
     await sleep(400);
+    // 확대한 십자선은 가는 검은 줄이라, 바탕에 어두운 것(문짝, 들보, 열린 출입구)이 들면 갈래를 찾지 못한다.
+    // 볕골은 '민무늬로 이어지는 담' 에 상한이 있고(docs/맵.md 3.8) 2026-11-02 에 실내가 생겨 문짝과 어두운
+    // 방이 늘어, 2.86배로 확대해 옆으로 3.7m 를 걸으면 어느 쪽을 보아도 담에 어두운 것이 든다 (틈이 2px 로
+    // 읽혔다). 그래서 바탕을 바닥으로 삼는다: 실제 마우스로 시점을 아래로 내려 바닥을 보고 잰다. 퍼짐은
+    // 보는 쪽과 상관없으므로 재는 것은 그대로다. 바탕이 고른지는 아래 '바탕' 줄이 숫자로 확인한다
+    await m.move(CX, CY + GROUND_PX);
+    await sleep(300);
+    backdrop = await backdropDark(page);
   }
   if (def.kind === "gun") {
     await moveSet();
@@ -318,7 +360,7 @@ async function liveWeapon(browser, url, id, dir) {
       });
     }
   }
-  return { id, gpu, held, fired, marks, frames, shots, errors };
+  return { id, gpu, held, fired, marks, frames, shots, errors, backdrop };
 }
 
 // 표의 목표와 견준다
@@ -339,6 +381,10 @@ function judgeLive(r, tg) {
   const fovOf = (name) => (r.id === "sniper" && !name.startsWith("확대 안 함") ? scopedFov : CONFIG.VIEW.fov);
   add("HUD 의 무기가 맞다", r.held.weapon === WEAPONS[r.id].name, r.held.weapon);
   add("콘솔 오류 없음", r.errors.length === 0, r.errors.length);
+  // 확대한 십자선은 바탕이 고를 때만 잴 수 있다 (내려다본 바닥). 바탕이 어두워지면 이 줄이 먼저 떨어진다.
+  // 금 16% 는 2026-11-02 에 재어 그은 선이다: 어두운 픽셀 13.9% 인 바닥에서는 네 자세를 모두 제대로 쟀고
+  // (23, 82, 165px), 19.7% (덜 내려다보아 담 아래가 든 판)와 34.6% (내려다보지 못한 판)에서는 2px 로 읽혔다
+  if (r.backdrop !== null) add("바탕이 고르다 (내려다본 바닥, 어두운 픽셀 16% 아래)", r.backdrop < 0.16, `${(r.backdrop * 100).toFixed(1)}%`);
 
   if (tg.dot) {
     for (const name of ["서기", "뛰기"]) {

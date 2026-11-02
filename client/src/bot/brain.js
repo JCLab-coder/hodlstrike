@@ -7,7 +7,7 @@
 // 바꿔 얹는다. 목표와 까닭은 docs/기획서.md '2-1 더함. 클로드 한 판'.
 
 import { VIEW } from "../config.js";
-import { NAV, createNav, findPath, isFree, markReach, nearestFree, centerOf, randomReachable } from "./nav.js";
+import { NAV, createNav, findPath, isFree, markReach, nearestFree, centerOf, randomReachable, straight } from "./nav.js";
 
 export const BRAIN = {
   arrive: 0.35, // 길의 점에 이만큼 다가가면 다음 점
@@ -17,8 +17,8 @@ export const BRAIN = {
   fireWithinDeg: 1.2, // 조준점이 이 안이면 쏜다
   burstOn: 5, // 연사: 누르는 틱
   burstOff: 6, // 쉬는 틱
-  stuckSeconds: 3, // 이동 키를 누르는데 이 동안 0.25m 안이면 비킨다 (끼임을 재는 창 2초보다 길다)
-  stuckMeters: 0.25,
+  stuckSeconds: 3, // 이 동안 다음 점까지 거리가 stuckMeters 넘게 줄지 않으면 비킨다 (끼임을 재는 창 2초보다 길다)
+  stuckMeters: 0.25, // 나아간 것으로 치는 거리
   giveUp: 3, // 같은 목표에서 이만큼 막히면 다른 목표로
   throwFrom: 8, // hunt: 처음 본 적이 이보다 멀면 먼저 세열 수류탄을 한 번 던진다 (기록 그림에 수류탄 자리가 남는다)
   throwWithinDeg: 2, // 던질 때 시점이 이 안이면 던진다
@@ -184,34 +184,47 @@ export function think(b, obs) {
     out.aimAt = e.id;
     if (knife) {
       const flat = Math.hypot(e.point[0] - obs.self.eye[0], e.point[1] - obs.self.eye[1]);
-      if (flat > BRAIN.knifeFrom) keys.forward = Math.abs(wrap(want.yaw - cur.yaw)) < deg(BRAIN.knifeTurnDeg);
-      else if (w.id === "knife" && w.ready && err < deg(BRAIN.knifeTurnDeg)) {
-        b.melee = (b.melee + 1) % BRAIN.knifeEvery;
-        if (b.melee === 1) {
-          b.stabNext = !b.stabNext;
-          out[b.stabNext ? "alt" : "fire"] = true;
+      const to = [e.point[0], e.point[1]];
+      // 뚫린 창으로 보이는 적은 담 너머다 (2026-11-02 볕골에 실내가 생기고 나서). 보인다고 앞으로만 밀면
+      // 담에 붙어 0.5m 를 되풀이해 오갔다. 곧게 갈 수 없으면 적의 자리를 목표로 길을 찾아 돌아간다 (아래 2).
+      const detour = flat > BRAIN.knifeFrom && !straight(b.nav, [obs.self.x, obs.self.y], to);
+      if (!detour) {
+        if (flat > BRAIN.knifeFrom) keys.forward = Math.abs(wrap(want.yaw - cur.yaw)) < deg(BRAIN.knifeTurnDeg);
+        else if (w.id === "knife" && w.ready && err < deg(BRAIN.knifeTurnDeg)) {
+          b.melee = (b.melee + 1) % BRAIN.knifeEvery;
+          if (b.melee === 1) {
+            b.stabNext = !b.stabNext;
+            out[b.stabNext ? "alt" : "fire"] = true;
+          }
         }
+        b.anchor = null;
+        return out;
       }
+      if (b.target?.name !== "칼" || Math.hypot(b.target.at[0] - to[0], b.target.at[1] - to[1]) > BRAIN.arrive) {
+        b.target = { name: "칼", at: to };
+        b.path = null;
+        b.stuckCount = 0;
+      }
+      out.aimAt = null;
+    } else {
+      if (b.goal.kind === "hunt" && !b.thrown && e.dist >= BRAIN.throwFrom) b.throwing = true;
+      if (b.throwing) {
+        // 4번 칸(첫 것은 세열 수류탄)을 들고, 겨눈 쪽으로 한 번 던진다 (던지는 각은 sim 이 조준보다 위로 올린다)
+        out.slot = w.kind === "grenade" ? null : 4;
+        if (w.kind === "grenade" && w.ready && err < deg(BRAIN.throwWithinDeg)) {
+          out.fire = true;
+          b.thrown = true;
+          b.throwing = false;
+        }
+        return out;
+      }
+      if (w.kind === "gun" && w.ammo > 0 && w.ready && !w.reloading && err < deg(BRAIN.fireWithinDeg)) {
+        b.burst = (b.burst + 1) % (BRAIN.burstOn + BRAIN.burstOff);
+        out.fire = b.burst < BRAIN.burstOn;
+      } else b.burst = 0;
       b.anchor = null;
       return out;
     }
-    if (b.goal.kind === "hunt" && !b.thrown && e.dist >= BRAIN.throwFrom) b.throwing = true;
-    if (b.throwing) {
-      // 4번 칸(첫 것은 세열 수류탄)을 들고, 겨눈 쪽으로 한 번 던진다 (던지는 각은 sim 이 조준보다 위로 올린다)
-      out.slot = w.kind === "grenade" ? null : 4;
-      if (w.kind === "grenade" && w.ready && err < deg(BRAIN.throwWithinDeg)) {
-        out.fire = true;
-        b.thrown = true;
-        b.throwing = false;
-      }
-      return out;
-    }
-    if (w.kind === "gun" && w.ammo > 0 && w.ready && !w.reloading && err < deg(BRAIN.fireWithinDeg)) {
-      b.burst = (b.burst + 1) % (BRAIN.burstOn + BRAIN.burstOff);
-      out.fire = b.burst < BRAIN.burstOn;
-    } else b.burst = 0;
-    b.anchor = null;
-    return out;
   }
   b.engaged = null;
   b.burst = 0;
@@ -261,7 +274,10 @@ export function think(b, obs) {
     keys.jump = b.sidestep % 12 === 0;
     return out;
   }
-  if (!b.anchor || Math.hypot(here[0] - b.anchor.x, here[1] - b.anchor.y) > BRAIN.stuckMeters) b.anchor = { x: here[0], y: here[1], tick: obs.tick };
+  // 나아간 것은 '움직인 거리' 가 아니라 '다음 점까지 줄어든 거리' 로 잰다. 움직인 거리로 재면 담에 붙어 같은 자리를
+  // 0.7m 씩 오가는 되풀이를 막힘으로 보지 못한다 (2026-11-02 볕골 실내: 가게 문 안쪽 구석에서 20초를 오갔다)
+  const toNext = Math.hypot(next[0] - here[0], next[1] - here[1]);
+  if (!b.anchor || b.anchor.pi !== b.pi || toNext < b.anchor.d - BRAIN.stuckMeters) b.anchor = { pi: b.pi, d: toNext, tick: obs.tick };
   else if (obs.tick - b.anchor.tick > BRAIN.stuckSeconds * TICKS) {
     b.stuckCount++;
     b.anchor = null;

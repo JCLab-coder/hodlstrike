@@ -507,6 +507,44 @@
     }
    }
   },
+  "floor_wood": {
+   "name": "바닥 (낡은 나무, 실내)",
+   "source": "Kenney floor",
+   "kenney": "floor",
+   "tris": 12,
+   "size": [
+    2.0,
+    2.0,
+    0.1
+   ],
+   "materials": [
+    "timber"
+   ],
+   "role": "그 밖",
+   "original": {
+    "flat": 0.861,
+    "vivid": 0.0,
+    "pixels": 12588,
+    "sun": {
+     "hue": 227.8,
+     "sat": 0.076,
+     "val": 0.968,
+     "pixels": 11906
+    },
+    "tris": 12
+   },
+   "look": {
+    "flat": 0.173,
+    "vivid": 0.0,
+    "pixels": 12588,
+    "sun": {
+     "hue": 24.1,
+     "sat": 0.227,
+     "val": 0.41,
+     "pixels": 11906
+    }
+   }
+  },
   "cap": {
    "name": "담 위 갓돌 2m (담 꼭대기 난간)",
    "source": "직접",
@@ -704,6 +742,56 @@
      "sat": 0.404,
      "val": 0.771,
      "pixels": 14756
+    }
+   }
+  },
+  "gate_open": {
+   "name": "실내 출입구 문틀 (가로 1.6m, 높이 2.4m 구멍)",
+   "source": "직접",
+   "tris": 36,
+   "size": [
+    0.2,
+    2.0,
+    3.0
+   ],
+   "materials": [
+    "plaster"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.213,
+    "vivid": 0.008,
+    "pixels": 12076,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.405,
+     "val": 0.77,
+     "pixels": 7383
+    }
+   }
+  },
+  "wall_window": {
+   "name": "창이 뚫린 담 (가로 1.0m, 창턱 1.1m, 높이 1.2m 구멍)",
+   "source": "직접",
+   "tris": 48,
+   "size": [
+    0.1,
+    2.0,
+    3.0
+   ],
+   "materials": [
+    "plaster"
+   ],
+   "role": "담",
+   "look": {
+    "flat": 0.153,
+    "vivid": 0.013,
+    "pixels": 18230,
+    "sun": {
+     "hue": 30.2,
+     "sat": 0.406,
+     "val": 0.771,
+     "pixels": 16951
     }
    }
   },
@@ -906,7 +994,102 @@
      "pixels": 8867
     }
    }
+  },
+  "pillar": {
+   "name": "실내 나무 기둥 (한 층)",
+   "source": "직접",
+   "tris": 12,
+   "size": [
+    0.3,
+    0.3,
+    2.8
+   ],
+   "materials": [
+    "timber"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.073,
+    "vivid": 0.0,
+    "pixels": 6555,
+    "sun": {
+     "hue": 24.7,
+     "sat": 0.237,
+     "val": 0.408,
+     "pixels": 2510
+    }
+   }
+  },
+  "table": {
+   "name": "실내 나무 탁자 (1.2m x 0.8m)",
+   "source": "직접",
+   "tris": 60,
+   "size": [
+    1.2,
+    0.8,
+    0.8
+   ],
+   "materials": [
+    "timber"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.127,
+    "vivid": 0.0,
+    "pixels": 3601,
+    "sun": {
+     "hue": 23.9,
+     "sat": 0.226,
+     "val": 0.408,
+     "pixels": 2745
+    }
+   }
+  },
+  "sacks": {
+   "name": "실내 자루 더미 (0.9m)",
+   "source": "직접",
+   "tris": 36,
+   "size": [
+    0.88,
+    0.47,
+    0.7
+   ],
+   "materials": [
+    "cloth"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.171,
+    "vivid": 0.0,
+    "pixels": 3746,
+    "sun": {
+     "hue": 34.0,
+     "sat": 0.388,
+     "val": 0.567,
+     "pixels": 1494
+    }
+   }
+  },
+  "lamp": {
+   "name": "실내 등 (천장에 매단 쇠 등갓)",
+   "source": "직접",
+   "tris": 24,
+   "size": [
+    0.28,
+    0.28,
+    0.46
+   ],
+   "materials": [
+    "rust"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.005,
+    "vivid": 0.0,
+    "pixels": 413,
+    "sun": null
+   }
   }
  },
- "renders": "harness-output/kit-2026-11-01T03-39-34"
+ "renders": "harness-output/kit-2026-11-02T11-37-40"
 }

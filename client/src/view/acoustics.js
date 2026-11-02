@@ -18,12 +18,16 @@ export const SPACE = {
   roofRays: 12,
   roofSpread: 2.0,
   roofCover: 0.4, // 2026-11-01 볕골과 시험장에서 잰 값: 트인 길과 마당 0~0.08, 살 지붕 0.54~0.62, 천막 1.0, 시험장 차양 0.69
+  // 실내: 머리 위를 덮은 것이 '천장' 인 곳 (1층 방, docs/맵.md 3.15). 골목 지붕이나 천막이 덮은 곳과 가른다.
+  // 둘레까지 얼마나 트였는지로는 갈리지 않는다: 꺾인 골목은 광선이 8m 만에 막히고(시장 골목 7.97m),
+  // 방은 열린 출입구로 광선이 빠져나가 26.9m 까지 간다 (장터 가게). 머리 위에 무엇이 있는지가 또렷한 금이다.
+  ceilingPart: "천장", // client/src/sim/collision.js 가 실내 천장 상자에 다는 이름
   alleyWidth: 5.5, // 맞은편 두 방향 거리의 합(폭)이 가장 좁은 곳이 이 안이고
   alleyLong: 2, // 그 폭에 직각인 폭이 이 배 넘게 길면 좁은 골목 (마당 모퉁이는 대각선 폭이 좁아도 골목이 아니다)
   mixSeconds: 0.3, // 공간이 바뀌면 이 동안 섞는다
 };
-export const SPACES = ["alley", "open", "roof"];
-export const SPACE_NAME = { alley: "골목", open: "트임", roof: "지붕 아래" };
+export const SPACES = ["alley", "open", "roof", "indoor"];
+export const SPACE_NAME = { alley: "골목", open: "트임", roof: "지붕 아래", indoor: "실내" };
 
 // 머리 위를 올려다보는 자리 (황금각 나선, 가운데와 둘레 roofRays 개)
 const UP_SPOTS = [[0, 0]];
@@ -33,10 +37,11 @@ for (let i = 0; i < SPACE.roofRays; i++) {
   UP_SPOTS.push([Math.cos(a) * r, Math.sin(a) * r]);
 }
 
-/** 머리 위가 덮인 몫 (0~1)과 바로 위가 막힌 거리 */
+/** 머리 위가 덮인 몫 (0~1), 그 가운데 천장이 덮은 몫, 바로 위가 막힌 거리 */
 export function roofCover(boxes, eye) {
   let valid = 0;
   let covered = 0;
+  let ceiled = 0;
   let up = SPACE.roofMax + 1;
   for (const [ox, oy] of UP_SPOTS) {
     const x = eye[0] + ox * SPACE.roofSpread;
@@ -52,15 +57,22 @@ export function roofCover(boxes, eye) {
     if (inside) continue;
     valid++;
     let best = SPACE.roofMax + 1;
+    let part = null;
     const from = [x, y, eye[2]];
     for (const b of rayBoxes(boxes, from, [0, 0, 1], best)) {
       const r = rayBox(from, [0, 0, 1], b, best);
-      if (r && r.dist < best) best = r.dist;
+      if (r && r.dist < best) {
+        best = r.dist;
+        part = b.part;
+      }
     }
-    if (best <= SPACE.roofMax) covered++;
+    if (best <= SPACE.roofMax) {
+      covered++;
+      if (part === SPACE.ceilingPart) ceiled++;
+    }
     if (ox === 0 && oy === 0) up = best;
   }
-  return { cover: valid ? covered / valid : 0, up };
+  return { cover: valid ? covered / valid : 0, ceil: valid ? ceiled / valid : 0, up };
 }
 
 // 귀 자리 eye [x, y, z] 에서 공간을 고른다. 돌려주는 것: { space, cover, up, width, dists }
@@ -74,7 +86,7 @@ export function measureSpace(boxes, eye) {
     }
     return best;
   };
-  const { cover, up } = roofCover(boxes, eye);
+  const { cover, ceil, up } = roofCover(boxes, eye);
   const dists = [];
   for (let i = 0; i < SPACE.rays; i++) {
     const a = (i / SPACE.rays) * Math.PI * 2;
@@ -85,13 +97,17 @@ export function measureSpace(boxes, eye) {
   const narrow = widths.indexOf(Math.min(...widths));
   const width = widths[narrow];
   const across = widths[(narrow + half / 2) % half]; // 직각 방향의 폭
-  const space = cover >= SPACE.roofCover ? "roof" : width <= SPACE.alleyWidth && across >= SPACE.alleyLong * width ? "alley" : "open";
-  return { space, cover: +cover.toFixed(2), up: +up.toFixed(2), width: +width.toFixed(2), across: +across.toFixed(2), dists: dists.map((d) => +d.toFixed(2)) };
+  const far = Math.max(...dists);
+  const space = cover >= SPACE.roofCover
+    ? (ceil >= SPACE.roofCover ? "indoor" : "roof")
+    : width <= SPACE.alleyWidth && across >= SPACE.alleyLong * width ? "alley" : "open";
+  return { space, cover: +cover.toFixed(2), ceil: +ceil.toFixed(2), up: +up.toFixed(2), width: +width.toFixed(2), across: +across.toFixed(2), far: +far.toFixed(2), dists: dists.map((d) => +d.toFixed(2)) };
 }
 
 // 섞기: 공간마다 몫(0~1, 합 1). 바뀐 때부터 mixSeconds 동안 앞 몫에서 새 공간 1 로 곧게 옮긴다
 export function createMixer(start = "open") {
-  return { space: start, from: { alley: 0, open: 0, roof: 0, [start]: 1 }, since: -Infinity, mix: { alley: 0, open: 0, roof: 0, [start]: 1 } };
+  const zero = () => Object.fromEntries(SPACES.map((s) => [s, 0]));
+  return { space: start, from: { ...zero(), [start]: 1 }, since: -Infinity, mix: { ...zero(), [start]: 1 } };
 }
 
 // 초(now)에 공간 space 일 때의 몫. 공간이 바뀌면 지금 몫에서 다시 섞기 시작한다

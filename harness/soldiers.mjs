@@ -88,7 +88,7 @@ try {
     }
   }
 
-  // 2) 30m 크기: 바탕 다섯 자리에서 두 팀을 15m 떨어뜨려 나란히 세우고, 화면을 절반으로 줄인다.
+  // 2) 30m 크기: 바탕 여섯 자리에서 두 팀을 15m 떨어뜨려 나란히 세우고, 화면을 절반으로 줄인다.
   // 한 자리로 재면 '어디서나 보인다' 를 말할 수 없다. 자리마다 재고 가장 나쁜 값으로 판정한다 (docs/화풍.md 3.3)
   const far = async (spot, present) =>
     H(async ({ present, spot, dir, side }) => {
@@ -177,9 +177,9 @@ try {
   const worst = (key) => fars.reduce((a, f) => (f[key] < a[key] ? f : a));
   for (const [key, label, want] of [["tigerBg", "적호와 바탕", T.tiger_bg], ["wolfBg", "청랑과 바탕", T.wolf_bg], ["teams", "두 팀 사이", T.teams]]) {
     const w = worst(key);
-    checks.push({ label: `30m ${label} 색 차이: 바탕 다섯 가운데 가장 나쁜 값이 ${want.min} 이상`, ok: w[key] >= want.min, got: `${w[key].toFixed(1)} (${w.name}), 다섯 자리 ${fars.map((f) => f[key].toFixed(1)).join(", ")}` });
+    checks.push({ label: `30m ${label} 색 차이: 바탕 ${fars.length}자리 가운데 가장 나쁜 값이 ${want.min} 이상`, ok: w[key] >= want.min, got: `${w[key].toFixed(1)} (${w.name}), ${fars.map((f) => f[key].toFixed(1)).join(", ")}` });
   }
-  // 바탕 다섯을 한 장으로
+  // 바탕 여섯을 한 장으로
   {
     const pic = (f) => `data:image/png;base64,${readFileSync(join(out, f)).toString("base64")}`;
     await page.setViewportSize({ width: 5 * 324, height: 400 });
@@ -193,7 +193,7 @@ try {
   await page.setViewportSize({ width: 6 * 200, height: 2 * 300 + 60 });
   await page.setContent(`<body style="margin:0;background:#222;color:#eee;font:13px sans-serif;display:flex;flex-wrap:wrap">${names.map((n) => `<div style="width:200px"><div>${TEAM[n.split("-")[0]].name} ${n.split("-").slice(1).join(" ")}</div><img src="${img(n)}" width="200" height="280"></div>`).join("")}</body>`);
   await page.screenshot({ path: join(out, "군인 모음.png"), fullPage: true });
-  // 앞 판들과 위아래로: 군인 모음과 바탕 다섯의 30m 크기 (--before '이름=폴더' 를 여러 번)
+  // 앞 판들과 위아래로: 군인 모음과 바탕 여섯의 30m 크기 (--before '이름=폴더' 를 여러 번)
   const befores = process.argv.flatMap((v, i) => (process.argv[i - 1] === "--before" ? [v] : []));
   if (befores.length) {
     const pic = (d, f) => `data:image/png;base64,${readFileSync(join(d, f)).toString("base64")}`;

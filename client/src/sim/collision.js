@@ -47,16 +47,21 @@ export function buildColliders(plan) {
 
   // ---- 평면도 읽기 (blender/build_byeotgol.py 의 plan_helpers 와 같은 규칙)
   const inRect = (x, y, r) => x > r[0] && y > r[1] && x < r[2] && y < r[3];
-  const inBlock = (x, y) => {
-    if (!plan.layout) return false;
-    if (x < 0 || y < 0 || x > W || y > H) return true;
-    return plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] !== ".";
+  // 배치의 글자: '#' 덩어리, '.' 바깥 길, 'o' 1층 실내 (docs/맵.md 3.15). 맵 밖은 덩어리로 친다
+  const charAt = (x, y) => {
+    if (!plan.layout) return ".";
+    if (x < 0 || y < 0 || x > W || y > H) return "#";
+    return plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] ?? "#";
   };
+  const inBlock = (x, y) => charAt(x, y) !== "."; // 건물 쪽 (덩어리와 실내). 담 높이와 층 수, 지붕을 고르는 쪽
   const rowsAt = (x, y) => (plan.heights ?? []).find((h) => inRect(x, y, h.rect))?.rows ?? plan.wallRows ?? 1;
   // 담 한 칸의 꼭대기: 그 담이 둘러싼 덩어리의 층 수 x 층 높이 (층이 없는 평면도는 wallHeight 하나)
   const wallTop = (bx, by) => (plan.heights || plan.wallRows ? rowsAt(bx, by) * rowH : plan.wallHeight);
 
   const doors = new Map((plan.doors ?? []).map((d) => [key(d.at), d]));
+  // 뚫린 창은 { at: [x, y] } 로 적은 것만이다 (docs/맵.md 3.15). 첫 블록(시험장)의 windows 는 좌표만 적은
+  // 옛 형식이고 담 표면의 장식이라 담을 뚫지 않는다
+  const windows = new Map((plan.windows ?? []).filter((w) => Array.isArray(w?.at)).map((w) => [key(w.at), w]));
 
   // ---- 담, 문틀과 문짝, 갓돌, 창과 띠 (담 두께 안이나 봐 주는 틈 안의 것은 담 상자가 대신한다)
   const corners = new Map(); // 담이 꺾이는 점마다 가장 높은 담의 층 수
@@ -76,12 +81,14 @@ export function buildColliders(plan) {
       const cy = ay + dy * (S * i + S / 2);
       // 담 양쪽 반 칸 안쪽 가운데에서 덩어리 쪽을 찾는다 (그 덩어리의 층 수가 이 담의 높이다)
       const sides = [[cx - dy * 0.5, cy + dx * 0.5], [cx + dy * 0.5, cy - dx * 0.5]];
-      const block = sides.find((p) => inBlock(p[0], p[1])) ?? sides[0];
-      const open = sides.find((p) => !inBlock(p[0], p[1])) ?? sides[0];
-      const out = [(open[0] - cx) * 2, (open[1] - cy) * 2]; // 길 쪽 단위 벡터
+      // 담 높이는 덩어리 쪽에서 읽고(덩어리가 없으면 실내 쪽), 장식은 열린 쪽을 향한다(바깥 길이 없으면 실내 쪽)
+      const block = sides.find((p) => charAt(p[0], p[1]) === "#") ?? sides.find((p) => charAt(p[0], p[1]) === "o") ?? sides[0];
+      const open = sides.find((p) => charAt(p[0], p[1]) === ".") ?? sides.find((p) => charAt(p[0], p[1]) === "o") ?? sides[0];
+      const out = [(open[0] - cx) * 2, (open[1] - cy) * 2]; // 열린 쪽 단위 벡터
       const height = wallTop(block[0], block[1]);
       top = Math.max(top, height);
       const door = doors.get(key([cx, cy]));
+      const win = windows.get(key([cx, cy]));
       // 담 방향으로 [from, to] 구간, 가로지르는 두께 thickness 인 상자 (across 는 길 쪽으로 옮기는 거리)
       const piece = (part, from, to, thickness, zMin, zMax, material = wallMaterial, across = 0) => {
         const mid = (from + to) / 2;
@@ -96,10 +103,14 @@ export function buildColliders(plan) {
 
       if (door) {
         // 문틀(담의 재질)과, 닫힌 문이면 구멍을 막는 문짝(문의 재질). 문짝은 문틀과 같은 두께로 둔다.
-        piece("문틀", -S / 2, -C.doorHalfWidth, C.doorThick, 0, height + C.capHeight);
-        piece("문틀", C.doorHalfWidth, S / 2, C.doorThick, 0, height + C.capHeight);
-        piece("문틀", -C.doorHalfWidth, C.doorHalfWidth, C.doorThick, C.doorHeight, height + C.capHeight);
-        if (door.kind === "closed") piece("문짝", -C.doorHalfWidth, C.doorHalfWidth, C.doorThick, 0, C.doorHeight, door.material ?? mat.door);
+        // 'indoor' 는 실내 출입구라 구멍이 더 넓고 높고 문짝이 없다 (docs/맵.md 3.15).
+        // 첫 블록(시험장)의 'open' 은 문짝만 없는 여느 폭의 문이라 그대로 둔다
+        const half = door.kind === "indoor" ? C.openHalfWidth : C.doorHalfWidth;
+        const tall = door.kind === "indoor" ? C.openHeight : C.doorHeight;
+        piece("문틀", -S / 2, -half, C.doorThick, 0, height + C.capHeight);
+        piece("문틀", half, S / 2, C.doorThick, 0, height + C.capHeight);
+        piece("문틀", -half, half, C.doorThick, tall, height + C.capHeight);
+        if (door.kind === "closed") piece("문짝", -half, half, C.doorThick, 0, tall, door.material ?? mat.door);
         // 문 위 차양과 간판 (담 밖으로 많이 내민다)
         if (dec.gate) {
           const g = dec.gate;
@@ -109,6 +120,15 @@ export function buildColliders(plan) {
           const sg = dec.sign;
           piece("간판", -sg.size[0] / 2, sg.size[0] / 2, 0.08, sg.z, sg.z + sg.size[1], wallMaterial, sg.out);
         }
+      } else if (win && dec.window) {
+        // 뚫린 창: 창턱 아래, 창 위, 창 좌우 네 토막. 시야와 총알은 구멍을 지나고 몸은 지나가지 못한다
+        const wn = dec.window;
+        const half = wn.width / 2;
+        const top2 = wn.sill + wn.height;
+        piece("창 아래", -S / 2, S / 2, C.windowThick, 0, wn.sill);
+        piece("창 위", -S / 2, S / 2, C.windowThick, top2, height + C.capHeight);
+        piece("창 옆", -S / 2, -half, C.windowThick, wn.sill, top2);
+        piece("창 옆", half, S / 2, C.windowThick, wn.sill, top2);
       } else {
         piece("담", -S / 2, S / 2, C.wallThick, 0, height + C.capHeight);
       }
@@ -166,6 +186,32 @@ export function buildColliders(plan) {
           const tk = C.tank ?? { size: [1.6, 1.0, 0.9], in: 1.4 };
           add("지붕소품", x1 - tk.in, y1 - tk.in, tk.size[0] / 2, tk.size[1] / 2, topZ, topZ + tk.size[2]);
         }
+      }
+    }
+  }
+
+  // ---- 실내 천장: 'o' 칸을 네모로 묶어 한 장씩 (지붕과 같은 차례로 묶는다, docs/맵.md 3.15).
+  // 아랫면이 천장 높이이고 두께를 더하면 한 층이 된다. 그 위 층과 평평한 지붕은 따로 덮인다
+  if (dec.ceiling && plan.layout) {
+    const ce = dec.ceiling;
+    const cells = new Set();
+    plan.layout.forEach((line, r) => [...line].forEach((ch, c) => { if (ch === "o") cells.add(c * 4096 + r); }));
+    const done = new Set();
+    for (let r = 0; r < plan.layout.length; r++) {
+      for (let c = 0; c < plan.layout[r].length; c++) {
+        const k0 = c * 4096 + r;
+        if (done.has(k0) || !cells.has(k0)) continue;
+        const has = (i, j) => cells.has((c + i) * 4096 + (r + j)) && !done.has((c + i) * 4096 + (r + j));
+        let w2 = 0;
+        while (has(w2, 0)) w2++;
+        let h2 = 0;
+        while (Array.from({ length: w2 }, (_, i) => has(i, h2)).every(Boolean)) h2++;
+        for (let i = 0; i < w2; i++) for (let j = 0; j < h2; j++) done.add((c + i) * 4096 + (r + j));
+        const x0 = c * S;
+        const x1 = (c + w2) * S;
+        const y1 = H - r * S;
+        const y0 = H - (r + h2) * S;
+        add("천장", (x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2, ce.z, ce.z + ce.thick);
       }
     }
   }
@@ -238,6 +284,18 @@ export function buildColliders(plan) {
     const half = crate.size / 2;
     const z = crate.z ?? 0;
     add("상자", crate.at[0], crate.at[1], half, half, z, z + crate.size, crate.material ?? mat.crate, ((crate.yaw ?? 0) * Math.PI) / 180);
+  }
+
+  // ---- 실내 소품: 기둥, 탁자, 자루 (평면도의 props, docs/맵.md 3.15)
+  for (const pr of plan.props ?? []) {
+    const spec = C.props?.[pr.kind];
+    if (!spec?.boxes) continue;
+    const yaw = ((pr.yaw ?? 0) * Math.PI) / 180;
+    const cos = Math.cos(yaw);
+    const sin = Math.sin(yaw);
+    for (const [dx, dy, sx, sy, z0, z1] of spec.boxes) {
+      add("소품", pr.at[0] + dx * cos - dy * sin, pr.at[1] + dx * sin + dy * cos, sx / 2, sy / 2, z0, z1, spec.material ?? mat.crate, yaw);
+    }
   }
 
   // ---- 낮은 담 (평면도에 lowWalls 가 있으면)

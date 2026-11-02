@@ -39,6 +39,8 @@ SHOTS = [
     ("우물터 남문에서", (84, 57), 0),
     ("공격 시작에서 가운데 길로", (50, 10), 350),
     ("수비 광장", (40, 88), 95),
+    ("장터 가운데 가게 안", (16, 50.5), 0),
+    ("시장 골목 가게 안", (33, 13), 270),
 ]
 
 
@@ -74,9 +76,10 @@ def kb_rows(plan, x, y):
 
 
 def is_landmark(plan, x, y):
+    """담을 돌로 세울 자리인가 ("stone": false 인 이름표는 회벽이다, build_byeotgol.py 와 같은 규칙)"""
     for lm in plan.get("landmarks", []):
         x0, y0, x1, y1 = lm["rect"]
-        if x0 < x < x1 and y0 < y < y1:
+        if x0 < x < x1 and y0 < y < y1 and lm.get("stone", True):
             return True
     return False
 

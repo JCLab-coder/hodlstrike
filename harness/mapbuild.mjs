@@ -236,7 +236,9 @@ function planMap(h) {
 }
 
 const inRect0 = (x, y, r) => x > r[0] && x < r[2] && y > r[1] && y < r[3];
-const inBlock0 = (x, y) => (x < 0 || y < 0 || x > W || y > H ? true : plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] !== ".");
+// 배치의 글자 ( '#' 덩어리, '.' 바깥 길, 'o' 1층 실내. 맵 밖은 덩어리, docs/맵.md 3.15)
+const charAt0 = (x, y) => (x < 0 || y < 0 || x > W || y > H ? "#" : plan.layout[Math.floor((H - y) / S)]?.[Math.floor(x / S)] ?? "#");
+const inBlock0 = (x, y) => charAt0(x, y) !== ".";
 const rowsAt0 = (x, y) => (plan.heights ?? []).find((h) => inRect0(x, y, h.rect))?.rows ?? (plan.wallRows ?? 2);
 
 // ------------------------------------------------------------ 재기
@@ -313,7 +315,8 @@ for (const w of plan.walls) {
     const cx = ax + dx * (S * i + S / 2);
     const cy = ay + dy * (S * i + S / 2);
     const sides = [[cx - dy * 0.5, cy + dx * 0.5], [cx + dy * 0.5, cy - dx * 0.5]];
-    const [bxk, byk] = sides.find(([x, y]) => inBlock(x, y)) ?? sides[0];
+    // 담 높이는 덩어리 쪽에서 읽는다 (덩어리가 없으면 실내 쪽). 충돌과 세우기가 쓰는 규칙과 같아야 한다
+    const [bxk, byk] = sides.find(([x, y]) => charAt0(x, y) === "#") ?? sides.find(([x, y]) => charAt0(x, y) === "o") ?? sides[0];
     seg.push({ cx, cy, rows: rowsAt(bxk, byk), key: `${cx},${cy}` });
   }
   faces.push(seg);
