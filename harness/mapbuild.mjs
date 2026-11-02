@@ -55,7 +55,7 @@ function readTargets(md, name) {
 const md = readFileSync(DOC, "utf8");
 const T = { ...readTargets(md, "세우기 목표"), ...readTargets(md, "장식 목표") };
 for (const k of ["build_foot", "build_eye", "build_choke", "build_rows", "build_mb", "build_tris",
-                 "decor_blank", "decor_storey", "decor_same", "decor_roof"]) {
+                 "decor_blank", "decor_storey", "decor_same", "decor_roof", "decor_indoor"]) {
   if (!T[k]) throw new Error(`docs/맵.md 의 세우기 목표 또는 장식 목표 표에 '${k}' 줄이 없다`);
 }
 // 세우기가 남긴 '어느 칸에 무엇을 놓았는지'. 없으면 장식이 하나도 없는 것으로 친다
@@ -335,6 +335,10 @@ check("담 높이가 평면도의 층 수와 어긋난 칸", wrongRows.length, T
 // ------------------------------------------------------------ 마을로 보이는가 (docs/맵.md 3.8)
 
 const at = (key) => built.walls?.[key] ?? {};
+// 세우기가 칸마다 적은 '장식이 향하는 쪽'. 없는 기록이면 장식 셈이 모두 거짓이 되므로 바로 멈춘다
+if (Object.keys(built.walls ?? {}).length && !Object.values(built.walls).some((d) => d.face)) {
+  throw new Error("docs/맵/세운맵.json 에 칸마다의 'face'(장식이 향하는 쪽)가 없다. blender/build_byeotgol.py 를 다시 돌린다");
+}
 let blank = 0;
 let sameRun = 0;
 const dullFaces = [];
@@ -343,8 +347,20 @@ for (const seg of faces) {
   let matRun = 0;
   let lastMat = null;
   const storeys = {};
+  let roadLen = 0;
+  let roadRows = 0;
   for (const c of seg) {
     const d = at(c.key);
+    // 방 안쪽을 향한 칸은 길에서 보이지 않는다. 3.8 은 '길에서 보는 마을' 을 재므로 빼고,
+    // 이어지던 민무늬 줄은 거기서 끊는다 (그 칸이 길에서 보이는 줄의 가운데를 잇지 않는다)
+    if (d.face === "indoor") {
+      run = 0;
+      matRun = 0;
+      lastMat = null;
+      continue;
+    }
+    roadLen += S;
+    roadRows = Math.max(roadRows, c.rows);
     const plain = !(d.windows?.length || d.door || d.sign || d.awning);
     run = plain ? run + S : 0;
     blank = Math.max(blank, run);
@@ -355,16 +371,28 @@ for (const seg of faces) {
     for (const st of d.windows ?? []) storeys[st] = true;
     if (d.door) storeys[0] = true;
   }
-  const rows = Math.max(...seg.map((c) => c.rows));
-  if (seg.length * S >= 6) {
+  if (roadLen >= 6) {
     const missing = [];
-    for (let st = 0; st < rows; st++) if (!storeys[st]) missing.push(st + 1);
-    if (missing.length) dullFaces.push(`(${seg[0].cx.toFixed(0)}, ${seg[0].cy.toFixed(0)}) ${seg.length * S}m, ${missing.join("")}층`);
+    for (let st = 0; st < roadRows; st++) if (!storeys[st]) missing.push(st + 1);
+    if (missing.length) dullFaces.push(`(${seg[0].cx.toFixed(0)}, ${seg[0].cy.toFixed(0)}) ${roadLen}m, ${missing.join("")}층`);
   }
 }
 check("민무늬로 이어지는 가장 긴 담", blank, T.decor_blank, "m");
 check("층이 읽히지 않는 담 면", dullFaces.length, T.decor_storey, "면");
 check("같은 재질이 이어지는 가장 긴 담", sameRun, T.decor_same, "m");
+
+// 방 안은 방답게 (docs/맵.md 3.16). 방 안쪽을 향한 면에 바깥 장식(덧문, 간판, 차양)이 붙으면
+// 방 안이 길처럼 보인다. 세운 기록에서 그 수를 센다 (뚫린 창과 출입구, 담 아래 띠는 센 것에 들지 않는다)
+let indoorDecor = 0;
+const indoorSpots = [];
+for (const [key, d] of Object.entries(built.walls ?? {})) {
+  if (d.face !== "indoor") continue;
+  const kinds = [d.shutters?.length ? `덧문 ${d.shutters.length}` : null, d.sign ? "간판" : null, d.awning ? "차양" : null].filter(Boolean);
+  if (!kinds.length) continue;
+  indoorDecor += (d.shutters?.length ?? 0) + (d.sign ? 1 : 0) + (d.awning ? 1 : 0);
+  indoorSpots.push(`(${key}) ${kinds.join(", ")}`);
+}
+check("방 안쪽을 향한 면에 붙은 바깥 장식 (덧문, 간판, 차양)", indoorDecor, T.decor_indoor, "개");
 
 // 지붕 없는 건물 칸: 덩어리 칸 가운데 그 위에 아무것도 없는 칸
 let noRoof = 0;
@@ -390,6 +418,7 @@ for (const [key, d] of Object.entries(diffs)) {
 }
 if (shut.length) console.log("\n막힌 병목: " + shut.join(", "));
 if (dullFaces.length) console.log(`\n층이 읽히지 않는 담 면 ${dullFaces.length}개 가운데 앞 8개: ` + dullFaces.slice(0, 8).join(" / "));
+if (indoorSpots.length) console.log(`\n방 안쪽을 향한 바깥 장식 ${indoorSpots.length}칸 가운데 앞 12개: ` + indoorSpots.slice(0, 12).join(" / "));
 if (wrongRows.length) console.log(`\n높이가 어긋난 칸 ${wrongRows.length}개 가운데 앞 10개: ` + wrongRows.slice(0, 10).join(" / "));
 
 if (process.argv.includes("--png")) {

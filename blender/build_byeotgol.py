@@ -141,8 +141,13 @@ def plan_helpers(plan):
 # ---------------------------------------------------------------- 세우기
 
 
-def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, only=None):
-    """담 한 칸의 장식: 창(담 두께 안), 문짝과 들보와 차양과 간판 (모두 눈 높이 위이거나 담 안)"""
+def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, only=None, indoor=False):
+    """담 한 칸의 장식: 창(담 두께 안), 문짝과 들보와 차양과 간판 (모두 눈 높이 위이거나 담 안)
+
+    indoor=True 면 그 면은 방 안쪽을 본다. 바깥 장식(덧문과 그 인방과 창턱, 간판, 차양)은 놓지 않는다.
+    붙이면 방 안이 길처럼 보인다 (저자 판정 2026-11-02, docs/맵.md 3.16). 방 안에 남는 것은 담에
+    뚫은 창과 출입구(둘 다 평면도가 자리를 정한다), 소품, 담 아래 띠다. 문짝과 그 위 들보는
+    출입구의 한 몫이라 그대로 둔다 (문짝은 게임 충돌과 같은 자리다)"""
     nx, ny = out[0] * 2, out[1] * 2  # 길 쪽 단위 벡터
     wn = dec["window"]
     if door:
@@ -156,14 +161,17 @@ def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, o
             put_box(g["leafPiece"], f"leaf_{cx}_{cy}", (cx, cy), (0.9, 0.2, 2.1), 0.0, yaw + math.pi / 2)
         put_box(g["lintelPiece"], f"lintel_{cx}_{cy}", (cx + nx * 0.03, cy + ny * 0.03),
                 (2 * hole_half + 0.4, 0.16, 0.18), hole_top, yaw + math.pi / 2)
-        o = g["awningOut"]
-        put_box(g["awningPiece"], f"awn_{cx}_{cy}", (cx + nx * o / 2, cy + ny * o / 2), (1.6, o, 0.08), g["awningZ"], yaw + math.pi / 2)
-        sg = dec["sign"]
-        put_box(sg["piece"], f"sign_{cx}_{cy}", (cx + nx * sg["out"], cy + ny * sg["out"]),
-                (sg["size"][0], 0.08, sg["size"][1]), sg["z"], yaw + math.pi / 2)
-        rec["sign"] = True
-        rec["awning"] = True
+        if not indoor:
+            o = g["awningOut"]
+            put_box(g["awningPiece"], f"awn_{cx}_{cy}", (cx + nx * o / 2, cy + ny * o / 2), (1.6, o, 0.08), g["awningZ"], yaw + math.pi / 2)
+            sg = dec["sign"]
+            put_box(sg["piece"], f"sign_{cx}_{cy}", (cx + nx * sg["out"], cy + ny * sg["out"]),
+                    (sg["size"][0], 0.08, sg["size"][1]), sg["z"], yaw + math.pi / 2)
+            rec["sign"] = True
+            rec["awning"] = True
     for r in range(rows):
+        if indoor:  # 방 안쪽 면에는 덧문도 그 인방도 창턱도 놓지 않는다
+            break
         if only is None and (idx + r) % wn["every"] != 0:
             continue
         if only is not None and r != only:
@@ -184,6 +192,7 @@ def decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, idx, o
             put_box(wn["sillPiece"], f"sill_{cx}_{cy}_{r}", (cx + nx * o / 2, cy + ny * o / 2),
                     (wn["width"] + 0.2, o + 0.1, 0.1), z - 0.12, yaw + math.pi / 2)
         rec["windows"].append(r)
+        rec["shutters"].append(r)  # 덧문(담에 붙인 판자)과 담에 뚫은 창을 가려 적는다
 
 
 def build_map(scene, pieces, plan):
@@ -260,7 +269,10 @@ def build_map(scene, pieces, plan):
             key = f"{cx:g},{cy:g}"
             door = doors.get(key)
             win = windows.get(key)
-            rec = {"material": "wall_stone" if stone else pid, "windows": []}
+            # 장식이 향하는 쪽: '.' 바깥 길, 'o' 방 안, 그 밖은 담에 묻혀 어디서도 안 보이는 면.
+            # 방 안쪽 면에는 바깥 장식(덧문, 간판, 차양)을 놓지 않는다 (docs/맵.md 3.16, harness/mapbuild.mjs 가 센다)
+            face_side = {".": "road", "o": "indoor"}.get(char_at(oxk, oyk), "block")
+            rec = {"material": "wall_stone" if stone else pid, "face": face_side, "windows": [], "shutters": []}
             for r in range(rows):
                 if r == 0 and door:
                     piece = dec["gate"]["openPiece"] if door.get("kind") == "indoor" else dec["gate"]["framePiece"]
@@ -275,21 +287,24 @@ def build_map(scene, pieces, plan):
                     put(pid, f"wall_{i}_{r}_{int(cx)}_{int(cy)}", cx, cy, r * row_h, yaw)
             put("cap", f"cap_{int(cx)}_{int(cy)}", cx, cy, rows * row_h, yaw)
             if dec:
-                decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, i)
+                decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, door, i, indoor=face_side == "indoor")
             built_walls[key] = rec
-            face.append((rec, cx, cy, out, yaw, rows, i))
-        # 층이 읽히게: 이 면에서 창도 문도 없는 층이 있으면 가장 높은 칸에 창을 하나 더 (docs/맵.md 3.8)
-        if dec and face and len(face) * s >= 6:
+            face.append((rec, cx, cy, out, yaw, rows, i, face_side))
+        # 층이 읽히게: 이 면에서 창도 문도 없는 층이 있으면 가장 높은 칸에 창을 하나 더 (docs/맵.md 3.8).
+        # 길에서 보이는 칸만 센다. 방 안쪽을 보는 칸에 놓으면 길에서는 그 층이 그대로 안 읽히고
+        # 방 안에만 덧문이 생긴다 (docs/맵.md 3.16)
+        road_face = [f for f in face if f[7] == "road"]
+        if dec and road_face and len(road_face) * s >= 6:
             have = set()
-            for rec, *_ in face:
+            for rec, *_ in road_face:
                 have.update(rec["windows"])
                 if rec.get("door"):
                     have.add(0)
-            tall = max(face, key=lambda f: f[5])
+            tall = max(road_face, key=lambda f: f[5])
             for r in range(tall[5]):
                 if r in have:
                     continue
-                rec, cx, cy, out, yaw, rows, i = tall
+                rec, cx, cy, out, yaw, rows, i, _ = tall
                 decorate_cell(put_box, dec, rec, cx, cy, out, yaw, rows, row_h, None, i, only=r)
         # 담 아래 띠와 층 사이 띠: 구간마다 한 줄씩 (칸마다 두면 삼각형이 너무 는다)
         if dec:

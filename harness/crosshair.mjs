@@ -169,6 +169,21 @@ function reticleStrips(frameDir, from) {
   });
 }
 
+// 화면 전송 장의 크기 (JPEG 머리의 SOF 토막에서 읽는다)
+function jpegSize(b) {
+  for (let i = 2; i + 9 < b.length; ) {
+    if (b[i] !== 0xff) return null;
+    const m = b[i + 1];
+    if (m === 0xd8 || m === 0xd9 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+    i += 2 + b.readUInt16BE(i + 2);
+  }
+  return null;
+}
+
 // 장 파일들에서 가운데 가로 두 줄, 세로 두 줄을 뽑는다
 function strips(frameDir) {
   const run = (crop) => {
@@ -236,9 +251,18 @@ async function liveWeapon(browser, url, id, dir) {
   mkdirSync(join(dir, "장"), { recursive: true });
   const cdp = await page.context().newCDPSession(page);
   const times = [];
+  let odd = 0;
   cdp.on("Page.screencastFrame", async (f) => {
-    times.push(f.metadata.timestamp);
-    writeFileSync(join(dir, "장", String(times.length).padStart(5, "0") + ".jpg"), Buffer.from(f.data, "base64"));
+    const jpg = Buffer.from(f.data, "base64");
+    const sz = jpegSize(jpg);
+    // 크롬은 드물게 창 크기와 다른 작은 장을 보낸다 (2026-11-03 편 마무리에서 저격총 648장 가운데 119번째가
+    // 440×248). 크기가 섞인 장 묶음은 ffmpeg 의 crop 이 다시 잡히지 않아 재기가 멈추므로, 그 장은 버리고 센다.
+    // 많이 버려지면 아래 '화면 전송 장 크기가 고르다' 줄이 떨어진다
+    if (!sz || sz.w !== W || sz.h !== H) odd++;
+    else {
+      times.push(f.metadata.timestamp);
+      writeFileSync(join(dir, "장", String(times.length).padStart(5, "0") + ".jpg"), jpg);
+    }
     await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
   });
   const marks = [];
@@ -360,7 +384,7 @@ async function liveWeapon(browser, url, id, dir) {
       });
     }
   }
-  return { id, gpu, held, fired, marks, frames, shots, errors, backdrop };
+  return { id, gpu, held, fired, marks, frames, shots, errors, backdrop, odd };
 }
 
 // 표의 목표와 견준다
@@ -381,6 +405,10 @@ function judgeLive(r, tg) {
   const fovOf = (name) => (r.id === "sniper" && !name.startsWith("확대 안 함") ? scopedFov : CONFIG.VIEW.fov);
   add("HUD 의 무기가 맞다", r.held.weapon === WEAPONS[r.id].name, r.held.weapon);
   add("콘솔 오류 없음", r.errors.length === 0, r.errors.length);
+  // 크기가 다른 장은 버린다 (위 Page.screencastFrame). 한두 장이 비어도 60장/초로 찍으니 재기는 그대로지만,
+  // 많이 버려졌으면 화면 전송이 흔들린 것이라 떨어뜨린다. 2026-11-03 에 잰 값은 648장 가운데 1장(0.2%)이다
+  const allFrames = r.frames.length + r.odd;
+  add("화면 전송 장 크기가 고르다 (버린 장 1% 아래)", allFrames > 0 && r.odd / allFrames < 0.01, `${r.odd}/${allFrames}장`);
   // 확대한 십자선은 바탕이 고를 때만 잴 수 있다 (내려다본 바닥). 바탕이 어두워지면 이 줄이 먼저 떨어진다.
   // 금 16% 는 2026-11-02 에 재어 그은 선이다: 어두운 픽셀 13.9% 인 바닥에서는 네 자세를 모두 제대로 쟀고
   // (23, 82, 165px), 19.7% (덜 내려다보아 담 아래가 든 판)와 34.6% (내려다보지 못한 판)에서는 2px 로 읽혔다
