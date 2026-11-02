@@ -706,7 +706,7 @@ for (const kind of ["wide", "tight"]) {
 
 // layout 의 'o' 칸을 네 방향으로 이어 방 하나로 본다. 출입구는 doors 의 kind 'indoor', 창은 windows 다.
 // 둘 다 담 칸 하나를 뚫은 것이라 at 은 담 칸의 가운데이고, 그 양쪽 반 칸이 두 칸의 안쪽에 든다.
-const indoor = { rooms: [], links: [], pairs: [], windows: [] };
+const indoor = { rooms: [], links: [], shortcuts: [], pairs: [], windows: [] };
 {
   const S = plan.module;
   const R = plan.layout.length;
@@ -781,9 +781,32 @@ const indoor = { rooms: [], links: [], pairs: [], windows: [] };
   if (dead.length) rows.at(-1)[1] += ` (${dead.map((rm) => rm.name).join(", ")})`;
 
   // 지름길: 방 칸과 그 둘레 반 칸을 막고 두 출입구 앞 사이를 바깥으로 돌아 재어 본다.
-  // 돌아가는 길이 4m 넘게 길어지는 짝만 지름길로 센다 (한 길에 문 둘이 난 옆방과 모퉁이 집은 짝이 아니다)
+  // 돌아가는 길이 4m 넘게 길어지는 짝만 지름길로 센다 (한 길에 문 둘이 난 옆방과 모퉁이 집은 짝이 아니다).
+  // 그 가운데 두 출입구 앞이 평면도의 '이름 붙은 곳'(지점, 마당, 시작 자리, 갈래) 이고 서로 다른 곳인 짝만 '잇는 짝'
+  // 으로 센다. 2026-11-02 에 짝의 수만 세었더니 네 짝이 모두 장터-장터, 가운데 마당-가운데 마당, 길-길,
+  // 공격 시작-공격 시작 이었다. 모두 같은 곳에서 같은 곳으로 가니, 실내가 마당 한 귀퉁이를 자르는 데 그쳐
+  // 저자가 말한 '실외만 걸어 다닌다' 가 풀리지 않는다 (docs/맵.md 3.15 의 '잇는 곳 세 짝 이상').
   const LINK_MIN = 4;
-  const where2 = ([x, y]) => plan.sites.find((s) => inRect([x, y], s.rect))?.name ?? plan.areas.find((a) => inRect([x, y], a.rect))?.name ?? "길";
+  const LANE_NEAR = 6; // 출입구 앞이 갈래의 길에서 이만큼 안에 있으면 그 갈래로 본다 (m, 길 폭 3~8m 의 반 남짓)
+  // 길까지의 거리는 꺾인 점이 아니라 선분까지 잰다 (track 이 곧은 토막의 가운데 점을 버려,
+  // 꺾인 점만 보면 긴 직선 구간의 가운데가 길에서 멀다고 읽힌다)
+  const toSeg = ([x, y], [ax, ay], [bx, by]) => {
+    const dx = bx - ax, dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / l2)) : 0;
+    return Math.hypot(x - (ax + t * dx), y - (ay + t * dy));
+  };
+  const laneOf = (p) => {
+    let best = null;
+    for (const lr of laneRoutes) for (let i = 1; i < lr.pts.length; i++) {
+      const d = toSeg(p, lr.pts[i - 1], lr.pts[i]);
+      if (d <= LANE_NEAR && (!best || d < best.d)) best = { d, name: lr.ch.lane };
+    }
+    return best?.name ?? null;
+  };
+  const where2 = ([x, y]) => plan.sites.find((s) => inRect([x, y], s.rect))?.name
+    ?? plan.areas.find((a) => inRect([x, y], a.rect))?.name ?? laneOf([x, y]) ?? "길";
+  const pairKey = (l) => [l.from, l.to].sort().join(" - ");
   for (const rm of through) {
     const mask = new Uint8Array(walk.nx * walk.ny);
     for (const [c, r] of rm.cells) {
@@ -802,12 +825,14 @@ const indoor = { rooms: [], links: [], pairs: [], windows: [] };
         const dOut = around.dist[kb];
         const rec2 = { room: rm.name, from: where2(pa), to: where2(pb), gain: sec(dOut - dIn), longer: dOut - dIn, around: dOut, through: dIn };
         indoor.pairs.push(rec2);
-        if (dOut - dIn > LINK_MIN) indoor.links.push(rec2);
+        if (dOut - dIn > LINK_MIN) indoor.shortcuts.push(rec2);
+        if (dOut - dIn > LINK_MIN && rec2.from !== rec2.to && rec2.from !== "길" && rec2.to !== "길") indoor.links.push(rec2);
       }
     }
   }
-  check("지나갈 수 있는 방이 잇는 지름길 짝", indoor.links.length, T.indoor_links, "짝", 0);
-  if (indoor.links.length) rows.at(-1)[1] += ` (${indoor.links.map((l) => `${l.room}: ${wa(l.from)} ${l.to}`).join(", ")})`;
+  const linkPairs = [...new Set(indoor.links.map(pairKey))];
+  check("지나갈 수 있는 방이 잇는 서로 다른 곳의 짝", linkPairs.length, T.indoor_links, "짝", 0);
+  rows.at(-1)[1] += ` (${linkPairs.join(", ") || "없음"}${indoor.shortcuts.length ? `. 4m 넘게 돌아가는 짝 ${indoor.shortcuts.length}: ${indoor.shortcuts.map((l) => `${l.room} ${wa(l.from)} ${l.to}`).join(", ")}` : ""})`;
   const gains = indoor.links.map((l) => l.gain);
   check("실내를 지나면 줄어드는 시간 (가장 적은 짝)", gains.length ? Math.min(...gains) : NaN, T.indoor_shortcut);
   check("실내를 지나면 줄어드는 시간 (가장 많은 짝)", gains.length ? Math.max(...gains) : NaN, T.indoor_shortcut);
@@ -964,7 +989,14 @@ check("두 시작 영역 사이에 보이는 짝", spawnLines, T.spawn_sight, "�
 
 // ------------------------------------------------------------ 출력
 
-console.log(`평면도 검사: ${plan.name} (${MAP_FILE.replace(ROOT, "")}), 달리기 ${speed}m/s, 눈 높이 ${EYE}m`);
+// 그림에 찍는 숫자는 자리수를 정해 찍는다. 그림을 한 번 그려 보고 사람이 읽는 글자(<text>)를 뒤져, 소수 셋 이상인
+// 숫자가 있으면 떨어뜨린다 (좌표 같은 속성값은 보지 않는다). 2026-11-02 에 평면도 그림의 부제가
+// '달리기 4.6000000000000005m/s' 로 찍혔다 (0.95 × 4.84 는 2 진수로 떨어지지 않는다)
+const picWords = [...drawSvg().matchAll(/<text[^>]*>(.*?)<\/text>/gs)].map((m) => m[1].replace(/<[^>]*>/g, ""));
+const longNums = picWords.filter((w) => /\d+\.\d{3,}/.test(w));
+must("평면도 그림의 숫자에 긴 소수가 없다", !longNums.length, longNums.length ? longNums.slice(0, 3).join(" | ") : `글자 ${picWords.length}개`);
+
+console.log(`평면도 검사: ${plan.name} (${MAP_FILE.replace(ROOT, "")}), 달리기 ${speed.toFixed(1)}m/s, 눈 높이 ${EYE}m`);
 console.log(table(["항목", "잰 값", "목표 (docs/맵.md)", "결과"], rows));
 console.log(`\n참고: 맨눈 머리 크기 ${T.sniper_range.min}m ${HEAD_PX(T.sniper_range.min).toFixed(1)}px, 가장 긴 직선 ${longest.len.toFixed(1)}m 에서 ${HEAD_PX(longest.len).toFixed(1)}px`);
 console.log("\n갈래마다: " + laneStats.map((l) => `${l.site.name} ${l.ch.lane}(${l.ch.character ?? "-"}) 시야 ${l.sight.toFixed(1)}m, 폭 ${l.width.toFixed(1)}m, 꺾임 ${l.turns}, 지붕 ${l.roof.toFixed(0)}m, 구간 ${l.length.toFixed(0)}m, 가장 긴 시야 ${l.sightAt ? `(${l.sightAt.map((v) => v.toFixed(0)).join(", ")})` : "-"}`).join(" / "));
@@ -1130,7 +1162,7 @@ function drawSvg() {
     py += 17;
   };
   text(`${plan.name} 평면도`, `font-size="20" font-weight="700" fill="#3b2f20"`);
-  text(`${W}m × ${H}m, 칸 ${plan.module}m, 달리기 ${speed}m/s`, `fill="#6b5d48"`);
+  text(`${W}m × ${H}m, 칸 ${plan.module}m, 달리기 ${speed.toFixed(1)}m/s`, `fill="#6b5d48"`);
   py += 6;
   const key = (color, label, kind = "line") => {
     out.push(kind === "line" ? `<line x1="${px}" y1="${py - 4}" x2="${px + 22}" y2="${py - 4}" stroke="${color}" stroke-width="3"/>` : `<rect x="${px}" y="${py - 11}" width="22" height="11" fill="${color}"/>`);

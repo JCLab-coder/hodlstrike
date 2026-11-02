@@ -1745,6 +1745,16 @@ async function checkSoldiers(browser) {
     // 6) 피: 담 앞(담은 0.6m 뒤)의 군인을 남쪽으로 쏜다. 튀는 것은 남쪽으로, 핏자국은 담에. 머리는 더 크게. 상한
     // 마당 남쪽 담의 북쪽 면이 y = 36.05 다 (첫 블록에서는 y = 0.05 였다). 군인은 그 앞 0.6m, 나는 3.55m 뒤
     const WALL_Y = 36.05;
+    // 쏠 자리는 그 담의 '민 면' 이어야 한다. 문틀이나 모서리 기둥이 담 면보다 앞으로 튀어나온 자리에 쏘면 핏자국이 그 좁은
+    // 면에 떨어져 가장자리에 걸치고(view/impacts.js 의 holeFits), 반 크기로도 안 들어가면 남지 않는다. 그래서 평면도의
+    // 충돌 상자에서 담 면보다 북쪽으로 튀어나온 것이 가슴 높이 안에 없는 자리를 골라 쏜다.
+    // (2026-11-02: 마당 남쪽에 문간집을 파 x = 50 에 모서리 기둥 0.24m 가 생기자 그 자리에서 핏자국이 남지 않았다.
+    //  재 본 값 - x=46 없음, x=48 반 크기 0.272, x=49 0.544, x=50 없음, x=51~54 0.544)
+    const wallFace = (x) => colliders.some((b) => Math.abs(b.cy + b.hy - WALL_Y) < 0.01 && !b.yaw && b.zMin < 1 && b.zMax > 2 && x >= b.cx - b.hx - 0.01 && x <= b.cx + b.hx + 0.01);
+    const sticksOut = (x, half) => colliders.some((b) => b.cy + b.hy > WALL_Y + 0.01 && b.cy - b.hy < WALL_Y && b.zMin < 2 && b.cx - b.hx < x + half && b.cx + b.hx > x - half);
+    const HALF = 0.5; // 가장 큰 핏자국(머리)의 반보다 넓게
+    const plainXs = [44, 46, 48, 50, 52, 54, 56].filter((x) => wallFace(x - HALF) && wallFace(x + HALF) && !sticksOut(x, HALF));
+    add(`피를 잴 민 담 자리를 평면도에서 둘 찾았다 (문틀과 모서리 기둥에서 ${HALF}m 밖)`, plainXs.length >= 2, `x ${plainXs.join(", ") || "없음"}`);
     const blood = async (x, part) => {
       await setup({ id: "target_02", place: { x, y: WALL_Y + 0.6, yaw: 0 }, player: { x, y: WALL_Y + 3.55, yaw: 180, pitch: 0 }, hp: 100000, aim: part });
       return E(() => {
@@ -1757,23 +1767,25 @@ async function checkSoldiers(browser) {
         return { part: hit?.part, hitZ: shot?.hit?.point?.[2], parts: parts.length, stain: st.at(-1) ?? null };
       });
     };
-    const b1 = await blood(52, "body"); // 첫 블록 5
-    const b2 = await blood(50, "head"); // 첫 블록 3
+    // 둘을 못 찾으면 위 확인이 떨어진다 (그래도 아래 값은 재 둔다)
+    const [bodyX, headX] = plainXs.length >= 2 ? plainXs : [52, 54];
+    const b1 = await blood(bodyX, "body");
+    const b2 = await blood(headX, "head");
     add("몸을 맞히면 핏방울과 붉은 안개가 튄다", b1.parts >= IMPACT.blood.chips.count, `${b1.parts}개`);
     add(`핏자국이 뒤쪽 담(북쪽을 보는 면)에, 맞은 자리에서 ${IMPACT.blood.stains.reach}m 안, 맞은 높이보다 아래`, b1.stain && b1.stain.normal[1] === 1 && b1.stain.dist < IMPACT.blood.stains.reach && b1.part === "body" && b1.stain.pos[2] < b1.hitZ && b1.stain.pos[1] < WALL_Y + 0.15, b1.stain ? `몸통 맞은 높이 ${b1.hitZ?.toFixed(2)}, 핏자국 ${b1.stain.pos.join(", ")}, 거리 ${b1.stain.dist}` : "없음");
     add("머리를 맞히면 핏자국과 튀는 것이 더 크고 많다", b2.stain && b1.stain && b2.stain.size > b1.stain.size * 1.3 && b2.parts > b1.parts, `핏자국 ${b1.stain?.size} → ${b2.stain?.size}, 튀는 것 ${b1.parts} → ${b2.parts}`);
     // 피가 쏜 반대쪽(탄이 날아간 남쪽, -y)으로 튄다: 6틱 뒤 핏방울 자리의 평균이 맞은 자리보다 남쪽
-    const spray = await E(() => {
+    const spray = await E((x) => {
       const h = window.__harness;
       h.step(30);
       h.clearImpacts();
-      h.aimAt([50, 36.65, 1.2]);
+      h.aimAt([x, 36.65, 1.2]);
       h.shoot();
       const hit = h.step(1).find((e) => e.type === "shot")?.hit;
       h.step(6);
       const drops = h.state().impacts.particles.filter((q) => q.material === "blood" && q.type === "chip");
       return { hitY: hit?.point?.[1], meanY: drops.reduce((a, q) => a + q.at[1], 0) / Math.max(1, drops.length), n: drops.length };
-    });
+    }, headX);
     add("피는 쏜 반대쪽(탄이 날아간 쪽)으로 튄다: 6틱 뒤 핏방울이 맞은 자리보다 10cm 넘게 그쪽", spray.n > 0 && spray.hitY - spray.meanY > 0.1, `맞은 자리 y ${spray.hitY?.toFixed(2)}, 핏방울 평균 y ${spray.meanY.toFixed(2)} (${spray.n}개)`);
     // 바닥: 가까이서 다리를 내려 쏘면 핏자국이 바닥에
     await setup({ id: "target_02", place: { x: 52, y: 41.2, yaw: 180 }, player: { x: 52, y: 40.2, yaw: 0, pitch: -30 }, hp: 100000, aim: [52, 41.2, 0.4] });
