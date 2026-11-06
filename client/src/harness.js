@@ -25,7 +25,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, targetViews, rebuildTargets, vmViews, renderInfo, textureList, handleEvent }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, blast, targetViews, rebuildTargets, vmViews, renderInfo, textureList, handleEvent }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -122,8 +122,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
         // 쏘는 순간 꾸밈: 보이는 불꽃(그림, 돌림, 크기), 종류마다 탄피 수, 연기 수, 꾸밈 물체 수 (그린 뒤 읽는다),
         // 그리고 계산 쪽 탄피(자리, 멈췄는지)와 연사 (view/shotfx.js, view/effects.js)
         shotfx: { ...shotfx(), live: control.shotFx.shells.map((x) => ({ kind: x.kind, at: [x.x, x.y, x.z].map((v) => +v.toFixed(4)), resting: x.resting, bounces: x.bounces })), burst: { ...control.shotFx.burst } },
+        // 폭발의 겉모습 (view/blastfx.js): 지금 보이는 불덩이와 남는 연기(조각 수, 지름, 올라간 높이),
+        // 화면 흔들림(도), 둘레가 밝아진 정도, 그리고 실제로 그린 스프라이트 수 (docs/화풍.md 2.5)
+        blast: blast(),
         // 맞은 자리: 재질마다 구멍 수와 그 자리(평면도, 면 방향), 지금 튀는 것 (view/impacts.js)
-        impacts: { holes: control.impacts.holes.map((h) => ({ material: h.material, pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), stains: control.impacts.stains.map((h) => ({ pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick, dist: +h.dist.toFixed(3), head: h.head })), particles: control.impacts.particles.map((q) => ({ type: q.type, material: q.material, born: q.born, ticks: q.ticks, at: [q.x, q.y, q.z].map((v) => +v.toFixed(3)) })) },
+        impacts: { holes: control.impacts.holes.map((h) => ({ material: h.material, pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), stains: control.impacts.stains.map((h) => ({ pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick, dist: +h.dist.toFixed(3), head: h.head })), scorches: control.impacts.scorches.map((h) => ({ pos: h.pos.map((v) => +v.toFixed(4)), normal: h.normal, size: h.size, tick: h.tick })), particles: control.impacts.particles.map((q) => ({ type: q.type, material: q.material, born: q.born, ticks: q.ticks, at: [q.x, q.y, q.z].map((v) => +v.toFixed(3)) })) },
         render: renderInfo(), // 지난 화면 한 장을 그린 양 (그리기 호출, 삼각형, 올린 모양과 텍스처 수)
         sway: sway(), // 지금 틱의 손과 총 흔들림 { pos(m), rot(도), amp } (그리지 않아도 읽힌다. 켜고 끄기와 상관없이 계산값)
         viewmodel: viewmodel(), // 1인칭 손 동작: 동작, 진행도, 섞는 몫, 물건이 보이는지, 부품이 옮겨 간 거리
@@ -303,6 +306,11 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       return true;
     },
 
+    // 지난 화면 한 장을 그린 양만 (state() 보다 가벼워 실제 시계로 재는 도중에 읽는다, harness/blast.mjs 의 프레임)
+    renderNow() {
+      return renderInfo();
+    },
+
     recordFrames(on = true) {
       if (!on) {
         control.onFrame = null;
@@ -438,9 +446,10 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
       );
     },
 
-    // 총알 구멍, 핏자국, 튀는 것을 모두 지운다
+    // 총알 구멍, 핏자국, 그을음, 튀는 것, 그리고 보이던 폭발(불덩이와 연기, 흔들림, 밝아짐)을 모두 지운다
     clearImpacts() {
-      Object.assign(control.impacts, { holes: [], stains: [], particles: [], version: control.impacts.version + 1 });
+      Object.assign(control.impacts, { holes: [], stains: [], scorches: [], particles: [], version: control.impacts.version + 1 });
+      if (control.blastFx) control.blastFx.blasts.length = 0;
     },
 
     // 지금 든 무기의 탄창에 든 탄 수를 바꾼다 (빈 탄창 장전을 바로 재 보려고)

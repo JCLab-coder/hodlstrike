@@ -468,8 +468,8 @@ export function addCollider(boxes, box) {
   return box;
 }
 
-// 고른 번호를 모은다
-function collect(boxes, want) {
+// 고른 번호를 모은다. anyOrder 면 번호 차례로 늘어놓지 않는다 (가장 가까운 거리만 쓰는 곳, 차례가 결과를 바꾸지 않는다)
+function collect(boxes, want, anyOrder = false) {
   const g = GRIDS.get(boxes);
   g.gen++;
   const out = [];
@@ -482,7 +482,7 @@ function collect(boxes, want) {
       out.push(n);
     }
   }
-  out.sort((a, b) => a - b); // 번호 차례를 지킨다 (모두 훑던 때와 같은 결과를 내려고)
+  if (!anyOrder) out.sort((a, b) => a - b); // 번호 차례를 지킨다 (모두 훑던 때와 같은 결과를 내려고)
   return out.map((n) => boxes[n]);
 }
 
@@ -496,8 +496,8 @@ export function nearBoxes(boxes, x, y, r) {
   return collect(boxes, want);
 }
 
-/** origin 에서 dir 쪽 maxDist 안의 상자들. 지나는 칸(과 그 둘레 한 칸)만 고른다 */
-export function rayBoxes(boxes, origin, dir, maxDist) {
+/** origin 에서 dir 쪽 maxDist 안의 상자들. 지나는 칸(과 그 둘레 한 칸)만 고른다. anyOrder 는 collect 와 같다 */
+export function rayBoxes(boxes, origin, dir, maxDist, anyOrder = false) {
   if (!GRIDS.has(boxes)) return boxes;
   const want = [];
   const seen = new Set();
@@ -515,7 +515,7 @@ export function rayBoxes(boxes, origin, dir, maxDist) {
       }
     }
   }
-  return collect(boxes, want);
+  return collect(boxes, want, anyOrder);
 }
 
 /** a 에서 b 까지 사이의 상자들 */

@@ -1,4 +1,5 @@
-// 쏠 때의 겉모습 그리기: 총구 불꽃, 탄피, 총구 연기, 맞은 자리(총알 구멍, 먼지, 부스러기, 불꽃). 판정에는 관여하지 않는다.
+// 쏠 때의 겉모습 그리기: 총구 불꽃, 탄피, 총구 연기, 맞은 자리(총알 구멍, 먼지, 부스러기, 불꽃), 폭발이 남긴 그을음.
+// 판정에는 관여하지 않는다.
 // 무엇을 언제 어디에 둘지는 view/shotfx.js 와 view/impacts.js 가 게임 시계로 계산하고, 여기서는 그것을 three.js 로 그린다.
 // 손과 총의 움직임(꺼내기, 장전, 쏠 때 튐, 휘두르기, 던지기)은 view/viewmodel.js 가 손 파일의 동작으로 한다.
 //
@@ -9,7 +10,7 @@
 
 import * as THREE from "three";
 
-import { IMPACT, SHOTFX, VIEW } from "../config.js";
+import { BLAST, IMPACT, SHOTFX, VIEW } from "../config.js";
 import { flashAt, flashLook, puffAt, shellAt } from "./shotfx.js";
 import { faceAxes, particleAt } from "./impacts.js";
 
@@ -79,6 +80,41 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     stainMesh.receiveShadow = true;
     scene.add(stainMesh);
   }
+  // 폭발이 남긴 그을음: 인스턴스 메시 하나 (최대 BLAST.scorch.max 장). 그림은 파일로 받지 않고 캔버스에 그린다
+  // (첫 로딩에 0바이트, docs/화풍.md 2.5). 곱하기로 섞어 흰 곳은 그대로 두고 짙은 곳만 면을 그을린다.
+  // 색 눈금을 건드리지 않게 톤 매핑을 끈다 (곱할 값이 1 보다 작아지면 그을음 없는 자리까지 어두워진다)
+  const scorchMesh = (() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g = c.getContext("2d");
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, 128, 128);
+    const blot = (x, y, r, dark) => {
+      const grad = g.createRadialGradient(x, y, 0, x, y, r);
+      grad.addColorStop(0, `rgb(${dark},${dark},${dark})`);
+      grad.addColorStop(0.55, `rgba(${dark + 45},${dark + 42},${dark + 38},0.6)`);
+      grad.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = grad;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    };
+    blot(64, 64, 50, 26); // 가운데 짙은 자국
+    for (let i = 0; i < 7; i++) {
+      // 둘레로 뻗은 얼룩 (한 가지 색 원판으로 보이지 않게)
+      const a = (i / 7) * Math.PI * 2 + 0.4;
+      blot(64 + Math.cos(a) * 33, 64 + Math.sin(a) * 33, 14 + (i % 3) * 7, 64);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.MeshBasicMaterial({ map: tex, blending: THREE.MultiplyBlending, premultipliedAlpha: true, transparent: true, depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mesh = new THREE.InstancedMesh(holeGeo, mat, BLAST.scorch.max);
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.name = "blast_scorch";
+    scene.add(mesh);
+    return mesh;
+  })();
   let holeVersion = -1;
   const holeBasis = new THREE.Matrix4();
   function drawHoles(st) {
@@ -99,6 +135,18 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
     for (const [k, mesh] of Object.entries(holeMeshes)) {
       mesh.count = counts[k];
       mesh.instanceMatrix.needsUpdate = true;
+    }
+    {
+      // 그을음 (폭발, view/impacts.js 의 addBlastMarks)
+      let n = 0;
+      for (const h of st.scorches ?? []) {
+        holeBasis.makeBasis(...faceAxes(h.normal).map(toThree), toThree(h.normal));
+        q.setFromRotationMatrix(holeBasis).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), h.rot));
+        m4.compose(toThree(h.pos), q, new THREE.Vector3(h.size, h.size, 1));
+        scorchMesh.setMatrixAt(n++, m4);
+      }
+      scorchMesh.count = n;
+      scorchMesh.instanceMatrix.needsUpdate = true;
     }
     if (stainMesh) {
       let n = 0;
@@ -322,6 +370,7 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
         puffs: puffSprites.filter((s) => s.visible).length,
         holes: Object.fromEntries(Object.entries(holeMeshes).map(([k, m]) => [k, m.count])),
         stains: stainMesh?.count ?? 0,
+        scorches: scorchMesh.count,
         particles: lastParticles,
         objects: { holeMeshes: Object.keys(holeMeshes).length, shellMeshes: Object.keys(shellMeshes).length, puffSprites: puffSprites.length, dustSprites: dustSprites.length },
       };

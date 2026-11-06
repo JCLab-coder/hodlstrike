@@ -42,7 +42,8 @@ import { afterTickInput, createInput, takeTickInput } from "./input.js";
 import { loadSounds, setListener, setMuffle, setSpace, sounds, unlock as unlockAudio } from "./audio.js";
 import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
 import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "./sim/game.js";
-import { flashWhite } from "./sim/grenade.js";
+import { clearLine, flashWhite } from "./sim/grenade.js";
+import { floorMaterialAt } from "./sim/collision.js";
 import { hitDirection } from "./sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
 import { eyeHeight } from "./sim/player.js";
@@ -53,7 +54,8 @@ import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js
 import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
-import { addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
+import { addBlastMarks, addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
+import { addBlast, blastDebug, blastLight, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
 // 맵 고르기 (기획서 2-2-6): 기본은 폭탄전 맵 볕골. 주소에 ?map=block 이면 첫 블록(20m 시험장)으로 띄운다.
@@ -101,6 +103,7 @@ const hud = {
   weapon: document.querySelector("#weapon"),
   scope: document.querySelector("#scope"),
   blind: document.querySelector("#blind"),
+  blastLight: document.querySelector("#blast-light"),
   hp: document.querySelector("#hp"),
   armor: document.querySelector("#armor"),
   hurt: document.querySelector("#hurt"),
@@ -214,8 +217,10 @@ const viewKick = createViewKick(); // 화면에만 나눠 그리는 시점 반�
 control.viewKick = viewKick; // 하네스가 무기를 되돌릴 때 비운다
 const shotFx = createShotFx(); // 쏘는 순간 꾸밈: 탄피, 총구 연기 (화면에만)
 control.shotFx = shotFx;
-const impacts = createImpacts(); // 맞은 자리: 총알 구멍과 재질마다 튀는 것 (화면에만)
+const impacts = createImpacts(); // 맞은 자리: 총알 구멍과 재질마다 튀는 것, 폭발이 남긴 그을음 (화면에만)
 control.impacts = impacts;
+const blastFx = createBlastFx(); // 폭발의 겉모습: 불덩이, 남는 연기, 화면 흔들림, 둘레가 밝아짐 (화면에만, view/blastfx.js)
+control.blastFx = blastFx;
 let grenadeViews = null;
 let updateTargets = () => {}; // 군인 파일을 불러온 뒤 과녁 그림으로 바꾼다
 let rebuildTargets = () => {}; // 과녁의 팀 겉모습을 바꾼 뒤 그림을 다시 만든다 (하네스의 setTeam 만 쓴다)
@@ -380,7 +385,7 @@ function updateFootShadows() {
 async function warmUpHud() {
   // 무기 칸 안내와 조준경 그림도 (2026-10-11 2-15 에서 생김). 안내는 모든 무기의 이름과 하는 일이 든 글로 그려 둔다
   hud.slotHint.textContent = [...new Set(WEAPON_ORDER.map((id) => slotHint(id)))].join(" ");
-  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow, hud.slotHint, hud.scope].filter((e) => e?.hidden);
+  const els = [hud.headshot, hud.reloading, hud.down, hud.hurtArrow, hud.slotHint, hud.scope, hud.blastLight].filter((e) => e?.hidden);
   for (const e of els) e.hidden = false;
   await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   for (const e of els) e.hidden = true;
@@ -521,6 +526,15 @@ function handleEvent(ev, tick) {
       grenadeViews.onBurst(ev, tick);
       // 가까운 폭발(DEAF.meters 안)이나 이번 틱에 하얘진 섬광이면 귀가 먹먹하다 (그 소리 자체는 먹먹하지 않고 귀가 운다)
       const eye = eyePosition(player);
+      if (ev.weapon === "frag") {
+        // 폭발의 겉모습 (화면에만, docs/화풍.md 2.5): 불덩이와 남는 연기, 화면 흔들림과 둘레가 밝아짐은
+        // 눈에서 터진 자리까지의 거리와 '보이는가' 로 정한다 (담 뒤면 둘 다 0, 피해와 섬광이 막히는 규칙과 같다).
+        // 바닥과 담의 그을음, 튀는 파편은 맞은 자리와 같은 곳에 쌓는다 (view/impacts.js)
+        const dist = Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]);
+        const seen = clearLine(game.boxes, eye, [ev.at[0], ev.at[1], ev.at[2] + 0.1]);
+        addBlast(blastFx, ev.at, tick, dist, seen);
+        addBlastMarks(impacts, ev.at, tick, game.boxes, floorMaterialAt(game.boxes, ev.at[0], ev.at[1]));
+      }
       const near = ev.weapon === "frag" && Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]) <= DEAF.meters;
       if (near) deafTick = tick;
       const blinded = ev.weapon === "flash" && game.blind?.tick === tick && flashWhite(game.blind, tick) > 0;
@@ -607,6 +621,11 @@ function updateHud(tick) {
   hud.down.hidden = !h.dead;
   if (h.dead) hud.downTime.textContent = Math.max(0, Math.ceil((h.downTick + HEALTH.respawnTicks - tick) * TICK_SECONDS));
 
+  // 폭발로 둘레가 순간 밝아짐: 화면 전체를 따뜻한 한 겹으로 덮는다 (구운 빛 맵에는 실시간 광원이 들지 않는다,
+  // docs/화풍.md 2.5). 섬광탄의 하얀 화면과 달리 짧고 옅다
+  const lit = blastLight(blastFx, tick);
+  hud.blastLight.style.opacity = lit;
+  hud.blastLight.hidden = lit <= 0;
   // 섬광: 게임 시계로 하얗게 머물다 옅어진다 (sim/grenade.js 의 flashWhite)
   const white = flashWhite(game.blind, tick);
   hud.blind.style.opacity = white;
@@ -682,6 +701,7 @@ function runTick() {
   }
   for (const hit of stepShotFx(shotFx, game.boxes, tick)) sounds.shell(hit.kind, hit.speed);
   stepImpacts(impacts, tick);
+  stepBlastFx(blastFx, tick);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
   noteViewKick(viewKick, recoilBefore, game.recoil, tick, weaponDef(game.weapon.id).viewPunch);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
@@ -745,8 +765,11 @@ function placeView(alpha) {
   // 보는 곳 = 마우스 시점 + 반동 어긋남 (sim/game.js 의 aimAngles 와 같다). 반동도 두 틱 사이를 이어 그린다.
   // 쏜 발의 반동은 화면에만 VIEW.kickTicks 에 나눠 그린다 (view/viewkick.js). 조준과 판정은 sim 의 반동 그대로다.
   const kickOff = control.viewKickOff ? { yaw: 0, pitch: 0 } : viewKickOffset(viewKick, tickNow, !control.viewPunchOff);
-  const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha + kickOff.yaw;
-  const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha + kickOff.pitch;
+  // 가까운 폭발이 화면을 흔든다 (view/blastfx.js). 화면에만 더하고 조준과 탄은 sim 의 값 그대로다 (docs/화풍.md 2.5)
+  const quake = control.blastShakeOff ? { yaw: 0, pitch: 0 } : blastShake(blastFx, tickNow);
+  const toRad = Math.PI / 180;
+  const ry = prev.recoilYaw + (game.recoil.yaw - prev.recoilYaw) * alpha + kickOff.yaw + quake.yaw * toRad;
+  const rp = prev.recoilPitch + (game.recoil.pitch - prev.recoilPitch) * alpha + kickOff.pitch + quake.pitch * toRad;
   camera.rotation.set(Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, input.pitch + rp)), input.yaw + ry, 0);
   updateZoom();
 
@@ -756,7 +779,7 @@ function placeView(alpha) {
 
   updateTargets(tickNow);
   updateFootShadows();
-  grenadeViews.update(tickNow, game);
+  grenadeViews.update(tickNow, game, blastFx, camera.position);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);
@@ -769,7 +792,7 @@ Promise.all([loadAssets(), loadSounds()])
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), targetViews: () => updateTargets, rebuildTargets: () => rebuildTargets(), vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), blast: () => ({ ...blastDebug(blastFx, game.tick), drawn: grenadeViews.debug() }), targetViews: () => updateTargets, rebuildTargets: () => rebuildTargets(), vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
       );
     }
   })

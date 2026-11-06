@@ -5,16 +5,19 @@
 // 구멍은 네 모서리가 모두 면 위(어느 상자 안이나 바닥 아래)에 있을 때만 붙인다. 면 가장자리에 걸쳐 허공에 뜨지 않게.
 // 화면에만 있다: 판정과 sim 의 값은 바꾸지 않는다. 게임 시계로 흐르고, 흩어지는 방향은 맞은 틱과 자리로 정해 늘 같다.
 // 개수 상한: 구멍 IMPACT.holes.max, 튀는 것 IMPACT.particles.max (먼지는 dustMax). 넘으면 가장 오래된 것부터 지운다.
+// 수류탄이 터지면 그을음과 파편 (addBlastMarks): 터진 자리에서 광선을 쏴 처음 닿는 바닥이나 담에 그을음(scorches,
+// 상한 BLAST.scorch.max)을 남기고, 바닥 재질의 부스러기 색으로 파편과 흙덩이를 튀긴다 (docs/화풍.md 2.5).
 // 사람(군인 과녁)을 맞히면 피 (addBlood): 핏방울과 붉은 안개가 탄이 날아간 쪽으로 튀고, 그 뒤쪽 가까운 벽이나 바닥에
 // 핏자국(stains, 상한 IMPACT.blood.stains.max)이 남는다.
 // 좌표: 평면도 (x 동쪽, y 북쪽, z 위, m).
 
-import { IMPACT, TICK_SECONDS } from "../config.js";
+import { BLAST, IMPACT, TICK_SECONDS } from "../config.js";
 import { nearBoxes, segmentBoxes } from "../sim/collision.js";
 import { pointAt, rayBox, rayFloor } from "../sim/raycast.js";
 
 const I = IMPACT;
 const EPS = 0.003;
+const between = ([a, b], t) => a + (b - a) * t;
 
 export function hashAt(tick, p, k) {
   const x = Math.sin(tick * 12.9898 + p[0] * 78.233 + p[1] * 37.719 + p[2] * 11.13 + k * 4.581) * 43758.5453;
@@ -22,7 +25,7 @@ export function hashAt(tick, p, k) {
 }
 
 export function createImpacts() {
-  return { holes: [], stains: [], particles: [], version: 0 };
+  return { holes: [], stains: [], scorches: [], particles: [], version: 0 };
 }
 
 // 면 위의 두 방향 (구멍을 펼 방향). 면이 위나 아래를 보면 동서, 남북
@@ -110,6 +113,64 @@ export function addBlood(st, hit, dir, tick, boxes) {
   return { stain };
 }
 
+// 수류탄이 터졌다 (at: 터진 자리, floor: 그 자리 바닥의 재질). 바닥과 담에 그을음을 남기고 파편과 흙덩이를 튀긴다.
+// 그을음: 터진 자리 위 BLAST.scorch.from 에서 아래로 큰 것 하나, 둘레로 비스듬히 아래로 spatter 장을 쏴, 처음 닿는 면에
+// 붙인다 (바닥이든 담이든. 네 모서리가 면 위가 아니면 붙이지 않는다, holeFits). 총알 구멍과 따로 세고 상한을 넘으면
+// 오래된 것부터 지운다. 파편: 바닥 재질의 부스러기(IMPACT 의 chips) 색과 크기로, 총알 한 발보다 많고 오래 날아간다.
+// 화면에만 있다: 판정과 sim 의 값은 바꾸지 않는다. 숫자와 까닭은 docs/화풍.md 2.5.
+export function addBlastMarks(st, at, tick, boxes, floor = "dirt") {
+  const B = BLAST.scorch;
+  const D = BLAST.debris;
+  const material = I[floor]?.chips ? floor : "dirt"; // 쇠 바닥에는 부스러기가 없다 (불꽃만 있다)
+  const from = [at[0], at[1], at[2] + B.from];
+  const rays = [{ dir: [0, 0, -1], size: B.size, k: 0 }];
+  for (let i = 0; i < B.spatter; i++) {
+    const a = hashAt(tick, at, 400 + i * 2) * Math.PI * 2;
+    const down = -between(B.down, hashAt(tick, at, 401 + i * 2));
+    rays.push({ dir: [Math.cos(a), Math.sin(a), down], size: between(B.spatterSize, hashAt(tick, at, 420 + i)), k: 1 + i });
+  }
+  for (const r of rays) {
+    const l = Math.hypot(...r.dir);
+    const dir = r.dir.map((v) => v / l);
+    const to = [0, 1, 2].map((i) => from[i] + dir[i] * B.reach);
+    let best = null;
+    for (const box of segmentBoxes(boxes, from, to)) {
+      const h = rayBox(from, dir, box, B.reach);
+      if (h && (!best || h.dist < best.dist)) best = h;
+    }
+    const f = rayFloor(from, dir, B.reach);
+    if (f && (!best || f.dist < best.dist)) best = f;
+    if (!best) continue;
+    const p = pointAt(from, dir, best.dist);
+    const n = best.normal;
+    if (!holeFits(boxes, p, n, r.size)) continue;
+    st.scorches.push({ pos: p.map((v, i) => v + n[i] * B.lift), normal: n, rot: hashAt(tick, at, 440 + r.k) * Math.PI * 2, size: r.size, tick });
+    while (st.scorches.length > B.max) st.scorches.shift();
+    st.version++;
+  }
+  const C = I[material].chips;
+  for (let i = 0; i < D.count; i++) {
+    const k = 500 + i * 4;
+    const up = between(D.up, hashAt(tick, at, k));
+    const a = hashAt(tick, at, k + 1) * Math.PI * 2;
+    const side = Math.sqrt(Math.max(0, 1 - up * up));
+    const sp = between(D.speed, hashAt(tick, at, k + 2));
+    const z = at[2] + 0.05;
+    st.particles.push({
+      type: "chip", material, born: tick,
+      x: at[0], y: at[1], z, px: at[0], py: at[1], pz: z,
+      vx: side * Math.cos(a) * sp, vy: side * Math.sin(a) * sp, vz: up * sp,
+      ticks: D.ticks,
+      size: between(C.size, hashAt(tick, at, k + 3)) * D.size,
+      length: C.length ?? 1,
+      rot: hashAt(tick, at, k + 2) * Math.PI * 2,
+      spin: (hashAt(tick, at, k + 3) - 0.5) * 40,
+    });
+  }
+  while (st.particles.length > I.particles.max) st.particles.shift();
+  return { scorches: st.scorches.length, debris: D.count, material };
+}
+
 // 면에서 바깥쪽으로 퍼지는 방향 (spread 가 클수록 면을 따라 넓게)
 function scatter(n, tick, p, k, spread) {
   const [u, v] = faceAxes(n);
@@ -119,8 +180,6 @@ function scatter(n, tick, p, k, spread) {
   const l = Math.hypot(...d);
   return d.map((x) => x / l);
 }
-
-const between = ([a, b], t) => a + (b - a) * t;
 
 function spawnParticles(st, material, p, n, tick, opts = {}) {
   const M = I[material];

@@ -185,6 +185,18 @@ body {
   color: #ff5a4a;
 }
 
+/* 폭발로 둘레가 순간 밝아질 때: 화면 전체를 따뜻한 한 겹으로 덮는다. 짙기는 main.js 가 게임 시계로 정한다
+   (view/blastfx.js, docs/화풍.md 2.5). 곱하지 않고 '스크린' 으로 섞어 밝은 곳은 덜, 어두운 곳은 더 밝아지게 한다
+   (덮어 칠하면 하늘처럼 밝은 곳이 오히려 어두워진다). 섬광탄의 하얀 화면(#blind)보다 아래에 둔다. */
+#blast-light {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: rgb(255, 232, 196);
+  mix-blend-mode: screen;
+  z-index: 9;
+}
+
 /* 섬광에 눈이 멀었을 때: 화면 전체가 하얗다. 짙기는 main.js 가 게임 시계로 정한다. HUD 위까지 덮는다. */
 #blind {
   position: fixed;

@@ -9,6 +9,7 @@ import { rayBox } from "../sim/raycast.js";
 export const SPACE = {
   rays: 12, // 옆으로 쏘는 방향 수 (30도마다)
   maxDist: 30, // 이보다 멀면 30m 로 본다
+  chunk: 6, // 옆 광선을 이 길이(m) 토막으로 나눠 가까운 것부터 본다 (measureSpace)
   roofMax: 8, // 위로 이 안에 막힌 것이 있으면 덮인 것으로 친다
   // 지붕 아래: 머리 위를 roofSpread(m) 안에서 roofRays 자리에서 올려다보아, 덮인 몫이 roofCover 를 넘을 때.
   // 머리 바로 위 한 줄기만 보면 문 위 차양(1.6m x 0.8m)이나 간판 하나에도 '지붕 아래' 가 됐다 (2026-11-01 볕골에서).
@@ -77,12 +78,21 @@ export function roofCover(boxes, eye) {
 
 // 귀 자리 eye [x, y, z] 에서 공간을 고른다. 돌려주는 것: { space, cover, up, width, dists }
 export function measureSpace(boxes, eye) {
+  // 광선을 SPACE.chunk(m) 토막으로 나눠 가까운 토막부터 본다. 그 토막 안에서 막히면 더 먼 칸의 상자는 모으지 않는다
+  // (30m 끝까지 한꺼번에 모으면 담 앞 2m 에서 막혀도 상자 수백 개를 견줘, 볕골에서 장마다 1ms 금을 넘었다. 2026-11-07).
+  // 거리는 늘 귀에서 잰다. 토막의 칸도 처음처럼 1m 마다 둘레 한 칸까지 모으니 찾는 상자와 거리는 한꺼번에 볼 때와 같다.
+  // 가장 가까운 거리만 쓰니 상자를 번호 차례로 늘어놓지 않는다 (rayBoxes 의 anyOrder)
   const hit = (dir, max) => {
     let best = max;
-    for (const b of rayBoxes(boxes, eye, dir, max)) {
-      if (b.zMax < eye[2] - 0.01 && dir[2] === 0) continue; // 귀보다 낮은 상자는 옆 광선에 걸리지 않는다
-      const r = rayBox(eye, dir, b, best);
-      if (r && r.dist < best) best = r.dist;
+    for (let t0 = 0; t0 < max; t0 += SPACE.chunk) {
+      const t1 = Math.min(max, t0 + SPACE.chunk);
+      const from = [eye[0] + dir[0] * t0, eye[1] + dir[1] * t0, eye[2] + dir[2] * t0];
+      for (const b of rayBoxes(boxes, from, dir, t1 - t0, true)) {
+        if (b.zMax < eye[2] - 0.01 && dir[2] === 0) continue; // 귀보다 낮은 상자는 옆 광선에 걸리지 않는다
+        const r = rayBox(eye, dir, b, best);
+        if (r && r.dist < best) best = r.dist;
+      }
+      if (best <= t1) break;
     }
     return best;
   };

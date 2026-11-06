@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { buildColliders } from "../src/sim/collision.js";
+import { rayBox } from "../src/sim/raycast.js";
 import { SLAP, SPACE, createMixer, farMix, measureSpace, slapTaps, stepMixer } from "../src/view/acoustics.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
@@ -65,4 +66,28 @@ test("먼 소리 몫: 8m 안은 0, 25m 밖은 1, 사이는 곧게", () => {
   assert.equal(farMix(30), 1);
   assert.equal(farMix(25), 1);
   assert.ok(Math.abs(farMix(16.5) - 0.5) < 1e-9);
+});
+
+test("옆 광선을 토막으로 나눠 일찍 멈춰도, 상자를 모두 견준 거리와 같다 (볕골 자리 400곳)", () => {
+  const big = buildColliders(JSON.parse(readFileSync(new URL("../../maps/byeotgol.json", import.meta.url), "utf8")));
+  let n = 0;
+  for (let x = 3; x < 96; x += 4.7) {
+    for (let y = 3; y < 96; y += 4.7) {
+      const eye = [x, y, 1.6];
+      const got = measureSpace(big, eye).dists;
+      for (let i = 0; i < SPACE.rays; i++) {
+        const a = (i / SPACE.rays) * Math.PI * 2;
+        const dir = [Math.cos(a), Math.sin(a), 0];
+        let best = SPACE.maxDist;
+        for (const b of big) {
+          if (b.zMax < eye[2] - 0.01) continue;
+          const r = rayBox(eye, dir, b, best);
+          if (r && r.dist < best) best = r.dist;
+        }
+        assert.equal(got[i], +best.toFixed(2), `(${x.toFixed(1)}, ${y.toFixed(1)}) ${i}번 방향`);
+      }
+      n++;
+    }
+  }
+  assert.ok(n >= 400);
 });
