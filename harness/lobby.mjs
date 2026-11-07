@@ -85,7 +85,7 @@ async function waitFor(page, fn, arg, ms) {
 // 풀린 동안의 커서 움직임은 게임이 세지 않는다 (input.js 의 inputMouseMove). 끝나면 잠긴 채로 둔다
 async function turn(page, dyaw) {
   let px = Math.round(-dyaw / SENS);
-  const y = VIEWPORT.height / 3; // 왼쪽 아래 같이 하기 칸을 피한다
+  const y = VIEWPORT.height - 120; // 같이 하기 칸(오른쪽 위)과 채팅(왼쪽 위), 체력 칸(왼쪽 아래 끝)을 피한다
   const margin = 20;
   while (px !== 0) {
     const dir = Math.sign(px);

@@ -15,6 +15,10 @@ export function createChat({ input, send, active }) {
   const field = document.getElementById("chat-input");
   const scopeEl = document.getElementById("chat-scope");
   let open = null; // "all" | "team" | null
+  // 한글 입력기가 글자를 조합하는 중인지. 조합 중 Enter 는 조합만 끝내고 보내지 않는다 (반쪽 글자 '안ㄴ' 이 가지 않게, 기획서 3-5)
+  let composing = false;
+  field.addEventListener("compositionstart", () => (composing = true));
+  field.addEventListener("compositionend", () => (composing = false));
 
   function openChat(scope) {
     open = scope;
@@ -42,6 +46,8 @@ export function createChat({ input, send, active }) {
     (e) => {
       if (!active()) return;
       if (open) {
+        // 조합 중 Enter 는 입력기의 것이다: keydown 이 isComposing 참(크롬은 그 뒤 compositionend)이거나 keyCode 229 로 온다
+        if (e.isComposing || composing || e.keyCode === 229) return;
         if (e.key === "Enter") {
           e.preventDefault();
           const text = field.value;

@@ -336,12 +336,15 @@ body {
   text-align: right;
 }
 
-/* 같이 하기 (기획서 3-4): 닉네임, 로비, 방. 시작 화면 가운데 클릭(마우스 잠그기)을 가리지 않게 왼쪽 아래에 둔다 */
+/* 같이 하기 (기획서 3-4): 닉네임, 로비, 방. 시작 화면 가운데 클릭(마우스 잠그기)과 화면 글자를 가리지 않게 오른쪽 위에 둔다.
+   처음에는 왼쪽 아래에 두었는데 체력, 무기, 맞힘 칸을 덮었다 (2026-11-07 사진, harness/chatlive.mjs 의 겹침 줄) */
 #net {
   z-index: 2;
   position: fixed;
-  left: 16px;
-  bottom: 16px;
+  right: 16px;
+  top: 16px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
   width: min(320px, calc(100vw - 32px));
   padding: 12px;
   background: rgba(0, 0, 0, 0.7);

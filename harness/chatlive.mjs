@@ -8,6 +8,15 @@
 //     넘게 움직이지 않고, 들고 있는 무기와 탄(화면 글자)이 그대로다. 공짜가 아니도록 채팅을 닫은 뒤 W 를 0.7초 누르면 1m 넘게 움직인다.
 //  4) 글자: '<img src=x onerror=alert(1)>' 는 A 화면에 글자 그대로(img 요소 없음), 125자를 치면 칸에 120자, 1초 안에 4줄을 보내면
 //     A 에는 셋만 뜨고 B 에는 거절 안내가 뜬다.
+//  5) 한글 입력기 (2026-11-07 더함): 크롬 개발자 도구의 Input.insertText 와 Input.imeSetComposition 으로 '안' 을 넣고 'ㄴ → 녀 → 녕' 을
+//     조합하는 도중에 Enter 를 누른다. 그때는 아무것도 보내지 않고(조합만 끝난다) 칸이 열린 채 '안녕' 이 남아야 하고, 조합이 끝난 뒤
+//     Enter 를 한 번 더 누르면 A 화면에 '안녕' 한 줄만 간다 (반쪽 글자 '안ㄴ', '안녀' 나 두 줄이 가지 않는다). 사람의 자판처럼
+//     조합 중 Enter 는 isComposing 이 참인 keydown 으로 들어온다 (흉내 낸 판에서 확인했다). 사람의 입력기는 그 Enter 에 조합을 끝내는데
+//     (compositionend), 개발자 도구의 흉내는 Enter 로 조합을 끝내지 않으므로 하네스가 그 자리에서 Input.insertText 로 입력기 몫을 한다.
+//     조합이 정말 끝났는지(칸에 붙인 compositionend 를 셈)도 본다.
+//  6) 겹침 (2026-11-07 더함): 화면 글자와 칸(같이 하기 칸, 채팅, 체력과 무기와 맞힘과 탄 칸, 제목, 안내, 조작 도움말)의 상자가 서로
+//     겹치지 않는다. 첫 화면, 방에 선 화면, 노는 중 채팅 칸이 열린 때를 1280x720, 1366x768, 1920x1080 에서 상자 위치(getBoundingClientRect)로
+//     잰다. 조준점은 글자나 칸이 아니라 뺀다.
 //  사진: 로비 첫 화면, 방에 선 화면, 채팅을 치는 중, 받은 쪽 화면 (출력 폴더에 jpg. docs/실제화면 에 옮겨 사람이 직접 연다).
 //
 //   cd harness && npm run chatlive
@@ -21,7 +30,44 @@ import { CLIENT, exitWith, launchLive, makeOutDir, onShutdown, pointerLockStandI
 import { build } from "./playlive.mjs";
 import { PROTOCOL } from "../shared/net/protocol.js";
 
-const GOLD = { lines: 20, p95Ms: 100, stillM: 0.05, moveM: 1, maxLen: 120 };
+const GOLD = { lines: 20, p95Ms: 100, stillM: 0.05, moveM: 1, maxLen: 120, overlaps: 0 };
+const SIZES = [[1280, 720], [1366, 768], [1920, 1080]];
+
+// 보이는 화면 글자와 칸의 상자. 서로 겹치는 짝을 돌려준다 (1px 넘게 겹칠 때)
+function overlapsNow() {
+  const items = [];
+  const add = (name, el) => {
+    if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) items.push({ name, r });
+  };
+  add("같이 하기 칸", document.getElementById("net"));
+  add("채팅", document.getElementById("chat"));
+  for (const box of document.querySelectorAll("#hud .box")) add(`${box.querySelector(".label")?.textContent ?? "?"} 칸`, box);
+  add("제목", document.querySelector("#overlay h1"));
+  add("안내", document.getElementById("status"));
+  add("조작 도움말", document.querySelector("#overlay ul"));
+  const out = [];
+  for (let i = 0; i < items.length; i++)
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i].r;
+      const b = items[j].r;
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w > 1 && h > 1) out.push(`${items[i].name} × ${items[j].name}`);
+    }
+  return out;
+}
+const overlapLog = [];
+async function measureOverlaps(page, scene) {
+  for (const [width, height] of SIZES) {
+    await page.setViewportSize({ width, height });
+    await wait(150);
+    for (const pair of await page.evaluate(overlapsNow)) overlapLog.push(`${scene} ${width}x${height}: ${pair}`);
+  }
+  await page.setViewportSize(VIEWPORT);
+  await wait(150);
+}
 
 const out = makeOutDir("chatlive");
 const rows = [];
@@ -30,7 +76,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 채팅 줄이 보낸 때와 화면에 뜬 때를 적는다 (하네스가 페이지 앞에 넣는다. 게임 코드에는 없다)
 function chatClock() {
-  window.__chat = { sent: [], shown: [] };
+  window.__chat = { sent: [], shown: [], compEnd: 0 };
+  document.addEventListener("compositionend", () => (window.__chat.compEnd += 1), true);
   document.addEventListener(
     "keydown",
     (e) => {
@@ -118,6 +165,7 @@ try {
   const A = await openWindow(`${BASE}/`);
   await A.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 30_000 });
   await shot(A, "로비_첫화면");
+  await measureOverlaps(A, "첫 화면");
   await A.click("#nick");
   await A.keyboard.type("가람", { delay: 80 });
   await A.click("#make-room");
@@ -131,6 +179,7 @@ try {
   obs = observer(link.split("/r/")[1]);
   await A.waitForFunction(() => document.querySelectorAll("#roster li").length >= 3, null, { timeout: 5000 });
   await shot(A, "로비_방");
+  await measureOverlaps(A, "방에 선 화면");
   for (const p of [A, B]) {
     await p.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 3);
     await p.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 5000 });
@@ -173,6 +222,7 @@ try {
   await B.keyboard.up("w");
   await B.keyboard.type(" 1 2 3 4 c r g ", { delay: 60 });
   await shot(B, "채팅_치는중");
+  await measureOverlaps(B, "노는 중 채팅 칸 열림");
   const typed = await B.inputValue("#chat-input").catch(() => "(채팅 칸 없음)");
   await B.keyboard.press("Enter");
   await wait(600);
@@ -213,6 +263,28 @@ try {
   const fastOnA = (await logText(A)).filter((t) => /빠른\d/.test(t)).length;
   const refusedOnB = await B.evaluate(() => [...document.querySelectorAll("#chat-log > .system")].some((n) => /빨리/.test(n.textContent)));
   row("글자: 1초 안에 4줄", `A 화면에 ${fastOnA}줄, B 화면에 거절 안내 ${refusedOnB ? "뜸" : "안 뜸"}`, "A 화면에 3줄, B 화면에 거절 안내", fastOnA === 3 && refusedOnB);
+
+  // ---------------------------------------------------- 5) 한글 입력기
+  await wait(1100);
+  const cdp = await B.context().newCDPSession(B);
+  await B.keyboard.press("Enter");
+  await B.waitForFunction(() => document.activeElement?.id === "chat-input", null, { timeout: 2000 }).catch(() => {});
+  await cdp.send("Input.insertText", { text: "안" });
+  for (const t of ["ㄴ", "녀", "녕"]) await cdp.send("Input.imeSetComposition", { text: t, selectionStart: 1, selectionEnd: 1 });
+  const composing = await B.inputValue("#chat-input").catch(() => null);
+  await B.keyboard.press("Enter"); // 조합 중 Enter (isComposing 참)
+  await cdp.send("Input.insertText", { text: "녕" }); // 입력기가 그 Enter 에 조합을 끝낸다 ('녕' 으로)
+  await wait(600);
+  const mid = { value: await B.inputValue("#chat-input").catch(() => null), open: await B.evaluate(() => document.activeElement?.id === "chat-input"), compEnd: await B.evaluate(() => window.__chat.compEnd), onA: (await logText(A)).filter((t) => /: 안/.test(t)) };
+  if (mid.open) await B.keyboard.press("Enter"); // 조합이 끝난 뒤 Enter
+  await wait(800);
+  const after = (await logText(A)).filter((t) => /: 안/.test(t));
+  record.ime = { composing, mid, after };
+  row("한글 입력기: '안녕' 조합 중 Enter", composing == null ? "못 잼 (채팅 칸 없음)" : `보낸 줄 ${mid.onA.length}${mid.onA.length ? ` (${mid.onA.join(", ")})` : ""}, 칸 ${mid.open ? `열림 ${JSON.stringify(mid.value)}` : "닫힘"}, 조합 끝남 ${mid.compEnd}번`, "보낸 줄 0, 칸 열림 \"안녕\", 조합 끝남 1번", composing === "안녕" && mid.onA.length === 0 && mid.open && mid.value === "안녕" && mid.compEnd === 1);
+  row("한글 입력기: 조합이 끝난 뒤 Enter", `A 화면에 ${after.length}줄 (${after.join(", ") || "없음"})`, "1줄 \"벼리: 안녕\"", after.length === 1 && after[0] === "벼리: 안녕");
+
+  row("겹침: 화면 글자와 칸 (세 장면 × 세 크기)", overlapLog.length ? `${overlapLog.length}곳: ${overlapLog.slice(0, 6).join("; ")}${overlapLog.length > 6 ? " …" : ""}` : "0곳", `${GOLD.overlaps}곳`, overlapLog.length === GOLD.overlaps);
+  record.overlaps = overlapLog;
 
   await shot(A, "채팅_받은쪽");
 } catch (e) {
