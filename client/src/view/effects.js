@@ -174,6 +174,31 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
   sparkMesh.frustumCulled = false;
   sparkMesh.name = "impact_sparks";
   scene.add(sparkMesh);
+  // 피 안개 판 그림 (기획서 3-7, docs/화풍.md 2.6): 그림 파일 없이 여기서 그린다. 지름의 60% 까지 짙고 바깥 40% 에서 옅어지며 가장자리에
+  // 얼룩이 진다. 연기 판(fx.smoke)은 가장자리로 갈수록 천천히 옅어져, 옅은 파랑 군복 위에서는 판의 작은 가운데만 피 색으로 남고
+  // 나머지는 분홍으로 섞였다
+  const mistMap = (() => {
+    const N = 64;
+    const c = document.createElement("canvas");
+    c.width = c.height = N;
+    const g = c.getContext("2d");
+    const img = g.createImageData(N, N);
+    for (let y = 0; y < N; y++)
+      for (let x = 0; x < N; x++) {
+        const dx = (x + 0.5) / N - 0.5;
+        const dy = (y + 0.5) / N - 0.5;
+        const r = Math.hypot(dx, dy) * 2;
+        const ang = Math.atan2(dy, dx);
+        const edge = 0.78 + 0.12 * Math.sin(ang * 5 + 1.3) + 0.06 * Math.sin(ang * 11);
+        const a = r < 0.6 * edge ? 1 : Math.max(0, 1 - (r - 0.6 * edge) / (edge - 0.6 * edge));
+        const i = (y * N + x) * 4;
+        img.data.set([255, 255, 255, Math.round(255 * a)], i);
+      }
+    g.putImageData(img, 0, 0);
+    const t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  })();
   const dustSprites = Array.from({ length: IMPACT.particles.dustMax }, () => {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: fx.smoke, transparent: true, depthWrite: false, opacity: 0 }));
     sp.visible = false;
@@ -183,12 +208,17 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
   const chipColor = new THREE.Color();
   const zAxis = new THREE.Vector3(0, 0, 1);
   const velDir = new THREE.Vector3();
+  // 재료에 minDeg 가 있으면 화면에서 그 각도 아래로 작아지지 않는다 (피 안개, config.js 의 IMPACT.bloodMist)
+  const atLeast = (size, minDeg, pos) => (minDeg ? Math.max(size, worldCamera.position.distanceTo(pos) * Math.tan((minDeg * Math.PI) / 180)) : size);
   function drawParticles(st, alpha, tickNow) {
     let chips = 0, sparks = 0, dust = 0;
     for (const p of st.particles) {
       const a = particleAt(p, alpha, tickNow);
       if (!a) continue;
       const pos = toThree(a.pos);
+      const M = IMPACT[p.material];
+      if (p.type === "chip" && M.chips?.minDeg) a.size = atLeast(a.size, M.chips.minDeg, pos);
+      if (p.type === "dust" && M.dust?.minDeg) a.size = atLeast(a.size, M.dust.minDeg, pos);
       if (p.type === "chip") {
         q.setFromAxisAngle(up, p.rot + p.spin * (tickNow - p.born) * (1 / 60));
         m4.compose(pos, q, new THREE.Vector3(a.size, a.size, a.size * p.length));
@@ -207,7 +237,8 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
         sp.position.copy(pos);
         sp.scale.setScalar(a.size);
         sp.material.color.setHex(IMPACT[p.material].dust.color);
-        sp.material.opacity = 0.85 * (1 - a.age) * Math.min(1, a.age * 8);
+        sp.material.map = p.material === "bloodMist" ? mistMap : fx.smoke;
+        sp.material.opacity = (IMPACT[p.material].dust.alpha ?? 0.85) * (1 - a.age) * Math.min(1, a.age * 8);
         sp.material.rotation = p.rot;
       }
     }

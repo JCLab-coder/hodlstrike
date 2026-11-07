@@ -24,6 +24,7 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
   const lanes = new Set();
   const sockets = new Set();
   const held = { up: [], down: [] }; // 실제로 붙잡은 시간 (ms)
+  const late = { up: [], down: [] }; // 넘기기로 한 때보다 늦게 넘긴 시간 (ms). 중계가 도는 스레드가 바빠 정한 흔들림보다 더 흔들린 몫
   const stallLog = [];
 
   // 한 방향 길: 들어온 덩어리를 줄 세웠다가 때가 되면 내보낸다
@@ -42,6 +43,7 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
         }
         const { chunk, at } = queue.shift();
         held[dir].push(now - at);
+        late[dir].push(now - due);
         out.write(chunk);
       }
     };
@@ -121,14 +123,16 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
     resetStats() {
       held.up.length = 0;
       held.down.length = 0;
+      late.up.length = 0;
+      late.down.length = 0;
       stallLog.length = 0;
     },
     // 방향마다 넘긴 덩어리 수와 실제로 붙잡은 시간의 평균
     stats() {
       const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : 0);
       const median = (a) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : 0); // 끊김이 든 판에서도 흔들리지 않는 값
-      const lane = (a) => ({ n: a.length, meanMs: avg(a), medianMs: median(a) });
-      return { up: lane(held.up), down: lane(held.down), stalls: [...stallLog] };
+      const lane = (a, l) => ({ n: a.length, meanMs: avg(a), medianMs: median(a), lateMaxMs: l.reduce((m, v) => Math.max(m, v), 0), lateOver10: l.filter((v) => v > 10).length });
+      return { up: lane(held.up, late.up), down: lane(held.down, late.down), stalls: [...stallLog] };
     },
     async close() {
       for (const s of sockets) s.destroy();

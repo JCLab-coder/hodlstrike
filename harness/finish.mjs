@@ -44,6 +44,7 @@ const JOBS = [
   ["맞은 표시 (배포 빌드 두 창, 피, 체력, 화살표, 맞은 소리)", "node", ["hitlive.mjs"], ".", "live"],
   ["몸끼리 막기 (가짜 플레이어 둘, 지연 없이와 왕복 100ms)", "node", ["bodies.mjs"]],
   ["몸끼리 막기 영상 (배포 빌드 두 창)", "node", ["bodylive.mjs"], ".", "live"],
+  ["피 (배포 빌드 두 창, 세 거리 × 두 군복, docs/화풍.md 2.6)", "node", ["bloodlive.mjs"], ".", "live"],
   ["지연 시험 페이지 (넣은 지연과 끊김을 읽는가)", "node", ["latencypage.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],

@@ -77,14 +77,26 @@ export function addImpact(st, hit, tick, boxes) {
 // 핏방울과 붉은 안개를 탄이 날아간 쪽으로 튀기고, 맞은 자리에서 탄 방향으로 조금 아래로 reach 안에 닿는 벽이나 바닥에
 // 핏자국을 남긴다 (면 가장자리에 걸치면 절반 크기로 한 번 더 해 보고, 그래도 걸치면 남기지 않는다). 머리는 더 크고 많다.
 // 돌려주는 것: { stain: 남긴 핏자국 또는 null }
-export function addBlood(st, hit, dir, tick, boxes) {
+// 다른 사람을 맞힌 들어간 자리의 피 안개 (기획서 3-7, docs/화풍.md 2.6). point: 맞은 점, dir: 탄이 날아간 방향.
+// 맞은 점에서 쏜 쪽으로 IMPACT.bloodMist.pull 당긴 자리에서 쏜 쪽으로 퍼진다 (쏜 사람 쪽에서 몸에 가리지 않게)
+export function addBloodMist(st, point, dir, part, tick) {
+  const M = I.bloodMist;
+  const l = Math.hypot(...dir) || 1;
+  const back = dir.map((x) => -x / l);
+  const p = point.map((v, i) => v + back[i] * M.pull);
+  spawnParticles(st, "bloodMist", p, back, tick, { many: part === "head" ? M.head : 1, spread: M.spread });
+}
+
+// spray: false 면 튀는 것 없이 핏자국만 (다른 사람을 맞혔을 때: 튀는 것은 들어간 자리의 피 안개 addBloodMist 가 맡는다.
+// 몸 너머로 튀는 피는 쏜 사람에게 몸에 가려 보이지 않고, 가까이에서 0.5초 안에 덮는 넓이만 늘렸다, docs/화풍.md 2.6)
+export function addBlood(st, hit, dir, tick, boxes, { spray = true } = {}) {
   if (!hit || hit.kind !== "target" || !dir) return null;
   const B = I.blood;
   const head = hit.part === "head";
   const p = hit.point;
   const l = Math.hypot(...dir) || 1;
   const d = dir.map((x) => x / l);
-  spawnParticles(st, "blood", p, d, tick, { many: head ? B.head : 1, spread: B.spread });
+  if (spray) spawnParticles(st, "blood", p, d, tick, { many: head ? B.head : 1, spread: B.spread });
   // 핏자국: 탄 방향에 아래를 더한 반직선이 처음 닿는 곳
   const S = B.stains;
   const r = [d[0], d[1], d[2] - S.drop];
@@ -229,6 +241,13 @@ export function stepImpacts(st, tick) {
       q.vz = q.vz * 0.9 + 0.01;
     } else {
       q.vz -= I.particles.gravity * dt * (q.type === "spark" ? 0.5 : 1);
+      // 재료마다 공기 저항 (피 안개의 조각, config.js 의 chips.drag)
+      const drag = q.type === "chip" ? I[q.material].chips?.drag : null;
+      if (drag) {
+        q.vx *= drag;
+        q.vy *= drag;
+        q.vz *= drag;
+      }
     }
     q.x += q.vx * dt;
     q.y += q.vy * dt;

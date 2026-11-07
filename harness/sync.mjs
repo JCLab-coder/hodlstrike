@@ -32,7 +32,7 @@ import { join, relative } from "node:path";
 import { Worker } from "node:worker_threads";
 
 import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
-import { createRelay } from "./netbad.mjs";
+import { startRelayWorker } from "./relayworker.mjs";
 
 const LONG = process.argv.includes("--long");
 const CLEAN_S = LONG ? 600 : 60;
@@ -177,13 +177,15 @@ try {
   row("받는 양: 한 사람의 1초 창 가운데 가장 많은 것 (10명 방)", `${kb.toFixed(1)}KB`, `${GOLD.kbPerS}KB 이하`, joined === BOTS && kb <= GOLD.kbPerS);
 
   // ---------------------------------------------------- 왕복 100ms, 흔들림 30ms (중계)
-  const relay = await createRelay({ target: { host: "127.0.0.1", port } });
+  // 중계는 저만의 워커 스레드에서 (본 스레드가 바빠 정한 때보다 많게는 117ms 늦게 넘겼다, relayworker.mjs)
+  const relay = await startRelayWorker({ host: "127.0.0.1", port });
   relay.set({ delay: 50, jitter: 30 });
   log(`왕복 100ms 흔들림 30ms ${BAD_S}초${STALL ? " (5초마다 0.3초 멈춤)" : ""}`);
   const stallTimer = STALL ? setInterval(() => relay.stall(300), 5000) : null;
   const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, PAUSE_BAD ? PAUSE_MS : 0);
   clearInterval(stallTimer);
-  record.relay = relay.stats();
+  record.relay = await relay.stats();
+  log(`중계가 정한 때보다 늦게 넘긴 것: 올라가는 길 가장 늦은 ${record.relay.up.lateMaxMs.toFixed(1)}ms (10ms 넘게 ${record.relay.up.lateOver10}번), 내려가는 길 ${record.relay.down.lateMaxMs.toFixed(1)}ms (${record.relay.down.lateOver10}번)`);
   await relay.close();
   const { jump } = measure(bad);
   const joinedBad = bad.filter((b) => b.welcome && b.done).length;

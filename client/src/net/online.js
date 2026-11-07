@@ -13,6 +13,7 @@ import { PROTOCOL, ROOM_NAME, decodeOther, validName, wireInput } from "../../..
 import { createInterp } from "../../../shared/net/interp.js";
 import { assignGame, createPredictor } from "../../../shared/net/predict.js";
 import { createGame } from "../../../shared/sim/game.js";
+import { eyeHeight } from "../../../shared/sim/player.js";
 import { judgeAttack, nearBodies, shownHitboxes } from "../../../shared/sim/versus.js";
 import { createChat } from "./chat.js";
 
@@ -30,6 +31,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
   const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], hits: [], latest: [] };
+  const q = new URLSearchParams(location.search);
+  const testSeat = { ...(q.get("spawn") ? { spawn: q.get("spawn") } : {}), ...(q.get("team") ? { team: q.get("team") } : {}) };
   let hurtCount = 0;
   let hitCount = 0;
   const chat = createChat({ input, active: () => st.welcomed, send: (text, team) => st.conn?.send({ t: "chat", text, team }) });
@@ -70,7 +73,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     st.conn = createConnection({
       url,
       // tick: 화면의 지금 게임 틱 (서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다)
-      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...(st.room ? { room: st.room } : where) }),
+      // 주소의 ?spawn=자리&team=팀 은 시험용으로 실어 보낸다 (서버는 시작 자리를 시험용으로 받는다, harness/bloodlive.mjs)
+      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...testSeat, ...(st.room ? { room: st.room } : where) }),
       onMessage: (msg) => handle(msg),
       onStatus: (s, ms) => {
         if (s === "retry" && st.welcomed) say(`연결이 끊겼습니다. ${(ms / 1000).toFixed(1)}초 뒤 다시 붙습니다`);
@@ -188,9 +192,11 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       while (st.hits.length && st.hits[0][7] <= s.rt) {
         const h = st.hits.shift();
         onHit?.(h, s.rt);
-        // 배포 빌드의 하네스가 읽는 기록: 그린 맞힘의 수, 맞은 사람, 판정의 방 시각, 그린 장의 이어 그리는 방 시각
+        // 배포 빌드의 하네스가 읽는 기록: 그린 맞힘의 수, 맞은 사람, 판정의 방 시각, 그린 장의 이어 그리는 방 시각, 내 눈에서 맞은 점까지 (m)
         hitCount += 1;
-        document.body.dataset.hitShown = `${hitCount}:${h[1]}:${h[7]}:${s.rt.toFixed(3)}`;
+        const p = game.player;
+        const dist = Math.hypot(h[10] - p.x, h[11] - p.y, h[12] - (p.z + eyeHeight(p)));
+        document.body.dataset.hitShown = `${hitCount}:${h[1]}:${h[7]}:${s.rt.toFixed(3)}:${dist.toFixed(2)}`;
       }
       return [...s.others.values()];
     },

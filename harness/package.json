@@ -61,7 +61,8 @@
     "hits": "node hits.mjs",
     "hitlive": "node hitlive.mjs",
     "bodies": "node bodies.mjs",
-    "bodylive": "node bodylive.mjs"
+    "bodylive": "node bodylive.mjs",
+    "bloodlive": "node bloodlive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

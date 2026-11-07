@@ -57,7 +57,7 @@ import { createTargetViews } from "./view/targets.js";
 import { createOnline } from "./net/online.js";
 import { createPeers, footPoints } from "./view/peers.js";
 import soldierMovesUrl from "../../assets/soldier_moves.glb?url";
-import { addBlastMarks, addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
+import { addBlastMarks, addBlood, addBloodMist, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { addBlast, blastDebug, blastLight, blastRoom, blastShade, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
@@ -228,12 +228,12 @@ const online = createOnline({
   onHit(h) {
     const [, victim, part, , , , killed, , , , px, py, pz, dx, dy, dz] = h;
     const shown = part === "blast" ? "body" : part;
-    // 피는 탄이 날아간 쪽(몸 너머)으로 튀고(과녁과 같다), 들어간 자리에서 쏜 쪽으로도 한 번 튄다. 맞은 점(판정 상자의 겉)에서 쏜 쪽으로
-    // BLOOD_PULL 당겨 낸다. 탄 방향으로만 튀게 했을 때는 군인 그림(배낭, 팔)이 판정 상자보다 튀어나와 피가 그림 안에서 생기고 몸 너머로
-    // 튀어, 등 뒤에서 쏜 사람에게는 허리 옆 방울 몇 개만 보였다 (harness/hitlive.mjs 의 피_가까이.png, 2026-11-07)
+    // 들어간 자리에서 쏜 쪽으로 밝은 피 안개와 붉은 조각이 퍼지고 (view/impacts.js 의 addBloodMist, docs/화풍.md 2.6), 탄 방향
+    // 뒤쪽 담과 바닥에 핏자국이 남는다 (과녁과 같은 셈, 맞은 점에서 쏜 쪽으로 BLOOD_PULL 당긴 자리에서). 과녁처럼 탄 방향으로만 튀게
+    // 했을 때는 군인 그림(배낭, 팔)이 판정 상자보다 튀어나와 피가 몸 너머로 튀어, 쏜 사람에게 거의 보이지 않았다 (harness/bloodlive.mjs)
     const at = [px - dx * BLOOD_PULL, py - dy * BLOOD_PULL, pz - dz * BLOOD_PULL];
-    addBlood(impacts, { kind: "target", part: shown, point: at }, [dx, dy, dz], game.tick, game.boxes);
-    addBlood(impacts, { kind: "target", part: shown, point: at }, [-dx, -dy, -dz * 0.3 + 0.3], game.tick, game.boxes);
+    addBlood(impacts, { kind: "target", part: shown, point: at }, [dx, dy, dz], game.tick, game.boxes, { spray: false });
+    addBloodMist(impacts, [px, py, pz], [dx, dy, dz], shown, game.tick);
     peers?.hit(victim, { tick: game.tick, part: shown, point: [px, py, pz], dir: [dx, dy, dz], killed: !!killed });
   },
   // 내가 맞은 것 (서버의 판정을 받은 때): 맞은 소리와 쓰러지는 소리. 붉은 가장자리, 화살표, 체력은 내 판의 체력에서 (updateHud)

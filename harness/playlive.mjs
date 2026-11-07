@@ -261,10 +261,10 @@ export function popIndex(g) {
   });
 }
 
-export function makeVideo(frameDir, times, out) {
+export function makeVideo(frameDir, times, out, ext = "jpg") {
   // 받은 장의 실제 시각 간격을 그대로 둔 영상
-  const list = times.map((t, i) => `file '${join(frameDir, String(i + 1).padStart(5, "0") + ".jpg")}'\nduration ${Math.max(0.001, (times[i + 1] ?? t + 0.016) - t).toFixed(4)}`).join("\n");
-  writeFileSync(join(frameDir, "..", "장목록.txt"), list + `\nfile '${join(frameDir, String(times.length).padStart(5, "0") + ".jpg")}'\n`);
+  const list = times.map((t, i) => `file '${join(frameDir, String(i + 1).padStart(5, "0") + "." + ext)}'\nduration ${Math.max(0.001, (times[i + 1] ?? t + 0.016) - t).toFixed(4)}`).join("\n");
+  writeFileSync(join(frameDir, "..", "장목록.txt"), list + `\nfile '${join(frameDir, String(times.length).padStart(5, "0") + "." + ext)}'\n`);
   const r = ffmpegSync(["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(frameDir, "..", "장목록.txt"), "-fps_mode", "vfr", "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", out]);
   if (r.status !== 0) throw new Error(`ffmpeg 영상: ${r.stderr}`);
 }
