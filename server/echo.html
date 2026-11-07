@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지연 시험</title>
+<style>
+  :root { --bg: #f4f1ea; --fg: #222; --muted: #666; --line: #cfc8b8; --accent: #7a3b1f; --bad: #b00020; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #1d1b18; --fg: #eee; --muted: #aaa; --line: #444; --accent: #e09060; --bad: #ff6b6b; } }
+  body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin: 0 0 12px; }
+  label { display: block; margin: 12px 0 4px; }
+  input { width: 100%; box-sizing: border-box; padding: 8px; font: inherit; border: 1px solid var(--line); background: transparent; color: inherit; }
+  button { margin: 12px 8px 0 0; padding: 8px 16px; font: inherit; border: 1px solid var(--accent); background: transparent; color: var(--accent); cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+  td { padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  td:last-child { text-align: right; font-variant-numeric: tabular-nums; }
+  #status { margin-top: 12px; color: var(--muted); }
+  #warn { color: var(--bad); }
+  p.note { color: var(--muted); font-size: 0.9rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>서울 서버 지연 시험</h1>
+  <p class="note">1초에 20번 보내고 돌아오는 시간을 잽니다. 5분 걸립니다. 재는 동안 이 탭을 앞에 두고 다른 큰 내려받기를 하지 마세요.</p>
+  <label for="env">어느 환경인가요 (예: 집 A, KT, 유선)</label>
+  <input id="env" autocomplete="off" maxlength="80">
+  <button id="start">재기 시작</button><button id="save" disabled>JSON 내려받기</button>
+  <div id="status">준비</div>
+  <div id="warn"></div>
+  <table>
+    <tr><td>보낸 수 / 받은 수</td><td id="v-count">-</td></tr>
+    <tr><td>평균 왕복</td><td id="v-mean">-</td></tr>
+    <tr><td>95번째 백분위</td><td id="v-p95">-</td></tr>
+    <tr><td>가장 나쁜 값</td><td id="v-worst">-</td></tr>
+    <tr><td>튀는 정도 (이어 받은 두 왕복 시간 차이의 평균)</td><td id="v-jitter">-</td></tr>
+    <tr><td>끊김 (1초 넘게 답이 없던 때)</td><td id="v-stalls">-</td></tr>
+    <tr><td>가장 길게 답이 없던 시간</td><td id="v-gap">-</td></tr>
+    <tr><td>답을 못 받은 수</td><td id="v-lost">-</td></tr>
+  </table>
+</main>
+<script>
+// 기획서 3-2. 숫자를 믿기 전에 이 페이지가 넣은 지연을 읽는지 harness/latencypage.mjs 로 잰다 (docs/하네스.md 50장).
+// 이 맥이 아닌 서버 주소, 사람의 IP 는 결과에 넣지 않는다 (CLAUDE.md 9번).
+const params = new URLSearchParams(location.search);
+const SECONDS = Number(params.get("seconds")) > 0 ? Number(params.get("seconds")) : 300; // 하네스만 줄여 쓴다
+const RATE = 20; // 1초에 보내는 수
+const STALL_MS = 1000; // 이보다 길게 답이 없으면 끊김
+const LATE_SEND_MS = 200; // 보내는 간격이 이보다 벌어지면 브라우저가 타이머를 늦춘 것 (탭이 뒤로 감)
+const WAIT_AFTER_MS = 2000; // 다 보낸 뒤 남은 답을 기다리는 시간
+const $ = (id) => document.getElementById(id);
+
+let ws = null;
+let t0 = 0;
+let seq = 0;
+let lastReply = 0;
+let lastSend = 0;
+let stopAt = 0;
+let timer = null;
+let state = "ready"; // ready, running, waiting, done
+const sent = new Map(); // 번호 → 보낸 때
+const samples = []; // [보낸 때(시작부터 ms), 왕복 ms] 받은 차례
+const stalls = []; // { at, ms }
+const notes = { notSent: 0, lateSends: 0, reconnects: 0 };
+let result = null;
+
+const ms = (v) => (v == null ? "-" : `${v.toFixed(1)} ms`);
+
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/echo`);
+  ws.onmessage = (e) => {
+    const now = performance.now();
+    let i;
+    try {
+      i = JSON.parse(e.data).i;
+    } catch {
+      return;
+    }
+    const at = sent.get(i);
+    if (at === undefined) return;
+    sent.delete(i);
+    samples.push([at - t0, now - at]);
+    noteGap(now);
+    if (state === "waiting" && sent.size === 0) finish();
+  };
+  ws.onclose = () => {
+    if (state !== "running") return;
+    notes.reconnects += 1;
+    setTimeout(() => state === "running" && connect(), 500);
+  };
+}
+
+function noteGap(now) {
+  if (now - lastReply > STALL_MS) stalls.push({ at: lastReply - t0, ms: now - lastReply });
+  lastReply = now;
+}
+
+function tick() {
+  const now = performance.now();
+  if (lastSend && now - lastSend > LATE_SEND_MS) notes.lateSends += 1;
+  lastSend = now;
+  if (now - t0 >= SECONDS * 1000) {
+    stopSending(now);
+    return;
+  }
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    const i = seq++;
+    sent.set(i, performance.now());
+    ws.send(JSON.stringify({ i }));
+  } else notes.notSent += 1;
+  if (seq % RATE === 0) render(now);
+}
+
+function stopSending(now) {
+  clearInterval(timer);
+  stopAt = now;
+  state = "waiting";
+  // 다 보낸 때까지 답이 없던 구간도 끊김으로 본다
+  if (now - lastReply > STALL_MS) stalls.push({ at: lastReply - t0, ms: now - lastReply });
+  lastReply = now;
+  $("status").textContent = "남은 답을 기다리는 중";
+  if (sent.size === 0) finish();
+  else setTimeout(finish, WAIT_AFTER_MS);
+}
+
+function summarize() {
+  const rtts = samples.map((s) => s[1]);
+  const sorted = [...rtts].sort((a, b) => a - b);
+  const n = rtts.length;
+  const mean = n ? rtts.reduce((a, b) => a + b, 0) / n : null;
+  // 튀는 정도: 보낸 차례로 이어진 두 왕복 시간 차이의 평균
+  const bySend = [...samples].sort((a, b) => a[0] - b[0]).map((s) => s[1]);
+  let jitter = 0;
+  for (let k = 1; k < bySend.length; k++) jitter += Math.abs(bySend[k] - bySend[k - 1]);
+  return {
+    sent: seq,
+    received: n,
+    lost: seq - n,
+    meanMs: mean,
+    p95Ms: n ? sorted[Math.ceil(0.95 * n) - 1] : null, // 가까운 순위
+    worstMs: n ? sorted[n - 1] : null,
+    jitterMs: bySend.length > 1 ? jitter / (bySend.length - 1) : null,
+    stalls: stalls.length,
+    longestGapMs: stalls.length ? Math.max(...stalls.map((s) => s.ms)) : Math.max(0, ...gapsOf()),
+  };
+}
+
+// 끊김이 없을 때 가장 길게 답이 없던 시간 (받은 때 사이)
+function gapsOf() {
+  const arr = samples.map((s) => s[0] + s[1]).sort((a, b) => a - b);
+  const out = [];
+  for (let k = 1; k < arr.length; k++) out.push(arr[k] - arr[k - 1]);
+  return out;
+}
+
+function render(now) {
+  const s = summarize();
+  $("v-count").textContent = `${s.sent} / ${s.received}`;
+  $("v-mean").textContent = ms(s.meanMs);
+  $("v-p95").textContent = ms(s.p95Ms);
+  $("v-worst").textContent = ms(s.worstMs);
+  $("v-jitter").textContent = ms(s.jitterMs);
+  $("v-stalls").textContent = `${s.stalls} 번`;
+  $("v-gap").textContent = ms(s.longestGapMs);
+  $("v-lost").textContent = state === "done" ? `${s.lost}` : "-";
+  if (state === "running") $("status").textContent = `재는 중, 남은 시간 ${Math.max(0, Math.ceil(SECONDS - (now - t0) / 1000))}초`;
+  $("warn").textContent = notes.lateSends ? `보내기가 ${notes.lateSends}번 늦었습니다 (탭이 뒤로 갔거나 컴퓨터가 바빴습니다). 이 판은 다시 재는 것이 좋습니다.` : "";
+  return s;
+}
+
+function finish() {
+  if (state === "done") return;
+  state = "done";
+  ws?.close();
+  const summary = render(performance.now());
+  const c = navigator.connection;
+  result = {
+    kind: "hodlstrike-latency",
+    version: 1,
+    env: $("env").value.trim(),
+    measuredAt: new Date().toISOString(), // 사람이 읽는 날짜만. 재는 시간은 모두 performance.now
+    seconds: SECONDS,
+    rate: RATE,
+    stallMs: STALL_MS,
+    summary,
+    notes,
+    browser: { userAgent: navigator.userAgent, connection: c ? { effectiveType: c.effectiveType, rtt: c.rtt, downlink: c.downlink } : null },
+    stallList: stalls,
+    samples: samples.map(([at, rtt]) => [Math.round(at * 10) / 10, Math.round(rtt * 100) / 100]),
+  };
+  $("status").textContent = "끝. JSON 을 내려받아 저자에게 보내 주세요.";
+  $("save").disabled = false;
+  $("start").disabled = false;
+}
+
+$("start").onclick = () => {
+  if (state === "running" || state === "waiting") return;
+  if (!$("env").value.trim() && !confirm("어느 환경인지 적지 않았습니다. 그대로 잴까요?")) return;
+  Object.assign(notes, { notSent: 0, lateSends: 0, reconnects: 0 });
+  samples.length = 0;
+  stalls.length = 0;
+  sent.clear();
+  seq = 0;
+  result = null;
+  $("save").disabled = true;
+  $("start").disabled = true;
+  state = "running";
+  t0 = performance.now();
+  lastReply = t0;
+  lastSend = 0;
+  connect();
+  timer = setInterval(tick, 1000 / RATE);
+};
+
+$("save").onclick = () => {
+  if (!result) return;
+  const name = (result.env || "환경모름").replace(/[^\p{L}\p{N}_-]+/gu, "_").slice(0, 40);
+  const stamp = result.measuredAt.replace(/[:.]/g, "-").slice(0, 19);
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(result, null, 1)], { type: "application/json" }));
+  a.download = `지연측정-${name}-${stamp}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+</script>
+</body>
+</html>

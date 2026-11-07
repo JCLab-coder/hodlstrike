@@ -46,7 +46,8 @@
     "soundref": "node soundref.mjs",
     "soundstep": "node soundstep.mjs",
     "blast": "node blast.mjs",
-    "simsync": "node simsync.mjs"
+    "simsync": "node simsync.mjs",
+    "latencypage": "node latencypage.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"
