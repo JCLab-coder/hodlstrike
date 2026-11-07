@@ -250,10 +250,15 @@ try {
   // ---------------------------------------------------- 4) 혼자 하는 연습은 그대로
   const P = await openWindow(`${BASE}/`);
   wins.push(P);
+  const fetched = [];
+  P.page.on("request", (r) => fetched.push(r.url()));
   await waitFor(P.page, () => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, 30_000);
   await P.page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
   await wait(500);
   const practice = await P.page.evaluate(() => ({ net: document.body.dataset.net ?? null, overlay: document.querySelector("#overlay").hidden, locked: !!document.pointerLockElement }));
+  await wait(1500);
+  const moves = fetched.filter((u) => /soldier_moves/.test(u)).length;
+  row("혼자 하는 연습: 걸음 동작 파일(soldier_moves)을 받지 않음 (첫 로딩에 들지 않는다, 3-6)", `받은 번 ${moves}`, "0", moves === 0);
   row("혼자 하는 연습: 첫 화면 가운데 클릭", `잠김 ${practice.locked}, 시작 화면 숨음 ${practice.overlay}, 연결 ${practice.net ?? "없음"}`, "잠김, 숨음, 연결 없음 (practice 나 없음)", practice.locked && practice.overlay && (practice.net == null || practice.net === "practice"));
 } catch (e) {
   row("돌리기", `멈춤: ${e.message.split("\n")[0]}`, "끝까지", false);

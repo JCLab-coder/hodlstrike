@@ -1,10 +1,11 @@
 // 서버와 클라이언트가 주고받는 메시지의 모양 (기획서 3-1, 3-3). 서버(server/src/room.js)와 클라이언트가 이 파일 하나를 함께 부른다.
 //
 // 클라이언트 → 서버
-//   { t: "hello", protocol, name, create?, room?, team?, spawn?, resume? }
+//   { t: "hello", protocol, name, create?, room?, team?, spawn?, resume?, tick? }
 //                                             들어오기 (3-4). name 은 닉네임 (validName). create: true 면 새 방을 열고, room 이면 그 방에
 //                                             들어간다. team 은 바라는 팀 (없으면 사람이 적은 쪽). spawn 은 시험이 시작 자리를 고를 때만.
-//                                             resume 은 지난 welcome 의 token: 끊겼다 다시 붙으면 그 자리로 돌아간다 (3-3)
+//                                             resume 은 지난 welcome 의 token: 끊겼다 다시 붙으면 그 자리로 돌아간다 (3-3).
+//                                             tick 은 클라이언트 화면의 지금 게임 틱: 서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다 (3-6)
 //   { t: "team", team }                       팀 바꾸기. 그 팀의 시작 자리에서 새로 시작한다 (새 welcome)
 //   { t: "chat", text, team }                 채팅 한 줄 (3-5). team 이 참이면 같은 팀에게만. 틱을 기다리지 않고 바로 보낸다
 //   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
@@ -14,16 +15,17 @@
 //                                             이 판의 시드와 시작 자리 (같은 sim 을 돌리려면 필요하다). token 은 다시 붙을 때 쓰는 비밀.
 //                                             resumed 면 끊기 전 자리로 돌아온 것: tick 은 다음에 돌 틱, ack 는 서버가 마지막으로 쓴 입력 번호,
 //                                             digest 는 끊기 전 마지막 틱 보고의 지문 (끊긴 동안 그 판은 멈춰 있다)
-//   { t: "tick", tick, seq, digest, others }  서버가 tick 을 돌렸다. seq 는 그 틱에 쓴 입력 번호(들고 간 틱은 null),
-//                                             digest 는 돈 뒤의 상태와 그 틱의 일의 지문 (shared/sim/digest.js),
-//                                             others 는 같은 방 다른 사람의 자리 [{ id, x, y, z, yaw, pitch, crouch, dead }] (3-4. 이어 그리기는 3-6)
+//   { t: "snap", rt, tick, applied, digest, others, steps }  서버가 SNAP_TICKS 틱마다 보내는 상태 (3-6, 그 전 판의 틱마다 tick 을 바꿨다).
+//                                             rt 는 방 시각 (방이 돈 틱 수), tick 은 내 판의 다음 틱, applied 는 지난 snap 뒤로 돈 내 틱마다 쓴
+//                                             입력 번호 (들고 간 틱은 null), digest 는 마지막 틱 뒤의 지문, others 는 같은 방 다른 사람
+//                                             (encodeOther 의 배열), steps 는 그동안 난 다른 사람의 발소리 [id, 재질, x, y, z, 방 시각]
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
 //   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
 //   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 4; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅
+export const PROTOCOL = 5; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)
@@ -37,6 +39,23 @@ export const ROOM_MAX = 10; // 끊겨서 비워 둔 자리 포함
 export const ROOM_EMPTY_SECONDS = 60; // 사람이 없는 방을 지우기까지 (서버 게임 시계)
 export const NAME_MAX = 12; // 닉네임 글자 수 (유니코드 코드 포인트)
 export const ROOM_NAME = /^[a-z2-9]{6,12}$/; // 방 이름 (서버가 짓는다, 방 링크 /r/<방 이름>)
+
+// 위치 동기화 (기획서 3-6)
+export const SNAP_TICKS = 2; // 서버가 상태를 보내는 간격: 두 틱마다 (초당 30, 기획서 6장. 3-2 집 A 로 정했다)
+export const INTERP_DELAY_TICKS = 2 * SNAP_TICKS; // 다른 사람을 이어 그리는 늦춤 (상태 간격의 두 배, 67ms)
+export const INPUT_BUFFER = 2; // 서버가 사람마다 모아 두는 입력: 모자라면 들고 가고, 다시 이만큼 될 때까지 기다린다 (한 틱 늦춤으로 타이머 흔들림을 덮는다).
+// 들고 간 틱 뒤 뒤늦게 몰려 온 입력은 이만큼만 남기고 들고 간 틱 수만큼 버린다 (OWED_TICKS, foldDropped)
+// 다른 사람의 걸음 (군인 동작 고르기): 서 있기, Shift 로 천천히 걷기, 뛰기(그냥 걷기), 앉아 서기, 앉아 걷기, 공중
+export const GAITS = ["idle", "walk", "run", "crouch_idle", "crouch_walk", "air"];
+const r2 = (v) => Math.round(v * 100) / 100;
+const r3 = (v) => Math.round(v * 1000) / 1000;
+// 다른 사람 하나를 짧은 배열로: [id, 팀(0 청랑, 1 적호), x, y, z, yaw, pitch, 몸 높이, 표시(1 쓰러짐, 2 땅을 딛음), 걸음, 다시 태어난 수]
+export function encodeOther(o) {
+  return [o.id, o.team === "tiger" ? 1 : 0, r2(o.x), r2(o.y), r2(o.z), r3(o.yaw), r3(o.pitch), r2(o.h), (o.dead ? 1 : 0) | (o.grounded ? 2 : 0), GAITS.indexOf(o.gait), o.life];
+}
+export function decodeOther(a) {
+  return { id: a[0], team: a[1] ? "tiger" : "wolf", x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1), grounded: !!(a[8] & 2), gait: GAITS[a[9]] ?? "idle", life: a[10] };
+}
 
 // 채팅 (기획서 3-5)
 export const CHAT_MAX = 120; // 한 줄 글자 수 (코드 포인트)
@@ -83,6 +102,24 @@ export function wireInput(input) {
 export function heldInput(last) {
   return { ...last, aim: false, cycleGrenade: false, slot: null, wheel: 0 };
 }
+
+// 들고 간 틱 뒤 뒤늦게 닿은 입력을 버릴 때 (기획서 3-6): 버린 입력의 누름이 사라지지 않게 다음 입력에 접는다.
+// 한 번 누른 것과 숫자키, 휠, 그리고 쏘기, 뛰기, 장전은 버린 입력에서 눌렸으면 다음 입력에서도 눌린 것으로 (한 틱 더 누른 셈이 될 수 있다).
+// 움직임 키와 시점은 다음 입력 그대로. 클라이언트도 서버가 건너뛴 번호를 다시 돌릴 때 같은 함수를 쓴다
+const FOLD = ["fire", "jump", "reload", ...ONCE];
+export function foldDropped(dropped, next) {
+  const out = { ...next };
+  for (const k of FOLD) out[k] = out[k] || dropped[k];
+  if (out.slot == null) out.slot = dropped.slot;
+  if (!out.wheel) out.wheel = dropped.wheel;
+  return out;
+}
+// 서버가 들고 간 틱이 있은 뒤 OWED_TICKS 안에 줄이 INPUT_BUFFER + DROP_SLACK 을 넘게 몰려 오면, INPUT_BUFFER + 1 개가 남을 때까지
+// 들고 간 틱 수 안에서 오래된 입력을 버린다. 흔들림(이 맥의 중계로 30ms, 두 틱)으로 생긴 빈 틱 뒤에는 줄이 그만큼 몰리지 않으므로
+// 버리지 않고 줄이 한 칸 깊어진 채로 흔들림을 덮는다. 처음에는 줄이 INPUT_BUFFER 를 넘기만 하면 버렸더니 왕복 100ms 흔들림 30ms 판에서
+// 비고, 버리고, 다시 비기를 되풀이해 한 사람이 1분에 305번 맞췄다 (2026-11-07)
+export const OWED_TICKS = 60;
+export const DROP_SLACK = 3;
 
 // 아무것도 누르지 않은 입력 (들어와서 첫 입력이 닿기 전)
 export function neutralInput(yaw = 0) {

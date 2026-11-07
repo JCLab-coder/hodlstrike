@@ -1,0 +1,205 @@
+// 위치 동기화 (기획서 3-6, docs/하네스.md 49.7): 실제 서버 프로세스에 가짜 플레이어 10명(청랑 5, 적호 5)이 한 방에 들어가 논다.
+// 가짜 플레이어는 저마다 워커 스레드 하나에서(syncbot.mjs) 브라우저와 같은 코드로 다른 사람을 이어 그리고(shared/net/interp.js)
+// 내 몸을 먼저 움직이며 서버 쪽으로 맞춘다(shared/net/predict.js). 앞의 둘(B)은 화면 대신 1/60초마다 '그리는 때' 를 잡아 그 때의
+// 다른 사람 자리를 적는다. 이 본 스레드는 모아서 끝에 셈하기만 하고 가짜 플레이어의 입력에는 끼지 않는다.
+//  1) 지연 없이: B 가 그린 A 의 자리와, 같은 방 시각(그린 때의 늦춤만큼 앞)에 서버가 가진 A 의 자리의 차이 95번째 백분위 0.05m 이하.
+//     서버가 가진 A 의 자리는 A 가 서버의 입력 차례대로 다시 돌린 sim 의 자리다 (3-1 에서 서버와 비트까지 같음을 보였다).
+//  2) 중계로 왕복 100ms (방향마다 50ms) 와 흔들림 30ms (방향마다 0 ~ 30ms, 차례는 지킨다): 한 장 사이 다른 사람이 1m 넘게 움직인
+//     장 0 (쓰러지고 다시 태어난 때는 뺀다).
+//  3) sim 어긋남: 서버가 실제로 받은 입력으로만 돈 snap 인데 내 판의 지문과 다른 일(과 서버 지문과 확인된 판이 다른 일) 0번.
+//     지연 없이 판에서 가짜 플레이어 하나(PAUSED)를 5초마다 150ms 통째로 멈춘다 (--pause-client-ms 로 바꾼다. 브라우저가 탭 바꾸기나
+//     GC 로 멈춘 것처럼). 그래서 들고 간 틱 뒤의 맞춤이 맥이 우연히 멈추기를 기다리지 않고 반드시 생긴다.
+//  3') 들고 간 틱 뒤 맞춤의 시점 튐: 틱마다 보이는 내 자리가 입력으로 간 거리 밖으로 움직인 크기가 0.1m 넘는 장 0 (두 판 모두).
+//     멈춘 가짜 플레이어가 들고 간 틱 뒤 맞춤을 3번 넘게 겪어야 잰 것으로 친다.
+//  3'') 왕복 100ms 에서 내 몸을 맞춘 일 1분에 2번 이하 (까닭 가리지 않고).
+//  4) 한 사람이 받는 양: 1초 창 가운데 가장 많은 것이 30KB 이하 (10명 방).
+// 옛 줄 '내 몸 맞춤: 지연 없이 10분에 0번' 은 3) 과 3') 으로 갈랐다 (2026-11-07). 옛 값: 10분 판 28번, 1분 판 한 번 7번. 모두 이 맥이
+// 통째로 멈춘 때(서버와 가짜 플레이어가 함께 41 ~ 170ms) 들고 간 틱 뒤의 맞춤이었고 sim 어긋남은 0번이었다.
+// 짧은 판(커밋 전): 지연 없이 1분, 왕복 100ms 1분. 긴 판(--long, 편 마무리): 지연 없이 10분, 왕복 100ms 1분.
+// 처음에는 열을 이 스레드 하나에서 돌렸더니 10분 판에서 하네스가 54 ~ 86ms 멈칫할 때마다 열의 입력이 함께 늦어 서버가 열 모두에게
+// 같은 때 틱을 들고 갔다 (216.4초, 472.7초에 13번, 2026-11-07). 진짜 사람은 저마다 자기 브라우저를 쓰므로 워커로 나눴다. 금은 그대로다.
+//
+//   cd harness && npm run sync
+//   cd harness && npm run sync -- --long
+
+import { spawn } from "node:child_process";
+import { existsSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
+import { Worker } from "node:worker_threads";
+
+import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
+import { createRelay } from "./netbad.mjs";
+
+const LONG = process.argv.includes("--long");
+const CLEAN_S = LONG ? 600 : 60;
+const BAD_S = 60;
+const BOTS = 10;
+// --stall: 일부러 틀린 판. 왕복 100ms 판의 중계에서 5초마다 0.3초씩 멈춘다 (입력이 늦게 닿아 서버가 들고 간다). '내 몸 맞춤' 이 세어져 떨어져야 한다
+const STALL = process.argv.includes("--stall");
+// --no-smooth: 일부러 틀린 판. 맞춤을 한 장에 다 옮긴다 (나누기 전 판과 같다). '시점 튐' 이 떨어져야 한다
+const SMOOTH = !process.argv.includes("--no-smooth");
+const flag = (name, dflt) => {
+  const i = process.argv.indexOf(name);
+  return i < 0 ? dflt : Number(process.argv[i + 1]);
+};
+const PAUSE_MS = flag("--pause-client-ms", 150);
+const PAUSED = 9; // 멈추는 가짜 플레이어 (B 노릇이 아닌 하나)
+const SKIP_MS = 3000; // 처음 3초는 재지 않는다 (들어오고 버퍼가 차는 동안)
+const OBSERVERS = 2; // 그린 자리를 적는 가짜 플레이어 수 (B). 나머지도 똑같이 이어 그리고 내 몸을 맞추지만 장마다 적지는 않는다
+// 기획서 3-6 의 금
+const GOLD = { interpP95: 0.05, jumpM: 1, simDiverged: 0, viewJumpM: 0.1, viewJumpOver: 0, heldFixesMin: 3, fixBadPerMin: 2, kbPerS: 30 };
+
+const out = makeOutDir("sync");
+const rows = [];
+const row = (name, value, gold, ok) => rows.push({ name, value: String(value), gold: String(gold), ok });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const T0 = performance.now();
+const log = (...a) => console.log(`[${((performance.now() - T0) / 1000).toFixed(1)}초]`, ...a);
+const until = async (cond, ms) => {
+  const end = performance.now() + ms;
+  while (performance.now() < end) {
+    if (cond()) return true;
+    await wait(20);
+  }
+  return cond();
+};
+const p = (arr, q) => (arr.length ? Float64Array.from(arr).sort()[Math.ceil(q * arr.length) - 1] : NaN);
+
+// ------------------------------------------------------------ 서버
+
+// 서버의 1초 틱 기록 (--stats): 열이 같은 때 들고 간 틱이 서버가 밀린 탓인지 가른다
+const serverStats = join(out, "서버틱.jsonl");
+const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--stats", serverStats], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
+const port = await new Promise((res, rej) => {
+  let buf = "";
+  const t = setTimeout(() => rej(new Error("서버가 10초 안에 듣기 시작하지 않았다")), 10_000);
+  server.stdout.on("data", (d) => {
+    const m = (buf += d).match(/"listening":(\d+)/);
+    if (m) clearTimeout(t), res(Number(m[1]));
+  });
+  server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
+});
+
+// ------------------------------------------------------------ 가짜 플레이어 (워커 하나에 하나)
+
+function launch(i, url, where, phase, pauseMs) {
+  const b = { i, welcome: null, error: null, done: null, frames: [], truth: new Map() };
+  b.w = new Worker(new URL("./syncbot.mjs", import.meta.url), { workerData: { url, where, seed: 0x3600 + i + phase * 100, observer: i < OBSERVERS, name: `s${phase}${i}`, skipMs: SKIP_MS, pauseMs, viewGold: GOLD.viewJumpM, smooth: SMOOTH } });
+  b.w.on("message", (m) => {
+    if (m.t === "welcome") b.welcome = m;
+    else if (m.t === "error") b.error = m;
+    else if (m.t === "truth") for (const [rt, x, y, z, dead] of m.list) b.truth.set(rt, [x, y, z, dead]);
+    else if (m.t === "frames") for (const f of m.list) b.frames.push(f);
+    else if (m.t === "done") b.done = m;
+  });
+  b.w.on("error", (e) => (b.error = { code: e.message }));
+  return b;
+}
+
+// 한 판: 10명이 한 방에서 seconds 동안. url 은 서버나 중계
+async function play(phase, url, seconds, pauseMs = 0) {
+  const bots = [launch(0, url, { create: true, team: "wolf" }, phase, 0)];
+  await until(() => bots[0].welcome || bots[0].error, 10_000);
+  const room = bots[0].welcome?.room;
+  for (let i = 1; i < BOTS; i++) bots.push(launch(i, url, { room, team: i % 2 ? "tiger" : "wolf" }, phase, i === PAUSED ? pauseMs : 0));
+  await until(() => bots.every((b) => b.welcome || b.error), 10_000);
+  for (const b of bots) b.w.postMessage({ t: "go" });
+  await wait(seconds * 1000);
+  for (const b of bots) b.w.postMessage({ t: "stop" });
+  await until(() => bots.every((b) => b.done || b.error), 10_000);
+  await Promise.all(bots.map((b) => b.w.terminate()));
+  return bots;
+}
+
+// 1) 그린 자리와 서버의 자리: 그린 방 시각(소수)의 서버 자리는 앞뒤 틱 사이를 곧게 잇는다
+// 2) 한 장 사이 1m 넘게 (쓰러졌거나 다시 태어난 사이는 뺀다)
+function measure(bots) {
+  const byId = new Map(bots.map((b) => [b.welcome?.id, b]));
+  const errs = [];
+  const jump = { n: 0, frames: 0, worst: 0 };
+  for (const b of bots) {
+    let prev = null;
+    for (const f of b.frames) {
+      const rt = f[0];
+      const k = Math.floor(rt);
+      const w = rt - k;
+      const now = new Map();
+      for (let j = 1; j < f.length; j += 6) {
+        const [id, x, y, z, dead, life] = f.slice(j, j + 6);
+        now.set(id, [x, y, z, dead, life]);
+        const a = byId.get(id);
+        const t0 = a?.truth.get(k);
+        const t1 = a?.truth.get(k + 1);
+        if (t0 && t1 && !dead && !t0[3] && !t1[3]) errs.push(Math.hypot(x - (t0[0] + (t1[0] - t0[0]) * w), y - (t0[1] + (t1[1] - t0[1]) * w), z - (t0[2] + (t1[2] - t0[2]) * w)));
+        const q = prev?.get(id);
+        if (q && !q[3] && !dead && q[4] === life) {
+          const d = Math.hypot(x - q[0], y - q[1], z - q[2]);
+          jump.frames += 1;
+          jump.worst = Math.max(jump.worst, d);
+          if (d > GOLD.jumpM) jump.n += 1;
+        }
+      }
+      prev = now;
+    }
+  }
+  return { errs, jump };
+}
+
+const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, error: b.error?.code }));
+
+const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
+const record = { long: LONG, stall: STALL, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
+try {
+  for (const f of ["shared/net/protocol.js", "shared/net/interp.js", "shared/net/predict.js"]) if (!existsSync(join(ROOT, f))) throw new Error(`${f} 이 없다`);
+  // ---------------------------------------------------- 지연 없이
+  log(`지연 없이 ${CLEAN_S}초 (가짜 플레이어 하나를 5초마다 ${PAUSE_MS}ms 멈춤)`);
+  const clean = await play(0, `ws://127.0.0.1:${port}/ws`, CLEAN_S, PAUSE_MS);
+  const joined = clean.filter((b) => b.welcome && b.done).length;
+  const { errs } = measure(clean);
+  const e95 = p(errs, 0.95);
+  record.clean = { joined, samples: errs.length, p50: p(errs, 0.5), p95: e95, max: errs.reduce((a, b) => Math.max(a, b), 0), bots: diag(clean), heldAt: clean[0].done?.heldAt };
+  console.log("진단 (지연 없이):", JSON.stringify(record.clean.bots));
+  console.log("첫 가짜 플레이어가 들고 간 때 [초, 방 시각, 틱 수]:", JSON.stringify(record.clean.heldAt));
+  console.log("첫 가짜 플레이어의 입력 펌프가 25ms 넘게 멈칫한 때 [초, ms]:", JSON.stringify(clean[0].done?.stalls));
+  row(`이어 그리기: 지연 없이 B 가 그린 A 와 서버의 A (${joined}명, ${CLEAN_S}초)`, errs.length ? `95번째 ${e95.toFixed(3)}m, 가운데 ${p(errs, 0.5).toFixed(3)}m (${errs.length}번)` : "못 잼 (견줄 자리가 없다)", `${GOLD.interpP95}m 이하`, errs.length > 1000 && e95 <= GOLD.interpP95);
+  const sim = sum(clean, (d) => d?.simDiverged) + sum(clean, (d) => d?.serverMismatch);
+  row(`sim 어긋남: 서버가 받은 입력으로만 돈 snap 인데 내 판과 다름, 지연 없이 ${CLEAN_S}초`, `${sim}번 (가짜 플레이어 ${joined}명, 그 가운데 하나는 ${clean[PAUSED].done?.pauses ?? 0}번 멈춤)`, `${GOLD.simDiverged}번`, joined === BOTS && sim === GOLD.simDiverged);
+  const heldClean = sum(clean, (d) => d?.heldFixes);
+  const heldPaused = clean[PAUSED].done?.heldFixes ?? 0;
+  row(`들고 간 틱 뒤 맞춤: 지연 없이 ${CLEAN_S}초 (참고)`, `${heldClean}번 (멈춘 가짜 플레이어 ${heldPaused}번, 나머지 ${heldClean - heldPaused}번)`, "금 없음 (아래 시점 튐으로 잰다)", true);
+  const kb = Math.max(...clean.map((b) => b.done?.peakKB ?? Infinity));
+  row("받는 양: 한 사람의 1초 창 가운데 가장 많은 것 (10명 방)", `${kb.toFixed(1)}KB`, `${GOLD.kbPerS}KB 이하`, joined === BOTS && kb <= GOLD.kbPerS);
+
+  // ---------------------------------------------------- 왕복 100ms, 흔들림 30ms (중계)
+  const relay = await createRelay({ target: { host: "127.0.0.1", port } });
+  relay.set({ delay: 50, jitter: 30 });
+  log(`왕복 100ms 흔들림 30ms ${BAD_S}초${STALL ? " (5초마다 0.3초 멈춤)" : ""}`);
+  const stallTimer = STALL ? setInterval(() => relay.stall(300), 5000) : null;
+  const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S);
+  clearInterval(stallTimer);
+  record.relay = relay.stats();
+  await relay.close();
+  const { jump } = measure(bad);
+  const joinedBad = bad.filter((b) => b.welcome && b.done).length;
+  record.bad = { joined: joinedBad, jumps: jump, bots: diag(bad) };
+  console.log("진단 (왕복 100ms):", JSON.stringify(record.bad.bots));
+  row(`순간이동: 왕복 100ms 흔들림 30ms, 한 장 사이 ${GOLD.jumpM}m 넘게`, jump.frames ? `${jump.n}장 (본 장 ${jump.frames}, 가장 큰 ${jump.worst.toFixed(2)}m)` : "못 잼 (본 장이 없다)", "0장", jump.frames > 1000 && jump.n === 0);
+  const views = [...clean, ...bad].map((b) => b.done?.view ?? { frames: 0, over: Infinity, worst: Infinity });
+  const over = views.reduce((a, v) => a + v.over, 0);
+  const vFrames = views.reduce((a, v) => a + v.frames, 0);
+  const vWorst = views.reduce((a, v) => Math.max(a, v.worst), 0);
+  row(`시점 튐: 맞춤에서 한 장 사이 ${GOLD.viewJumpM}m 넘게 (두 판, 멈춘 가짜 플레이어의 들고 간 틱 뒤 맞춤 ${heldPaused}번)`, `${over}장 (본 장 ${vFrames}, 가장 큰 ${vWorst.toFixed(3)}m)`, `${GOLD.viewJumpOver}장, 들고 간 틱 뒤 맞춤 ${GOLD.heldFixesMin}번 넘게`, heldPaused > GOLD.heldFixesMin && vFrames > 1000 && over === GOLD.viewJumpOver);
+  const fixes = bad.map((b) => b.done?.fixes ?? Infinity);
+  row(`내 몸 맞춤: 왕복 100ms 흔들림 30ms ${BAD_S}초 (한 사람 평균)`, `${(fixes.reduce((a, b) => a + b, 0) / fixes.length).toFixed(1)}번 (가장 많은 사람 ${Math.max(...fixes)}번)`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && Math.max(...fixes) <= GOLD.fixBadPerMin * (BAD_S / 60));
+} catch (e) {
+  row("돌리기", `못 잼: ${e.message}`, "끝까지", false);
+} finally {
+  if (server.exitCode == null) server.kill("SIGTERM");
+}
+
+console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ok ? "○" : "×"])));
+record.rows = rows;
+writeFileSync(join(out, "결과.json"), JSON.stringify(record, null, 2));
+console.log(`기록: ${relative(ROOT, out)}/`);
+exitWith(rows.every((r) => r.ok) ? 0 : 1);

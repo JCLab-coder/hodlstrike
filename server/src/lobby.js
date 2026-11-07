@@ -33,6 +33,7 @@ export function disconnect(lobby, conn, { drop = false } = {}) {
   seat.conn = null;
   seat.queue.length = 0;
   seat.lastSeq = seat.appliedSeq; // 다시 붙으면 쓴 것 다음부터 받는다
+  seat.buffering = true; // 아직 보내지 못한 입력 차례(applied)는 남겨 다시 붙은 뒤 첫 snap 에 싣는다
   room.rosterDirty = true;
   if (drop) dropSeat(lobby, room, seat);
   else seat.goneTick = room.tick;
@@ -111,7 +112,8 @@ function hello(lobby, conn, msg) {
   const team = room.seats.size < ROOM_MAX ? pickTeam(room, msg.team) : null;
   if (!team) return refuse(conn, "full", "방이 꽉 찼다");
   const id = lobby.nextId++;
-  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn: typeof msg.spawn === "string" ? msg.spawn : null });
+  const tick = Number.isInteger(msg.tick) && msg.tick >= 0 && msg.tick < 1e9 ? msg.tick : 0;
+  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn: typeof msg.spawn === "string" ? msg.spawn : null, tick });
   lobby.byToken.set(seat.token, { seat, room });
   Object.assign(conn, { seat, room });
   conn.send(welcome(room, seat, false));

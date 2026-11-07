@@ -120,32 +120,38 @@ function createReplay({ sim, protocol, digest, welcome, client }) {
   const game = sim.createGame(PLAN, welcome.seed, welcome.spawn);
   let last = protocol.neutralInput(game.player.yaw);
   const count = Object.fromEntries(Object.keys(GOLD.cover).map((k) => [k, 0]));
-  const res = { ticks: 0, held: 0, mismatch: 0, first: null, count };
+  const res = { ticks: 0, snaps: 0, held: 0, mismatch: 0, first: null, count };
   let prev = null;
   return {
     game,
     res,
-    // msg: 서버의 { t: "tick", tick, seq, digest }. 돌린 뒤 같은지 돌려준다
+    // msg: 서버의 snap { applied, tick, digest } (두 틱마다, 3-6). 그 틱들을 차례대로 돌린 뒤 마지막 지문이 같은지 돌려준다.
+    // 지문은 그때까지의 모든 상태를 담으므로 두 틱마다 견주어도 앞 틱의 어긋남이 빠지지 않는다
     step(msg) {
+      let mine = null;
+      for (const seq of msg.applied ?? []) mine = this.one(seq);
+      if (!(msg.applied ?? []).length) return true;
+      res.snaps += 1;
+      const same = msg.tick === game.tick && msg.digest === mine;
+      if (!same) {
+        res.mismatch += (msg.applied ?? []).length;
+        res.first ??= { tick: game.tick, serverTick: msg.tick };
+      }
+      return same;
+    },
+    one(seq) {
       let input;
-      if (msg.seq == null) {
+      if (seq == null) {
         input = protocol.heldInput(last);
         last = input;
         res.held += 1;
       } else {
-        input = inputs[msg.seq];
+        input = inputs[seq];
         last = protocol.wireInput(input);
       }
-      const tick = game.tick;
       const events = sim.stepGame(game, input);
       afterTickInput(client.state, events, game.player); // 다시 태어나면 마우스 시점도 시작 자리 방향으로
-      const mine = digest.tickDigest(game, events);
       res.ticks += 1;
-      const same = msg.tick === tick && msg.digest === mine;
-      if (!same) {
-        res.mismatch += 1;
-        res.first ??= { tick, serverTick: msg.tick };
-      }
       for (const ev of events) {
         if (ev.type === "shot") count.shot += 1;
         if (ev.type === "hit") count.targetHit += 1;
@@ -158,7 +164,7 @@ function createReplay({ sim, protocol, digest, welcome, client }) {
       if (input.jump && !prev?.jump) count.jump += 1;
       if (input.crouch && !prev?.crouch) count.crouch += 1;
       prev = input;
-      return same;
+      return digest.tickDigest(game, events);
     },
   };
 }
@@ -208,7 +214,7 @@ function runVirtual(mods, seed) {
     while (wire.length && wire[0].at <= t) R.receive(room, conn, wire.shift().text);
     R.stepLobby(room);
     for (const msg of inbox.splice(0)) {
-      if (msg.t !== "tick") continue;
+      if (msg.t !== "snap") continue;
       const same = replay.step(msg);
       if (!same && !diff) diff = diffKeys(mods.digest, replay.game, conn.seat.game);
     }
@@ -247,7 +253,7 @@ async function runLive(mods) {
       const msg = JSON.parse(e.data);
       msgs.push({ at: performance.now(), msg });
       // 받는 대로 다시 돌린다 (클라이언트가 보는 상태). welcome 을 읽기 전에 온 틱은 모아 두었다가
-      if (msg.t === "tick") (replay ? replay.step(msg) : early.push(msg));
+      if (msg.t === "snap") (replay ? replay.step(msg) : early.push(msg));
       wake();
     };
     await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error("웹소켓에 붙지 못했다")))));
@@ -277,11 +283,13 @@ async function runLive(mods) {
       };
       pump();
     });
-    await until(() => msgs.some((m) => m.msg.t === "tick" && m.msg.seq === LIVE_TICKS - 1), 10_000, "마지막 입력을 쓴 틱 보고가 10초 안에 오지 않았다");
+    await until(() => msgs.some((m) => m.msg.t === "snap" && (m.msg.applied ?? []).includes(LIVE_TICKS - 1)), 10_000, "마지막 입력을 쓴 snap 이 10초 안에 오지 않았다");
     ws.close();
-    const ticks = msgs.filter((m) => m.msg.t === "tick");
-    const span = (ticks.at(-1).at - ticks[0].at) / 1000;
-    return { ...replay.res, rate: (ticks.length - 1) / span, tickRate: welcome.tickRate };
+    // 서버 틱 빠르기: 첫 snap 뒤로 받은 snap 들에 든 틱 수 / 그 사이 시간
+    const snaps = msgs.filter((m) => m.msg.t === "snap");
+    const span = (snaps.at(-1).at - snaps[0].at) / 1000;
+    const ticks = snaps.slice(1).reduce((n, m) => n + (m.msg.applied ?? []).length, 0);
+    return { ...replay.res, rate: ticks / span, tickRate: welcome.tickRate };
   } finally {
     kill();
   }

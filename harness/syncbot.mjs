@@ -1,0 +1,163 @@
+// 위치 동기화 검사(sync.mjs)의 가짜 플레이어 하나. 워커 스레드 하나에서 돈다: 진짜 사람이 저마다 자기 브라우저(힙과 이벤트 루프)를 쓰듯
+// 가짜 플레이어도 저마다 따로 돈다. 처음에는 열을 한 스레드에서 돌렸더니 쓰레기 치우기 한 번에 열의 입력이 함께 늦어(하네스 멈칫
+// 54 ~ 86ms) 서버가 열 모두에게 같은 때 입력을 들고 갔다 (2026-11-07).
+// 하는 일: 서버에 붙어 틱마다 입력을 내 sim 에 먼저 넣고(predict.js) 보내고, snap 으로 맞추고, 다른 사람을 이어 그린다(interp.js).
+// 본 스레드로 보내는 것: 들어옴, 서버가 가진 내 자리(snap 마다), 그린 장의 다른 사람 자리(B 노릇일 때, 1초마다 묶어), 끝의 숫자.
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { monitorEventLoopDelay } from "node:perf_hooks";
+import { parentPort, workerData } from "node:worker_threads";
+
+import { ROOT_DIR } from "./syncroot.mjs";
+
+const { url, where, seed, observer, name, skipMs, pauseMs = 0, pauseEvery = 5000, viewGold, smooth = true } = workerData;
+const PLAN = JSON.parse(readFileSync(join(ROOT_DIR, "maps", "byeotgol.json"), "utf8"));
+const protocol = await import(join(ROOT_DIR, "shared", "net", "protocol.js"));
+const { createInterp } = await import(join(ROOT_DIR, "shared", "net", "interp.js"));
+const { createPredictor } = await import(join(ROOT_DIR, "shared", "net", "predict.js"));
+
+function mulberry(s0) {
+  let s = s0 >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+// 손: 정한 시간마다 누르는 키를 바꾸고 시점을 돌린다 (쏘지는 않는다. 3-6 은 움직임을 본다)
+const rand = mulberry(seed);
+const held = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false };
+let yaw = rand() * 6.28;
+let change = 0;
+const hands = (tick) => {
+  if (tick >= change) {
+    for (const k of Object.keys(held)) held[k] = rand() < (k === "forward" ? 0.65 : 0.15);
+    change = tick + 30 + Math.floor(rand() * 90);
+  }
+  yaw += (rand() - 0.5) * 0.06;
+  return { ...held, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, yaw, pitch: 0 };
+};
+
+// 내 시점이 튄 거리: 틱마다 보이는 자리(내 판의 몸 + 맞춤을 나누는 덧값 viewOffset)가 움직인 것에서, 입력으로 간 거리(내 판의 몸이
+// 움직인 것에서 그 사이 맞춤으로 옮겨진 양을 뺀 것)를 뺀 크기. 맞춤을 한 장에 다 옮기면 옮겨진 양이 그대로 튄 거리다
+const view = { prevPos: null, prevShown: null, delta: [0, 0, 0], frames: 0, over: 0, worst: 0, worstAt: null };
+function viewStep() {
+  const p = st.pred.game.player;
+  const off = st.pred.viewOffset?.() ?? [0, 0, 0];
+  const pos = [p.x, p.y, p.z];
+  const shown = [p.x + off[0], p.y + off[1], p.z + off[2]];
+  if (view.prevPos && st.counting && performance.now() - st.start >= skipMs && !st.pred.game.health.dead) {
+    const j = Math.hypot(...[0, 1, 2].map((k) => shown[k] - view.prevShown[k] - (pos[k] - view.prevPos[k] - view.delta[k])));
+    view.frames += 1;
+    if (j > viewGold) view.over += 1;
+    if (j > view.worst) (view.worst = j), (view.worstAt = +((performance.now() - st.start) / 1000).toFixed(2));
+  }
+  view.prevPos = pos;
+  view.prevShown = shown;
+  view.delta = [0, 0, 0];
+}
+// 일부러 멈추기 (--pause-client-ms): 이 스레드를 통째로 막는다 (탭 바꾸기나 GC 로 브라우저가 멈춘 것처럼. 그동안 입력도 받기도 없다)
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const pauses = [];
+const depthAtPause = []; // 멈추기 바로 전 서버에 줄 선 내 입력 수 (보낸 번호 - 서버가 쓴 번호)
+
+const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, held: 0, heldAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
+const lag = monitorEventLoopDelay({ resolution: 5 });
+const ws = new WebSocket(url);
+ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name, ...where }));
+ws.onerror = () => {};
+ws.onmessage = (e) => {
+  const now = performance.now();
+  if (st.counting) {
+    const k = Math.floor((now - st.start) / 1000);
+    st.buckets.set(k, (st.buckets.get(k) ?? 0) + e.data.length);
+  }
+  const msg = JSON.parse(e.data);
+  if (msg.t === "welcome" && !st.pred) {
+    st.pred = createPredictor({ plan: PLAN, welcome: msg, smooth });
+    parentPort.postMessage({ t: "welcome", id: msg.id, room: msg.room });
+  } else if (msg.t === "error") parentPort.postMessage({ t: "error", code: msg.code });
+  else if (msg.t === "snap" && st.pred) {
+    const nulls = (msg.applied ?? []).filter((v) => v == null).length;
+    for (const v of msg.applied ?? []) if (v != null) st.lastApplied = v;
+    if (st.started && nulls && st.counting) (st.held += nulls), st.heldAt.length < 50 && st.heldAt.push([+((now - st.start) / 1000).toFixed(2), msg.rt, nulls]);
+    if ((msg.applied ?? []).some((v) => v != null)) st.started = true;
+    const r = st.pred.onSnap(msg);
+    for (let k = 0; k < 3; k++) view.delta[k] += r.delta[k];
+    if (r.corrected && st.counting) {
+      st.fixes += 1;
+      if (nulls) st.fixWithHold += 1;
+    }
+    parentPort.postMessage({ t: "truth", list: r.truth.map(([rt, p]) => [rt, p.x, p.y, p.z, p.dead ? 1 : 0]) });
+    st.view.push(msg, now);
+  }
+};
+
+let seq = 0;
+let ticks = 0;
+let pump = null;
+let frameTimer = null;
+let pauseTimer = null;
+let flushTimer = null;
+parentPort.on("message", (m) => {
+  if (m.t === "go") {
+    st.start = performance.now();
+    st.counting = true;
+    lag.enable();
+    let last = performance.now();
+    pump = setInterval(() => {
+      const t = performance.now();
+      if (t - last > 25 && st.stalls.length < 50) st.stalls.push([+((t - st.start) / 1000).toFixed(2), +(t - last).toFixed(1)]);
+      last = t;
+      const due = Math.floor(((performance.now() - st.start) / 1000) * 60);
+      while (ticks < due) {
+        ticks += 1;
+        if (!st.pred || ws.readyState !== WebSocket.OPEN) continue;
+        const input = hands(ticks);
+        st.pred.local(seq, input);
+        viewStep();
+        ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }));
+        seq += 1;
+      }
+    }, 4);
+    if (pauseMs > 0)
+      pauseTimer = setInterval(() => {
+        const t = performance.now();
+        depthAtPause.push(seq - 1 - (st.lastApplied ?? -1));
+        Atomics.wait(sleeper, 0, 0, pauseMs);
+        pauses.push([+((t - st.start) / 1000).toFixed(2), +(performance.now() - t).toFixed(1)]);
+      }, pauseEvery);
+    // B 노릇: 1/60초마다 그리는 때의 다른 사람 자리 [방 시각, id, x, y, z, 쓰러짐, 다시 태어난 수]
+    if (observer) {
+      frameTimer = setInterval(() => {
+        const now = performance.now();
+        if (now - st.start < skipMs) return;
+        const s = st.view.sample(now);
+        if (!s) return;
+        const f = [s.rt];
+        for (const o of s.others.values()) f.push(o.id, o.x, o.y, o.z, o.dead ? 1 : 0, o.life);
+        st.frames.push(f);
+      }, 1000 / 60);
+      flushTimer = setInterval(() => parentPort.postMessage({ t: "frames", list: st.frames.splice(0) }), 1000);
+    }
+  }
+  if (m.t === "stop") {
+    // 입력을 멈춘다. 이 뒤의 맞춤은 세지 않는다 (놀이가 끝나 입력이 끊긴 뒤 서버가 들고 간 틱)
+    st.counting = false;
+    lag.disable();
+    clearInterval(pump);
+    clearInterval(frameTimer);
+    clearInterval(pauseTimer);
+    clearInterval(flushTimer);
+    parentPort.postMessage({ t: "frames", list: st.frames.splice(0) });
+    const kb = [...st.buckets.entries()].filter(([k]) => k * 1000 >= skipMs).map(([, v]) => v / 1024);
+    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
+    setTimeout(() => {
+      ws.close();
+      process.exit(0);
+    }, 300);
+  }
+});

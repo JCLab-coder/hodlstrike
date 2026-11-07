@@ -28,11 +28,13 @@ export function partOfBone(bone, z) {
 
 // models: { wolf, tiger }: 군인 glTF ({ scene, animations }) 또는 장면 하나. 과녁마다 그 팀의 군인을 복제한다.
 // fx: { muzzle: [총구 불꽃 텍스처 넷] } (없으면 노란 공으로 그린다)
-export function createTargetViews(scene, targets, models, fx = {}) {
+// extraClips: 더 틀 동작 (다른 사람의 걸음 동작, assets/soldier_moves.glb. 같은 이름 뼈에 붙는다, 기획서 3-6)
+// 과녁에 loco(동작 층 목록)가 있으면 서 있는 동안은 soldierPose 대신 그것을 튼다 (다른 사람이 걷고 뛸 때, view/peers.js)
+export function createTargetViews(scene, targets, models, fx = {}, extraClips = []) {
   const views = targets.map((t) => {
     const model = models[t.team] ?? models.tiger;
     const src = model.scene ?? model;
-    const clips = model.animations ?? [];
+    const clips = [...(model.animations ?? []), ...extraClips];
     const root = new THREE.Group();
     root.name = `target_${t.id}`;
     root.position.set(t.x, 0, -t.y);
@@ -130,7 +132,7 @@ export function createTargetViews(scene, targets, models, fx = {}) {
       for (const o of v.gear.helmet) o.visible = t.helmet;
       for (const o of v.gear.cap) o.visible = !t.helmet;
 
-      const pose = v.mixer ? soldierPose(t, tick, v.len, v.fall) : { layers: [], stagger: null, turn: 0, flash: !!(t.up && t.lastShotTick !== null && tick - t.lastShotTick >= 0 && tick - t.lastShotTick < SOLDIER.flashTicks) };
+      const pose = v.mixer && t.loco && t.up ? { layers: t.loco, stagger: null, turn: 0, flash: false } : v.mixer ? soldierPose(t, tick, v.len, v.fall) : { layers: [], stagger: null, turn: 0, flash: !!(t.up && t.lastShotTick !== null && tick - t.lastShotTick >= 0 && tick - t.lastShotTick < SOLDIER.flashTicks) };
       v.pose = pose;
       if (v.mixer) {
         for (const a of Object.values(v.actions)) a.setEffectiveWeight(0);

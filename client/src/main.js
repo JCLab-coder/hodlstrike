@@ -55,6 +55,8 @@ import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
 import { createOnline } from "./net/online.js";
+import { createPeers, footPoints } from "./view/peers.js";
+import soldierMovesUrl from "../../assets/soldier_moves.glb?url";
 import { addBlastMarks, addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { addBlast, blastDebug, blastLight, blastRoom, blastShade, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
@@ -191,6 +193,9 @@ const clock = createClock();
 const control = { paused: false, beforeTick: null, afterTick: null };
 
 const netPanel = document.querySelector("#net");
+// 시작 화면이 보이는 동안 body 에 menu 를 단다 (조준점을 숨긴다, style.css). 하네스가 시작 화면을 숨겨도 따라간다
+new MutationObserver(() => document.body.classList.toggle("menu", !overlay.hidden)).observe(overlay, { attributes: true, attributeFilter: ["hidden"] });
+document.body.classList.toggle("menu", !overlay.hidden);
 const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
   netPanel.hidden = locked || BLOCK_MAP;
@@ -202,22 +207,21 @@ const input = createInput(canvas, player.yaw, (locked) => {
 // 다시 붙어 돌아온 것(resumed)은 서버가 판을 멈춰 두었으므로 그대로 잇는다. 화면의 틱은 되돌리지 않는다 (서버의 틱과 맞추는 것은 3-6).
 // 시험장(?map=block)은 서버의 맵이 아니라 같이 하기를 숨긴다
 netPanel.hidden = BLOCK_MAP;
-let lastOthers = []; // 서버가 마지막으로 보내 준 같은 방 다른 사람의 자리
 const online = createOnline({
   input,
+  game,
+  plan,
+  // 서버의 시드, 시작 자리, 틱으로 내 판을 새로 시작한 뒤 (net/online.js): 마우스 시점과 이어 그리기의 앞 자리를 맞추고 걸음 동작을 받는다
   onWelcome(msg) {
+    loadMoves();
     if (msg.resumed) return;
-    const fresh = createGame(plan, msg.seed, msg.spawn, game.boxes);
-    fresh.tick = game.tick;
-    for (const k of Object.keys(fresh)) if (k !== "player" && k !== "targets") game[k] = fresh[k];
-    Object.assign(player, fresh.player);
-    fresh.targets.forEach((t, i) => Object.assign(game.targets[i], t));
     input.yaw = player.yaw;
     input.pitch = 0;
     Object.assign(prev, { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 });
   },
-  onOthers(others) {
-    lastOthers = others;
+  // 다른 사람의 발소리: 그 사람이 밟은 바닥 재질의 녹음을 그 자리에서 (방향과 거리, 공간 울림은 audio.js 의 play 가)
+  onStep(material, at) {
+    sounds.footstep(material, at);
   },
 });
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
@@ -697,11 +701,16 @@ resize();
 
 // ------------------------------------------------------------ 돌리기
 
+const NO_OFFSET = [0, 0, 0];
+const viewOffset = () => online.viewOffset() ?? NO_OFFSET;
+
 // 게임을 한 틱 진행한다
 function runTick() {
-  prev.x = player.x;
-  prev.y = player.y;
-  prev.z = player.z;
+  // 화면의 내 몸 = 내 판의 몸 + 맞춤을 나누는 덧값 (방에 있을 때, shared/net/predict.js). 맞춤이 틱 사이에 와도 그 합은 그대로라 튀지 않는다
+  const off = viewOffset();
+  prev.x = player.x + off[0];
+  prev.y = player.y + off[1];
+  prev.z = player.z + off[2];
   prev.eye = eyeHeight(player);
   prev.recoilYaw = game.recoil.yaw;
   prev.recoilPitch = game.recoil.pitch;
@@ -712,8 +721,8 @@ function runTick() {
   control.autoplay?.beforeTick(tick);
   // 한 번 누른 것은 한 틱에만 넘긴다 (input.js 의 takeTickInput)
   const tickInput = takeTickInput(input);
-  online.sendInput(tickInput);
-  const events = stepGame(game, tickInput);
+  // 방에 있으면 내 판에 먼저 넣고 서버에도 보낸다 (서버 쪽으로 맞추기는 net/online.js). 혼자 연습이면 그대로
+  const events = online.step(tickInput) ?? stepGame(game, tickInput);
   afterTickInput(input, events, player);
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
@@ -782,40 +791,27 @@ function listTextures(r, scenes) {
   return [...out.values()];
 }
 
-// 같은 방 다른 사람: 서버가 보내 준 자리에 그 팀의 군인을 세운다 (과녁 그림과 같은 view/targets.js). 판정에는 쓰지 않는다.
-// 아직 받은 자리 그대로 그린다 (두 틱 사이 이어 그리기, 걷고 뛰는 동작은 기획서 3-6)
+// 같은 방 다른 사람 (기획서 3-6, view/peers.js): 이어 그린 자리에 그 팀의 군인을 세우고 걸음으로 동작을 고른다. 판정에는 쓰지 않는다.
+// 걸음 동작 파일(assets/soldier_moves.glb)은 방에 들어갈 때 받는다 (첫 로딩에 들지 않는다). 받기 전에는 서 있는 동작으로 세운다
 let soldierModels = null;
 let muzzleTextures = null;
-const otherViews = new Map(); // id → { obj, update }
+let movesGltf = null;
+let movesLoading = null;
+let peers = null;
+function loadMoves() {
+  movesLoading ??= loader.loadAsync(soldierMovesUrl).then((g) => {
+    movesGltf = g;
+    // 걸음 동작 없이 만든 그림은 지우고 다시 만든다
+    if (peers) for (const v of peers.views.values()) v.update.views[0].root.removeFromParent();
+    peers = null;
+    return g;
+  });
+  return movesLoading;
+}
 function updateOthers(tickNow) {
-  if (!soldierModels) return;
-  const seen = new Set();
-  for (const o of lastOthers) {
-    seen.add(o.id);
-    let v = otherViews.get(o.id);
-    if (v && v.obj.team !== o.team) {
-      v.update.views[0].root.removeFromParent();
-      v = null;
-    }
-    if (!v) {
-      const obj = { id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow) : null, upTick: 0, lastHitTick: null, lastHit: null };
-      v = { obj, update: createTargetViews(scene, [obj], soldierModels, { muzzle: muzzleTextures }) };
-      otherViews.set(o.id, v);
-    }
-    const wasUp = v.obj.up;
-    Object.assign(v.obj, { x: o.x, y: o.y, yaw: o.yaw, up: !o.dead });
-    if (wasUp && o.dead) v.obj.downTick = Math.floor(tickNow);
-    if (!wasUp && !o.dead) v.obj.upTick = Math.floor(tickNow);
-    v.update(tickNow);
-    const root = v.update.views[0].root;
-    root.rotation.y = o.yaw;
-    root.position.y = o.z;
-  }
-  for (const [id, v] of otherViews) {
-    if (seen.has(id)) continue;
-    v.update.views[0].root.removeFromParent();
-    otherViews.delete(id);
-  }
+  if (!soldierModels || !online.active) return;
+  peers ??= createPeers(scene, soldierModels, { muzzle: muzzleTextures }, movesGltf);
+  peers.update(online.others(performance.now()), tickNow);
 }
 
 // 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
@@ -823,10 +819,11 @@ function updateOthers(tickNow) {
 function placeView(alpha) {
   const tickNow = game.tick - 1 + alpha;
 
-  // 두 틱 사이를 이어 그려 부드럽게 보이게 한다
-  const x = prev.x + (player.x - prev.x) * alpha;
-  const y = prev.y + (player.y - prev.y) * alpha;
-  const z = prev.z + (player.z - prev.z) * alpha;
+  // 두 틱 사이를 이어 그려 부드럽게 보이게 한다 (서버 쪽으로 맞춘 것은 덧값으로 몇 장에 나눠 보인다)
+  const off = viewOffset();
+  const x = prev.x + (player.x + off[0] - prev.x) * alpha;
+  const y = prev.y + (player.y + off[1] - prev.y) * alpha;
+  const z = prev.z + (player.z + off[2] - prev.z) * alpha;
   // 앉고 일어서는 것도 이어 그린다. 쓰러졌으면 바닥에 누운 높이.
   const eye = game.health.dead ? DEAD_EYE_HEIGHT : prev.eye + (eyeHeight(player) - prev.eye) * alpha;
   camera.position.set(x, z + eye, -y);
@@ -862,7 +859,7 @@ Promise.all([loadAssets(), loadSounds()])
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {
       return import("./harness.js").then(({ installHarness }) =>
-        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), blast: () => ({ ...blastDebug(blastFx, game.tick), drawn: grenadeViews.debug() }), targetViews: () => updateTargets, rebuildTargets: () => rebuildTargets(), vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent }),
+        installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel: () => viewmodels.debug(game.weapon), sway: () => swayAt(sway, 1), probeView: (alpha) => (placeView(alpha), viewmodels.probe(game.weapon, viewCamera)), probeShown: () => viewmodels.probe(game.weapon, viewCamera), shotfx: () => effects.debug(game.weapon), blast: () => ({ ...blastDebug(blastFx, game.tick), drawn: grenadeViews.debug() }), targetViews: () => updateTargets, rebuildTargets: () => rebuildTargets(), vmViews: () => viewmodels.views, textureList: () => listTextures(renderer, [scene, viewScene]), renderInfo: () => ({ calls: renderer.info.render.calls, triangles: renderer.info.render.triangles, geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures, programs: renderer.info.programs?.length ?? null }), handleEvent, peerProbe: { createPeers, footPoints, loadMoves, models: () => soldierModels, fx: () => ({ muzzle: muzzleTextures }), scene, camera, renderer } }),
       );
     }
   })

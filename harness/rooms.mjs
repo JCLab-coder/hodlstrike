@@ -80,9 +80,9 @@ function bot(name, where) {
     if (msg.t === "welcome") b.welcome = msg;
     if (msg.t === "error") b.error = msg;
     if (msg.t === "roster") b.rosters.push(msg);
-    if (msg.t === "tick") {
+    if (msg.t === "snap") {
       b.ticks += 1;
-      for (const o of msg.others ?? []) b.othersSeen.set(o.id, (b.othersSeen.get(o.id) ?? 0) + 1);
+      for (const o of msg.others ?? []) b.othersSeen.set(o[0], (b.othersSeen.get(o[0]) ?? 0) + 1); // encodeOther 의 첫 칸이 id
     }
   };
   ws.onclose = () => {

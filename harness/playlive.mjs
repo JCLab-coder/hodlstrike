@@ -45,10 +45,11 @@ const MODES = opt("--modes", "display").split(",");
 
 // ------------------------------------------------------------ 배포 빌드와 정적 서버
 
-export function build(clientDir, outDir) {
+// env: 빌드에만 넣는 환경 변수 (하네스의 일부러 틀린 빌드, pauselive.mjs 의 VITE_HARNESS_NO_SMOOTH)
+export function build(clientDir, outDir, env = {}) {
   const vite = join(clientDir, "node_modules", "vite", "bin", "vite.js");
   return new Promise((ok, fail) => {
-    const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir });
+    const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir, env: { ...process.env, ...env } });
     let log = "";
     p.stdout.on("data", (d) => (log += d));
     p.stderr.on("data", (d) => (log += d));
@@ -220,7 +221,7 @@ function watchInput() {
 
 // ------------------------------------------------------------ 영상과 튐 지수
 
-function grayFrames(frameDir, count) {
+export function grayFrames(frameDir, count) {
   const r = ffmpegSync(["-v", "error", "-i", join(frameDir, "%05d.jpg"), "-vf", `scale=${SMALL[0]}:${SMALL[1]},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = SMALL[0] * SMALL[1];

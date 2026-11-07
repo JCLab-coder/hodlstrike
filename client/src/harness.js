@@ -4,7 +4,7 @@
 
 import * as THREE from "three";
 
-import { TARGET } from "./config.js";
+import { MOVE, TARGET } from "./config.js";
 import { DEFAULT_WEAPON, weaponDef } from "./weapons.js";
 import { clipInfo, sounds } from "./audio.js";
 import { addCollider } from "../../shared/sim/collision.js";
@@ -25,7 +25,7 @@ const LOG_SIZE = 500;
 
 // game: sim 의 게임 상태, input: input.js 의 입력 상태, prev: 그리기용 직전 위치,
 // control: main.js 의 시계 손잡이 { paused, beforeTick, afterTick }, runTick: 한 틱 진행, camera: 맵을 보는 카메라
-export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, blast, targetViews, rebuildTargets, vmViews, renderInfo, textureList, handleEvent }) {
+export function installHarness({ game, input, prev, control, runTick, overlay, camera, scene, viewScene, viewCamera, viewmodel, sway, probeView, probeShown, shotfx, blast, targetViews, rebuildTargets, vmViews, renderInfo, textureList, handleEvent, peerProbe }) {
   // 과녁의 처음 자리와 방어구 (resetTargets 로 되돌린다)
   const targetsAtStart = game.targets.map((t) => ({ id: t.id, x: t.x, y: t.y, yaw: t.yaw, vest: t.vest, helmet: t.helmet, shoots: t.shoots }));
   // 이름마다 이 틱 전까지 누르고 있는다
@@ -77,6 +77,45 @@ export function installHarness({ game, input, prev, control, runTick, overlay, c
 
     // ---------------------------------------------------- 1) 상태 읽기
 
+    // 발 미끄러짐 (기획서 3-6, harness/stride.mjs): 다른 사람 그림과 같은 길(view/peers.js 의 createPeers)로 군인 하나를 그 걸음의 빠르기
+    // (수치표의 MOVE, 소총 무게)로 북쪽으로 1/60초씩 seconds 동안 옮기며 발마다 발목과 발가락 가운데 낮은 점(그 발이 땅에 닿은 점)의
+    // 월드 자리를 읽는다. 두 발 가운데 낮은 발이 그 판의 가장 낮은 높이에서 3cm 안이면 닿은 것으로 보고, 닿은 채 이어지는 장 사이 그
+    // 점의 수평 이동을 더한다. 처음에는 발목만 보아, 발가락으로 땅을 차는 동안 발목이 들리는 것을 미끄러짐으로 셌다 (2026-11-07)
+    async strideProbe(gait, { seconds = 4, trace = false } = {}) {
+      const P = peerProbe;
+      const models = P?.models();
+      if (!models) return { error: "군인 그림을 아직 불러오지 않았다" };
+      const moves = await P.loadMoves();
+      const peers = P.createPeers(P.scene, models, P.fx(), moves);
+      const clip = { walk: "walk", run: "run", crouch_walk: "crouch_walk" }[gait];
+      if (!peers.strides[clip]) return { error: `${clip} 동작의 보폭을 잴 수 없다 (걸음 동작 파일에 없다)` };
+      const speed = { walk: MOVE.walkSpeed, run: MOVE.runSpeed, crouch_walk: MOVE.crouchSpeed }[gait] * weaponDef("rifle").moveSpeedMultiplier;
+      const frames = Math.round(seconds * 60);
+      const at = { x: 40, y: 60 };
+      const feet = [];
+      for (let k = 0; k < frames; k++) {
+        at.y += speed / 60;
+        peers.update([{ id: 999, team: "wolf", x: at.x, y: at.y, z: 0, yaw: 0, pitch: 0, h: 1.8, dead: false, grounded: true, gait, life: 0 }], k);
+        const body = peers.views.get(999).update.views[0].body;
+        feet.push(P.footPoints(body).map((p) => ({ x: p.x, y: -p.z, h: p.y })));
+      }
+      peers.update([], frames);
+      const floor = Math.min(...feet.flat().map((f) => f.h));
+      let slid = 0;
+      let contact = 0;
+      const low = (k) => (feet[k][0].h <= feet[k][1].h ? 0 : 1);
+      for (let k = 1; k < feet.length; k++) {
+        const f = low(k);
+        if (low(k - 1) !== f) continue;
+        const a = feet[k - 1][f];
+        const b = feet[k][f];
+        if (a.h > floor + 0.03 || b.h > floor + 0.03) continue;
+        contact += 1;
+        slid += Math.hypot(b.x - a.x, b.y - a.y);
+      }
+      const walked = speed * seconds;
+      return { gait, speed, seconds, walked, slid, slide: slid / walked, contact, stride: peers.strides[clip], ...(trace ? { feet } : {}) };
+    },
     state() {
       const p = game.player;
       const w = game.weapon;

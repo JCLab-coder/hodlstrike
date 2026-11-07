@@ -20,7 +20,7 @@
   6. 판정 상자와 겉모습이 맞는지 잰다 (부위마다 꼭짓점이 상자 안에 드는 몫과 상자를 덮는 몫).
   7. assets/soldier_wolf.glb, assets/soldier_tiger.glb, assets/soldier_v1.blend 로 내보내고, 팀마다 앞, 옆, 뒤와 장비를 벗은
      모습, 판정 상자를 겹친 모습을 harness-output/soldier_v1/ 에 그린다.
-  8. 동작: 같은 제작자의 Universal Animation Library(CC0, assets/imported/quaternius_ual/)의 몸 동작으로 여덟 동작(CLIPS)을
+  8. 동작: 같은 제작자의 Universal Animation Library(CC0, assets/imported/quaternius_ual/)의 몸 동작으로 열세 동작(CLIPS)을
      군인 뼈대로 옮겨 30fps 로 굽고(retarget), 판정 상자에 맞게 서 있는 동작의 다리, 골반, 상체, 고개를 바로잡는다(LIMB_FIX).
      팀 소총 참매를 낮은 다각형으로 만들어 소총 뼈(gun, 몸통 뼈의 자식)와 총구 뼈(muzzle)에 달고, 두 팔을 두 뼈 IK 로 소총에
      붙인다(rifle_rig, 자세는 RIFLE_POSTURES). 쓰러지는 동작이 머리를 눕히는 쪽(death_fall)을 재서 파일에 적는다. 동작마다
@@ -960,7 +960,18 @@ CLIPS = {
     "hit_head_aim": ("Hit_Head", "aim"),  # 겨눈 채로 머리를 맞음
     "hit_chest_aim": ("Hit_Chest", "aim"),  # 겨눈 채로 몸통, 팔을 맞음
     "death": ("Death01", "hand"),  # 뒤로 쓰러진다 (게임이 맞은 쪽 반대로 돌려 눕힌다. 일어나기는 이것을 거꾸로 튼다)
+    # 움직이는 다른 사람 (기획서 3-6, 2026-11-07 더함). 동작 팩의 제자리 되풀이 동작. 게임이 걸은 거리로 동작의 진행을 정한다
+    "walk": ("Walk_Loop", "ready"),  # Shift 로 천천히 걷기
+    "run": ("Jog_Fwd_Loop", "ready"),  # 그냥 걷기 (게임의 '달리기' 자세, 5m/s)
+    "crouch_walk": ("Crouch_Fwd_Loop", "ready"),  # 앉아 걷기 (앉아 서 있을 때는 게임이 이 동작의 첫 장에 멈춘다)
 }
+# 다리 맞추기(LIMB_FIX)를 걸지 않는다: 걸면 보폭이 지워진다. 두 장마다 한 장만 굽는다 (초당 15장, 사이는 게임이 잇는다).
+# 처음에는 앉아 서기(Crouch_Idle_Loop)와 공중(Jump_Loop)도 넣고 모든 장을 두 팀 파일에 구웠는데 첫 로딩이 10.38MB 로 금(10MB)을
+# 넘었다 (2026-11-07). 둘을 빼고 장을 반으로 줄여도 10.12MB 였다 (같은 동작이 두 팀 파일에 하나씩 들어간다). 그래서 이 셋은 두 팀
+# 파일에서 빼고, 뼈대와 이 셋만 담은 assets/soldier_moves.glb 하나로 내보낸다 (게임은 방에 들어갈 때만 받는다, 첫 로딩에 들지 않음).
+# 앉아 서기는 앉아 걷기의 첫 장, 공중은 뛰기의 한 장으로 대신한다
+LOCO = ("walk", "run", "crouch_walk")
+LOCO_STEP = 2
 GRIP_CLIP = "aim"  # 이 동작(권총을 두 손으로 쥔 동작 팩 동작)의 첫 장에서 손 쥐는 각도와 손가락 굽힘을 잰다
 REF_CLIP = "A_TPose"
 # 팔다리 맞추기: 동작 팩의 대기 자세는 발을 넓게 벌리고 한 발을 뒤로 뺀 자세라(발이 옆으로 0.30, 뒤로 0.39m) 다리 판정 상자
@@ -970,7 +981,7 @@ REF_CLIP = "A_TPose"
 # 숨 쉬는 움직임과 팔 흔들림은 남기고, 다리는 장마다 맞춰 발이 땅에서 미끄러지지 않게 한다.
 # 이 동작들은 골반도 쉬는 자세의 수평 자리에 두고, 낮은 쪽 발목이 쉬는 자세 높이에 오게 골반 높이를 맞춘다 (두 뼈대의 다리
 # 비율이 달라 그대로 옮기면 몸이 5cm 뒤로, 발이 바닥 밑으로 7cm 들어갔다).
-LIMB_FIX = {name: ("legs", "head") if name == "idle" else ("legs",) for name in CLIPS if name != "death"}
+LIMB_FIX = {name: ("legs", "head") if name == "idle" else ("legs",) for name in CLIPS if name != "death" and name not in LOCO}
 SPINE = ("spine_01", "Head")  # 상체의 숙임: 허리에서 머리로 가는 방향을 쉬는 자세와 같게 (첫 장 기준 고정 회전)
 LIMBS = {
     "legs": [("thigh_l", "foot_l"), ("thigh_r", "foot_r")],
@@ -1112,7 +1123,10 @@ def retarget(src, actions, tgt):
                 rifle.measure_grip()
             if posture in ("ready", "aim"):
                 rifle.place(posture, game_name)
-        for f in range(f0, f1 + 1):
+        frames = list(range(f0, f1 + 1, LOCO_STEP if game_name in LOCO else 1))
+        if frames[-1] != f1:
+            frames.append(f1)  # 되풀이의 끝 장은 꼭 (처음과 이어지게)
+        for f in frames:
             pose_at(f)
             if fixes:
                 rotate_about_head(tgt, SPINE[0], const[SPINE[0]])
@@ -1171,8 +1185,8 @@ def death_fall(arm, act):
     return [round(d.x, 3), round(d.y, 3), round(pos[1].z, 3)]
 
 
-def render_clips(arm, clips, team_objs):
-    """동작마다 처음, 가운데, 끝 장을 옆과 앞에서 그려 한 장으로 (눈으로 본다)"""
+def render_clips(arm, clips, team_objs, hands=True):
+    """동작마다 처음, 가운데, 끝 장을 옆과 앞에서 그려 한 장으로 (눈으로 본다). hands: 서 있기, 겨누기, 쏘기의 두 손 확대도"""
     scene = bpy.context.scene
     for objs in team_objs.values():
         for o in objs["gear"]:
@@ -1196,7 +1210,7 @@ def render_clips(arm, clips, team_objs):
     cam = scene.camera
     lens = cam.data.lens
     cam.data.lens = lens * 3
-    for name, f in (("idle", 0), ("aim", 0), ("shoot", int(clips["shoot"].frame_range[1]) // 3)):
+    for name, f in (("idle", 0), ("aim", 0), ("shoot", int(clips["shoot"].frame_range[1]) // 3)) if hands else ():
         arm.animation_data.action = clips[name]
         scene.frame_set(f)
         bpy.context.view_layer.update()
@@ -1368,6 +1382,9 @@ def build():
     for a in set(src_actions.values()) | {a for a in bpy.data.actions if a not in clips.values()}:
         bpy.data.actions.remove(a)
     bpy.data.objects.remove(src)
+    # 걸음 동작은 두 팀 파일에 넣지 않는다 (마지막에 soldier_moves.glb 로 따로)
+    for name in LOCO:
+        bpy.data.actions.remove(clips.pop(name))
     report["clips"] = {n: round((a.frame_range[1] - a.frame_range[0]) / ANIM_FPS, 3) for n, a in clips.items()}
     report["death_fall"] = death_fall(arm, clips["death"])
     for act in clips.values():
@@ -1415,8 +1432,41 @@ def build():
         for o in objs["gear"]:
             o.hide_set(False)
     bpy.ops.wm.save_as_mainfile(filepath=project_path("assets", "soldier_v1.blend"), compress=True)
+    report["moves"] = export_moves(arm, team_objs)
     print("soldier_v1: " + json.dumps(report, ensure_ascii=False))
     return report
+
+
+def export_moves(arm, team_objs):
+    """걸음 동작(LOCO)만 담은 파일: 뼈대와 동작만, 몸과 장비는 없다. 게임이 두 팀 군인의 같은 이름 뼈에 붙여 튼다.
+    손 쥐는 각도는 겨누기 동작에서 재므로 모든 동작을 다시 옮긴 뒤 걸음 동작만 남긴다 (.blend 는 저장한 뒤라 바뀌지 않는다)"""
+    src, src_actions = import_ual()
+    clips = retarget(src, src_actions, arm)
+    keep = {clips[n] for n in LOCO}
+    for a in list(bpy.data.actions):
+        if a not in keep:
+            bpy.data.actions.remove(a)
+    bpy.data.objects.remove(src)
+    for name in LOCO:
+        clips[name].name = name  # 첫 차례에서 지운 이름을 다시 쓴다
+        clips[name].use_fake_user = True
+    renders = render_clips(arm, {n: clips[n] for n in LOCO}, team_objs, hands=False)
+    select_only([arm], arm)
+    arm["hodl_kind"] = "soldier_moves"
+    path = project_path("assets", "soldier_moves.glb")
+    bpy.ops.export_scene.gltf(
+        filepath=path,
+        export_format="GLB",
+        use_selection=True,
+        export_extras=True,
+        export_yup=True,
+        export_skins=True,
+        export_animations=True,
+        export_animation_mode="ACTIONS",
+        export_optimize_animation_size=True,
+        export_apply=False,
+    )
+    return {"glb": os.path.relpath(path, ROOT), "bytes": os.path.getsize(path), "clips": {n: round((clips[n].frame_range[1] - clips[n].frame_range[0]) / ANIM_FPS, 3) for n in LOCO}, "renders": len(renders)}
 
 
 def inspect():

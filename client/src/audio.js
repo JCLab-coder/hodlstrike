@@ -469,12 +469,13 @@ export const sounds = {
   },
   // 발소리: 밟은 바닥 재질마다 다른 녹음 (기획서 2-2-6, 재질은 sim 이 평면도의 floors 구역에서 고른다).
   // 다진 흙은 자갈과 흙, 닳은 타일과 돌은 마른 '탁', 철판은 쇠, 나무는 판자. 발마다 높이가 조금 다르다
-  footstep(material = "dirt") {
+  // at: 다른 사람의 발소리면 그 자리 (방향과 거리로 들린다, 기획서 3-6). 없으면 내 발소리
+  footstep(material = "dirt", at = null) {
     const name = clips[`footstep_${material}`] ? `footstep_${material}` : "footstep_dirt";
     if (!ctx) return name;
     const g = (name === "footstep_metal" ? 0.11 : 0.14) * (1 + (Math.random() * 2 - 1) * STEP_JITTER.gain);
     // 발소리는 꼬리로 조금만 보낸다 (걸음마다 방 울림이 붙으면 그것이 '울려 퍼짐' 으로 들린다)
-    play(name, g, STEP_JITTER.rate, { wet: 0.25 });
+    play(name, g, STEP_JITTER.rate, at ? { wet: 0.25, at } : { wet: 0.25 });
     return name; // 고른 파일 이름 (하네스가 재질마다 다른 파일인지 본다)
   },
   // 무기 꺼내기: 무기마다 파일

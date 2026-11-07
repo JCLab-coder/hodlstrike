@@ -1,6 +1,8 @@
 // 일부러 나쁜 망 (docs/하네스.md 49.3, 50장): 클라이언트와 서버 사이에 서는 TCP 중계. 오가는 바이트 덩어리를 방향마다 정한 만큼
 // 붙잡았다가 차례대로 넘긴다. 바이트 단위라 페이지 받기(HTTP)와 웹소켓에 똑같이 걸린다.
 //  - delay: 한 방향 지연 (ms). 왕복에는 두 배가 더해진다.
+//  - jitter: 덩어리마다 0 ~ jitter ms 를 더한다 (방향마다 따로). 앞 덩어리보다 먼저 나가지 않는다 (TCP 의 차례). 2026-11-07 더함:
+//    그 전에는 set({ jitter }) 를 받기만 하고 쓰지 않아, sync.mjs 의 '흔들림 30ms' 판이 처음에 흔들림 없이 돌았다.
 //  - cut(): 지금 오가는 연결을 모두 실제로 끊는다 (두 쪽 소켓을 닫는다. 클라이언트와 서버 모두 연결이 닫힌 것을 본다).
 //  - refuse(ms): 지금부터 ms 동안 새 연결을 받자마자 닫는다 (끊긴 뒤 망이 바로 돌아오지 않는 때. 다시 붙기가 한 번에 안 된다).
 //  - stall(ms): 지금부터 ms 동안 두 방향 모두 아무것도 넘기지 않다가 몰아서 넘긴다 (TCP 위의 끊김은 이렇게 보인다: 잃은 패킷을
@@ -13,7 +15,7 @@
 import { connect, createServer } from "node:net";
 
 export async function createRelay({ target, host = "127.0.0.1" }) {
-  const cfg = { delay: 0 };
+  const cfg = { delay: 0, jitter: 0 };
   let stalledUntil = 0;
   let refuseUntil = 0;
   let accepted = 0;
@@ -28,6 +30,7 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
   function lane(dir, out) {
     const queue = [];
     let timer = null;
+    let lastDue = 0;
     const pump = () => {
       timer = null;
       const now = performance.now();
@@ -45,7 +48,8 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
     const l = {
       push(chunk) {
         const at = performance.now();
-        queue.push({ chunk, at, due: at + cfg.delay });
+        lastDue = Math.max(lastDue, at + cfg.delay + Math.random() * cfg.jitter);
+        queue.push({ chunk, at, due: lastDue });
         if (!timer) pump();
       },
       kick() {

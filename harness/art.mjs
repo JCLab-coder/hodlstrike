@@ -196,8 +196,9 @@ async function measureFirstLoad() {
     const all = files.map((f) => ({ f, bytes: statSync(join(dir, f)).size }));
     // 첫 로딩에 받지 않는 파일은 빼고 센다: 시험장 맵(map_block)은 주소에 ?map=block 을 줄 때만 받는다 (기획서 2-2-6).
     // 정말 받지 않는지는 harness/perf.mjs 가 실제 크롬에서 확인한다
-    const later = all.filter((s) => /map_block/.test(s.f));
-    const sizes = all.filter((s) => !/map_block/.test(s.f));
+    // 다른 사람의 걸음 동작(soldier_moves)은 방에 들어갈 때만 받는다 (기획서 3-6). 혼자 연습에서 받지 않는 것은 lobby.mjs 가 실제 크롬의 요청으로 본다
+    const later = all.filter((s) => /map_block|soldier_moves/.test(s.f));
+    const sizes = all.filter((s) => !/map_block|soldier_moves/.test(s.f));
     const code = sizes.filter((s) => /\.(js|css|html)$/.test(s.f)).reduce((a, s) => a + s.bytes, 0);
     const total = sizes.reduce((a, s) => a + s.bytes, 0);
     const biggest = [...sizes].sort((a, b) => b.bytes - a.bytes).slice(0, 3).map((s) => `${s.f.split(sep).pop()} ${(s.bytes / MB).toFixed(2)}MB`);
@@ -241,7 +242,7 @@ if (!process.argv.includes("--no-build")) {
     ["전체", `${(fl.total / MB).toFixed(2)}MB (파일 ${fl.count}개)`, `${load["전체"]}MB`, fl.total > load["전체"] * MB ? "넘음" : "통과"],
     ["코드 (js, css, html)", `${(fl.code / MB).toFixed(2)}MB`, `${load["코드"]}MB`, fl.code > load["코드"] * MB ? "넘음" : "통과"],
     ["큰 파일 셋", fl.biggest.join(", "), "", ""],
-    ["나중에 받는 것 (시험장 맵)", `${(fl.later / MB).toFixed(2)}MB (파일 ${fl.laterCount}개)`, "-", "참고"],
+    ["나중에 받는 것 (시험장 맵, 방에서 받는 걸음 동작)", `${(fl.later / MB).toFixed(2)}MB (파일 ${fl.laterCount}개)`, "-", "참고"],
   ]));
 }
 

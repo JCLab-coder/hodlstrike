@@ -28,7 +28,7 @@ import { join, relative } from "node:path";
 
 import { CLIENT, exitWith, launchLive, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build } from "./playlive.mjs";
-import { PROTOCOL } from "../shared/net/protocol.js";
+import { PROTOCOL, decodeOther } from "../shared/net/protocol.js";
 
 const GOLD = { lines: 20, p95Ms: 100, stillM: 0.05, moveM: 1, maxLen: 120, overlaps: 0 };
 const SIZES = [[1280, 720], [1366, 768], [1920, 1080]];
@@ -139,7 +139,11 @@ function observer(room) {
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.t === "roster") o.roster = msg.players;
-    if (msg.t === "tick") for (const p of msg.others ?? []) o.others.set(p.id, p);
+    if (msg.t === "snap")
+      for (const raw of msg.others ?? []) {
+        const p = decodeOther(raw);
+        o.others.set(p.id, p);
+      }
   };
   o.close = () => ws.close();
   o.posOf = (name) => {

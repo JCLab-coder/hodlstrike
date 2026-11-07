@@ -52,7 +52,12 @@
     "rooms": "node rooms.mjs",
     "lobby": "node lobby.mjs",
     "chat": "node chat.mjs",
-    "chatlive": "node chatlive.mjs"
+    "chatlive": "node chatlive.mjs",
+    "sync": "node sync.mjs",
+    "stride": "node stride.mjs",
+    "peersteps": "node peersteps.mjs",
+    "synclive": "node synclive.mjs",
+    "pauselive": "node pauselive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

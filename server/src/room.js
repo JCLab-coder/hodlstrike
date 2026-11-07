@@ -1,6 +1,7 @@
 // 방 하나: 자리(seat)마다 sim 한 판을 들고, 서버의 게임 시계가 틱을 넘길 때마다(stepRoom) 줄 선 입력을 하나씩 넣는다.
 // 판정은 모두 sim(shared/sim, 클라이언트와 같은 파일)이 정한다. 클라이언트는 입력만 보낸다 (기획서 3-1).
-// 아직 자리마다 판이 따로다: 같은 방 사람의 자리를 서로에게 보내 보이게만 한다 (3-4). 한 판에 여럿이 들어가는 것은 기획서 3-6.
+// 아직 자리마다 판이 따로다: 같은 방 사람의 자리, 자세, 걸음, 발소리를 서로에게 보낸다 (3-4, 3-6). 몸끼리 막기와 서로 맞히기는 3-7.
+// 입력은 틱마다 넣지만 보내기는 SNAP_TICKS 틱마다 한 번 (snap, 기획서 3-6).
 // 방들, 연결, token, 방 이름은 lobby.js 가 맡는다. 시계와 소켓은 모른다.
 //
 // 연결과 자리 (기획서 3-3): 연결이 끊겨도 자리는 SEAT_HOLD_SECONDS 동안 남고, 그동안 그 판은 멈춰 있다. 같은 token 으로 다시 붙으면
@@ -10,16 +11,15 @@ import { TICK_RATE, ticks } from "../../shared/config.js";
 import { createGame, stepGame } from "../../shared/sim/game.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
-import { PROTOCOL, SEAT_HOLD_SECONDS, TEAMS, TEAM_MAX, TEAM_SPAWNS, heldInput, neutralInput } from "../../shared/net/protocol.js";
+import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
 
 const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래된 것부터 버린다
 const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
-const r2 = (v) => Math.round(v * 100) / 100;
-const r3 = (v) => Math.round(v * 1000) / 1000;
+const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 export function createRoom({ name, plan, map, seed = 1, boxes }) {
-  return { name, plan, map, seed, boxes, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false };
+  return { name, plan, map, seed, boxes, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [] };
 }
 
 const teamCount = (room, team) => [...room.seats.values()].filter((s) => s.team === team).length;
@@ -42,18 +42,24 @@ function pickSpawn(room, team, seatId, want) {
 }
 
 // 자리 하나를 그 팀의 시작 자리에 새 판으로 (들어올 때, 팀을 바꿀 때)
-function startGame(room, seat, wantSpawn) {
+// tick: 판을 시작할 게임 틱 (클라이언트 화면의 틱을 되돌리지 않게. 팀을 바꾸면 지금 판의 틱을 잇는다)
+function startGame(room, seat, wantSpawn, tick = seat.game?.tick ?? 0) {
   seat.spawn = pickSpawn(room, seat.team, seat.id, wantSpawn);
   seat.game = createGame(room.plan, seat.seed, seat.spawn, room.boxes);
+  seat.game.tick = tick;
   seat.queue.length = 0;
+  seat.buffering = true;
+  seat.started = false;
+  seat.owed = 0;
+  seat.applied = [];
   seat.last = neutralInput(seat.game.player.yaw);
   seat.lastDigest = null;
 }
 
-export function addSeat(room, { id, token, name, team, conn, spawn }) {
-  const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null };
+export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0 }) {
+  const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null, buffering: true, applied: [], life: 0 };
   room.seats.set(id, seat);
-  startGame(room, seat, spawn);
+  startGame(room, seat, spawn, tick);
   room.emptySince = null;
   room.rosterDirty = true;
   return seat;
@@ -84,10 +90,20 @@ export function roster(room) {
   return { t: "roster", room: room.name, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn })) };
 }
 
-// 다른 사람에게 보이는 자리 (판정에 쓰지 않는다. 그리기만)
+// 다른 사람에게 보이는 자리와 걸음 (판정에 쓰지 않는다. 그리기만)
+function gaitOf(seat) {
+  const g = seat.game;
+  const p = g.player;
+  if (g.health.dead) return "idle";
+  if (!p.grounded) return "air";
+  const moving = Math.hypot(p.vx, p.vy) > MOVING;
+  if (p.crouch > 0.5) return moving ? "crouch_walk" : "crouch_idle";
+  if (!moving) return "idle";
+  return seat.last?.walk ? "walk" : "run";
+}
 function shown(seat) {
   const p = seat.game.player;
-  return { id: seat.id, team: seat.team, x: r2(p.x), y: r2(p.y), z: r2(p.z), yaw: r3(p.yaw), pitch: r3(p.pitch), crouch: r2(bodyHeight(p)), dead: seat.game.health.dead };
+  return encodeOther({ id: seat.id, team: seat.team, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, h: bodyHeight(p), dead: seat.game.health.dead, grounded: p.grounded, gait: gaitOf(seat), life: seat.life });
 }
 
 // 게임 시계 한 틱: 붙어 있는 자리마다 줄 선 입력 하나(없으면 지난 입력을 들고 간다)로 sim 을 돌리고, 같은 방 다른 사람의 자리와 함께
@@ -102,24 +118,47 @@ export function stepRoom(room) {
     const r = roster(room);
     for (const seat of room.seats.values()) seat.conn?.send(r);
   }
-  const results = [];
+  const rt = room.tick + 1; // 이 틱을 돌고 난 방 시각
   for (const seat of room.seats.values()) {
     if (!seat.conn) continue;
-    const next = seat.queue.shift();
+    // 입력은 INPUT_BUFFER 개 모일 때까지 기다렸다 하나씩 쓴다. 모자라면 지난 입력을 들고 간다.
+    // 들고 간 틱(owed) 뒤 뒤늦게 몰려 온 입력은 INPUT_BUFFER + 1 개만 남기고 들고 간 틱 수만큼 버린다 (누름은 다음 입력에 접는다).
+    // 버리지 않으면 한 번 멈춘 사람은 그 뒤로 내내 멈춘 만큼 늦게 움직인다 (150ms 멈춘 가짜 플레이어의 줄이 3 에서 9 ~ 12 로 늘어
+    // 그대로 남았다, 2026-11-07). 들고 간 지 OWED_TICKS 가 지나면 잊는다 (늘어난 지연이 그대로 이어지는 때)
+    if (seat.owed && room.tick > seat.owedUntil) seat.owed = 0;
+    if (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + DROP_SLACK)
+      while (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + 1) {
+        const dropped = seat.queue.shift();
+        seat.queue[0].input = foldDropped(dropped.input, seat.queue[0].input);
+        seat.owed -= 1;
+      }
+    if (seat.buffering && seat.queue.length >= INPUT_BUFFER) seat.buffering = false;
+    const next = seat.buffering ? null : seat.queue.shift();
+    if (!next) seat.buffering = true;
+    if (next) seat.started = true;
+    else if (seat.started) (seat.owed += 1), (seat.owedUntil = room.tick + OWED_TICKS);
     const input = next ? next.input : heldInput(seat.last);
     seat.last = input;
     if (next) seat.appliedSeq = next.seq;
-    const tick = seat.game.tick;
     const events = stepGame(seat.game, input);
     count += events.length;
     seat.lastDigest = tickDigest(seat.game, events);
-    results.push({ seat, msg: { t: "tick", tick, seq: next ? next.seq : null, digest: seat.lastDigest } });
+    seat.applied.push(next ? next.seq : null);
+    for (const ev of events) {
+      if (ev.type === "footstep") room.steps.push([seat.id, ev.material, ...ev.at.map((v) => Math.round(v * 100) / 100), rt]);
+      if (ev.type === "playerRespawn") seat.life += 1;
+    }
   }
-  // 같은 방 다른 사람: 붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두 (끊긴 사람은 멈춘 채 그 자리에 보인다)
-  const everyone = [...room.seats.values()].map(shown);
-  for (const { seat, msg } of results) {
-    msg.others = everyone.filter((o) => o.id !== seat.id);
-    seat.conn.send(msg);
+  // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
+  // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
+  if (rt % SNAP_TICKS === 0) {
+    const everyone = [...room.seats.values()].map((s) => [s.id, shown(s)]);
+    for (const seat of room.seats.values()) {
+      if (!seat.conn) continue;
+      seat.conn.send({ t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others: everyone.filter(([id]) => id !== seat.id).map(([, o]) => o), steps: room.steps.filter((s) => s[0] !== seat.id) });
+      seat.applied = [];
+    }
+    room.steps = [];
   }
   if (room.seats.size === 0) room.emptySince ??= room.tick;
   room.tick += 1;

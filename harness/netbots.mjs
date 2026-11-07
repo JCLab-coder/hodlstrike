@@ -177,8 +177,9 @@ function normalBot(i, url = URL_DIRECT, { spawn = PLAN.spawns[i % PLAN.spawns.le
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.t === "welcome") b.welcome = msg;
-    if (msg.t === "tick") {
-      b.ticks += 1;
+    // 서버는 두 틱마다 snap 을 보낸다 (3-6)
+    if (msg.t === "snap") {
+      b.ticks += (msg.applied ?? []).length;
       b.lastTick = msg;
     }
   };
@@ -222,10 +223,10 @@ async function reconnectBot(createConnection) {
         r.firstSeqAfter = r.seq;
         r.appliedAfter = false;
       }
-      if (msg.t === "tick") {
+      if (msg.t === "snap") {
         r.lastTick = msg;
-        r.sinceWelcome += 1;
-        if (msg.seq != null && msg.seq >= r.firstSeqAfter && !r.appliedAfter) {
+        r.sinceWelcome += (msg.applied ?? []).length;
+        if ((msg.applied ?? []).some((seq) => seq != null && seq >= r.firstSeqAfter) && !r.appliedAfter) {
           r.appliedAfter = true;
           r.appliedAt = performance.now();
         }
@@ -250,8 +251,10 @@ async function cutAndResume(r, k) {
   const w = r.welcomes.at(-1).msg;
   const ms = r.appliedAt - cutAt;
   const sameId = w.id === before.id && w.resumed === true;
-  const tickOk = typeof w.tick === "number" && w.tick >= before.tick + 1;
-  const digestChecked = w.tick === before.tick + 1;
+  // snap 의 tick 은 그 snap 을 돈 뒤의 다음 틱이고, 다시 붙은 welcome 의 tick 도 다음 틱이다. 끊기 전 마지막 snap 뒤로 돈 틱이 없으면
+  // 둘이 같고 지문도 같아야 한다 (끊긴 동안 판은 멈춘다)
+  const tickOk = typeof w.tick === "number" && w.tick >= before.tick;
+  const digestChecked = w.tick === before.tick;
   const digestOk = !digestChecked || w.digest === before.digest;
   return { k, ok: sameId && tickOk && digestOk, ms, sameId, tickOk, digestChecked, digestOk, refused: k % 2 === 1, resumed: w.resumed, before, after: { id: w.id, tick: w.tick } };
 }
