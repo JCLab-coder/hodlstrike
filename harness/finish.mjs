@@ -31,6 +31,8 @@ const JOBS = [
   // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
   ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
+  ["방 10분 (40명 방 8개 섞임, 꽉 찬 방, 빈 방, 닉네임)", "node", ["rooms.mjs", "--long"]],
+  ["로비와 방 (배포 빌드, 실제 크롬 여러 창)", "node", ["lobby.mjs"], ".", "live"],
   ["지연 시험 페이지 (넣은 지연과 끊김을 읽는가)", "node", ["latencypage.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],

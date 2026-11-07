@@ -54,6 +54,7 @@ import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js
 import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
+import { createOnline } from "./net/online.js";
 import { addBlastMarks, addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
 import { addBlast, blastDebug, blastLight, blastRoom, blastShade, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
@@ -189,9 +190,34 @@ const clock = createClock();
 // 게임 시계 손잡이. 하네스가 시계를 멈추고 틱을 직접 넘길 때 쓴다 (평소에는 그대로 둔다).
 const control = { paused: false, beforeTick: null, afterTick: null };
 
+const netPanel = document.querySelector("#net");
 const input = createInput(canvas, player.yaw, (locked) => {
   overlay.hidden = locked;
+  netPanel.hidden = locked || BLOCK_MAP;
   if (locked) unlockAudio();
+});
+
+// ------------------------------------------------------------ 같이 하기 (기획서 3-4, net/online.js)
+// 서버가 자리를 주면 서버가 정한 시드와 시작 자리로 내 sim 을 새로 시작하고, 틱마다 내 입력을 서버에도 보낸다 (판정은 서버).
+// 다시 붙어 돌아온 것(resumed)은 서버가 판을 멈춰 두었으므로 그대로 잇는다. 화면의 틱은 되돌리지 않는다 (서버의 틱과 맞추는 것은 3-6).
+// 시험장(?map=block)은 서버의 맵이 아니라 같이 하기를 숨긴다
+netPanel.hidden = BLOCK_MAP;
+let lastOthers = []; // 서버가 마지막으로 보내 준 같은 방 다른 사람의 자리
+const online = createOnline({
+  onWelcome(msg) {
+    if (msg.resumed) return;
+    const fresh = createGame(plan, msg.seed, msg.spawn, game.boxes);
+    fresh.tick = game.tick;
+    for (const k of Object.keys(fresh)) if (k !== "player" && k !== "targets") game[k] = fresh[k];
+    Object.assign(player, fresh.player);
+    fresh.targets.forEach((t, i) => Object.assign(game.targets[i], t));
+    input.yaw = player.yaw;
+    input.pitch = 0;
+    Object.assign(prev, { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 });
+  },
+  onOthers(others) {
+    lastOthers = others;
+  },
 });
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
 // 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
@@ -247,6 +273,8 @@ async function loadAssets() {
   ]);
   // 두 팀 군인 (blender/soldier_v1.py). 과녁마다 평면도의 팀으로 복제한다. 동작도 군인 파일 안에 있다
   const [soldierWolf, soldierTiger] = await Promise.all([soldierWolfUrl, soldierTigerUrl].map((u) => loader.loadAsync(u)));
+  soldierModels = { wolf: soldierWolf, tiger: soldierTiger };
+  muzzleTextures = fxTex.slice(0, 4);
   const makeTargetViews = () => createTargetViews(scene, game.targets, { wolf: soldierWolf, tiger: soldierTiger }, { muzzle: fxTex.slice(0, 4) });
   updateTargets = makeTargetViews();
   // 과녁의 팀 겉모습은 그림을 만들 때 정해진다. 바꾸려면 다시 만든다 (하네스의 두 팀 사진에만 쓴다)
@@ -682,7 +710,9 @@ function runTick() {
   // 플레이 프로그램(주소 ?play=, bot/autoplay.js)은 sim 을 돌리기 바로 전에 보고 키와 마우스 이벤트를 넣는다
   control.autoplay?.beforeTick(tick);
   // 한 번 누른 것은 한 틱에만 넘긴다 (input.js 의 takeTickInput)
-  const events = stepGame(game, takeTickInput(input));
+  const tickInput = takeTickInput(input);
+  online.sendInput(tickInput);
+  const events = stepGame(game, tickInput);
   afterTickInput(input, events, player);
   for (const ev of events) handleEvent(ev, tick);
   // 손 동작 소리 (탄창 빼기와 끼우기, 노리쇠, 안전핀): 동작이 그 진행도에 닿는 틱에
@@ -751,6 +781,42 @@ function listTextures(r, scenes) {
   return [...out.values()];
 }
 
+// 같은 방 다른 사람: 서버가 보내 준 자리에 그 팀의 군인을 세운다 (과녁 그림과 같은 view/targets.js). 판정에는 쓰지 않는다.
+// 아직 받은 자리 그대로 그린다 (두 틱 사이 이어 그리기, 걷고 뛰는 동작은 기획서 3-6)
+let soldierModels = null;
+let muzzleTextures = null;
+const otherViews = new Map(); // id → { obj, update }
+function updateOthers(tickNow) {
+  if (!soldierModels) return;
+  const seen = new Set();
+  for (const o of lastOthers) {
+    seen.add(o.id);
+    let v = otherViews.get(o.id);
+    if (v && v.obj.team !== o.team) {
+      v.update.views[0].root.removeFromParent();
+      v = null;
+    }
+    if (!v) {
+      const obj = { id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow) : null, upTick: 0, lastHitTick: null, lastHit: null };
+      v = { obj, update: createTargetViews(scene, [obj], soldierModels, { muzzle: muzzleTextures }) };
+      otherViews.set(o.id, v);
+    }
+    const wasUp = v.obj.up;
+    Object.assign(v.obj, { x: o.x, y: o.y, yaw: o.yaw, up: !o.dead });
+    if (wasUp && o.dead) v.obj.downTick = Math.floor(tickNow);
+    if (!wasUp && !o.dead) v.obj.upTick = Math.floor(tickNow);
+    v.update(tickNow);
+    const root = v.update.views[0].root;
+    root.rotation.y = o.yaw;
+    root.position.y = o.z;
+  }
+  for (const [id, v] of otherViews) {
+    if (seen.has(id)) continue;
+    v.update.views[0].root.removeFromParent();
+    otherViews.delete(id);
+  }
+}
+
 // 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
 // 하네스도 이것을 불러 그리지 않고 화면 한 장마다의 자리를 잰다 (harness/kick.mjs).
 function placeView(alpha) {
@@ -779,6 +845,7 @@ function placeView(alpha) {
   viewSun.position.copy(sunDir).applyQuaternion(inv).multiplyScalar(5);
 
   updateTargets(tickNow);
+  updateOthers(tickNow);
   updateFootShadows();
   grenadeViews.update(tickNow, game, blastFx, camera);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
@@ -789,6 +856,7 @@ function placeView(alpha) {
 Promise.all([loadAssets(), loadSounds()])
   .then(() => {
     status.textContent = "화면을 클릭하면 시작합니다";
+    online.ready();
     requestAnimationFrame(frame);
     // 하네스 통로: 개발 서버에서 ?harness=1 일 때만. 배포 빌드에서는 DEV 가 false 라 이 코드째 빠진다.
     if (import.meta.env.DEV && new URLSearchParams(location.search).get("harness") === "1") {

@@ -335,3 +335,83 @@ body {
   color: #fff;
   text-align: right;
 }
+
+/* 같이 하기 (기획서 3-4): 닉네임, 로비, 방. 시작 화면 가운데 클릭(마우스 잠그기)을 가리지 않게 왼쪽 아래에 둔다 */
+#net {
+  z-index: 2;
+  position: fixed;
+  left: 16px;
+  bottom: 16px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 12px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #eee;
+  font-size: 0.95rem;
+  pointer-events: auto;
+}
+
+#net[hidden],
+#net [hidden] {
+  display: none;
+}
+
+#net label {
+  display: block;
+  margin-bottom: 4px;
+}
+
+#net input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px;
+  font: inherit;
+  color: #111;
+}
+
+#net button {
+  margin: 8px 8px 0 0;
+  padding: 6px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+
+#net .link {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+}
+
+#net .link button {
+  margin: 0;
+  white-space: nowrap;
+}
+
+#net .teams button.on {
+  outline: 2px solid #f2c94c;
+}
+
+#roster {
+  margin: 8px 0 0;
+  padding-left: 1.2em;
+  line-height: 1.6;
+}
+
+#roster li[data-team="wolf"] {
+  color: #9fc3e6;
+}
+
+#roster li[data-team="tiger"] {
+  color: #e6a99f;
+}
+
+#net .hint,
+#net-msg {
+  margin: 8px 0 0;
+  color: #bbb;
+  font-size: 0.85rem;
+}
+
+#net-msg:empty {
+  display: none;
+}

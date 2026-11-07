@@ -41,6 +41,23 @@
         <span id="reloading" hidden>재장전 중</span>
       </div>
     </div>
+    <div id="net">
+      <div id="lobby">
+        <label for="nick">닉네임</label>
+        <input id="nick" maxlength="12" autocomplete="off" spellcheck="false" />
+        <button id="make-room">방 만들기</button>
+        <button id="join-room" hidden>방에 들어가기</button>
+        <p class="hint">아무것도 누르지 않고 화면을 클릭하면 혼자 연습합니다</p>
+      </div>
+      <div id="room" hidden>
+        <div>방 <b id="room-name"></b></div>
+        <div class="link"><input id="room-link" readonly /><button id="copy-link">링크 복사</button></div>
+        <div class="teams"><button id="team-wolf" data-team="wolf">청랑</button><button id="team-tiger" data-team="tiger">적호</button></div>
+        <ul id="roster"></ul>
+        <p class="hint">화면을 클릭하면 들어갑니다</p>
+      </div>
+      <p id="net-msg"></p>
+    </div>
     <div id="overlay">
       <h1>호들스트라이크</h1>
       <p id="status">불러오는 중</p>

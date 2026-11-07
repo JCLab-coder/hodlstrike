@@ -48,7 +48,9 @@
     "blast": "node blast.mjs",
     "simsync": "node simsync.mjs",
     "latencypage": "node latencypage.mjs",
-    "netbots": "node netbots.mjs"
+    "netbots": "node netbots.mjs",
+    "rooms": "node rooms.mjs",
+    "lobby": "node lobby.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

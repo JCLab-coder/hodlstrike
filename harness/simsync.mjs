@@ -66,6 +66,7 @@ const SHARED_GAME = join(ROOT, "shared", "sim", "game.js");
 const CLIENT_MAIN = join(ROOT, "client", "src", "main.js");
 const SERVER_ROOM = join(ROOT, "server", "src", "room.js");
 const SERVER_MAIN = join(ROOT, "server", "src", "main.js");
+const SERVER_LOBBY = join(ROOT, "server", "src", "lobby.js");
 const rel = (p) => (p ? relative(ROOT, p) : "없음");
 
 const clientGame = importOf(CLIENT_MAIN, "stepGame");
@@ -86,7 +87,7 @@ async function load(path) {
 
 async function loadAll() {
   const sim = await load(clientGame); // 클라이언트가 부르는 sim
-  const room = await load(SERVER_ROOM);
+  const room = await load(SERVER_LOBBY); // 서버의 받는 곳 (방들과 연결은 로비가 맡는다, 3-4)
   const protocol = await load(join(ROOT, "shared", "net", "protocol.js"));
   const digest = await load(join(ROOT, "shared", "sim", "digest.js"));
   return { sim, room, protocol, digest };
@@ -184,11 +185,11 @@ function mulberry(seed) {
 
 function runVirtual(mods, seed) {
   const { room: R, protocol } = mods;
-  const room = R.createRoom({ plan: PLAN, map: "byeotgol", seed: 1000 + seed });
+  const room = R.createLobby({ plan: PLAN, map: "byeotgol", seed: 1000 + seed });
   const inbox = [];
   // 전선과 같게: 서버가 보내는 것은 JSON 글자를 거쳐 받는다
   const conn = R.connect(room, (msg) => inbox.push(JSON.parse(JSON.stringify(msg))));
-  R.receive(room, conn, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, spawn: SPAWN }));
+  R.receive(room, conn, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, spawn: SPAWN }));
   const welcome = inbox.find((m) => m.t === "welcome");
   if (!welcome) throw new Error("서버가 welcome 을 보내지 않았다");
   const yaw = mods.sim.createGame(PLAN, welcome.seed, welcome.spawn).player.yaw;
@@ -205,7 +206,7 @@ function runVirtual(mods, seed) {
       wire.push({ at: lastAt, text: JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }) });
     }
     while (wire.length && wire[0].at <= t) R.receive(room, conn, wire.shift().text);
-    R.stepRoom(room);
+    R.stepLobby(room);
     for (const msg of inbox.splice(0)) {
       if (msg.t !== "tick") continue;
       const same = replay.step(msg);
@@ -237,7 +238,7 @@ async function runLive(mods) {
       });
       proc.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
     });
-    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
     const msgs = [];
     let wake = () => {};
     let replay = null;
@@ -250,7 +251,7 @@ async function runLive(mods) {
       wake();
     };
     await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error("웹소켓에 붙지 못했다")))));
-    ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, spawn: SPAWN }));
+    ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, spawn: SPAWN }));
     const until = (pred, ms, why) =>
       new Promise((res, rej) => {
         const timer = setTimeout(() => rej(new Error(why)), ms);

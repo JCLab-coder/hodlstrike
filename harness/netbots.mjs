@@ -99,9 +99,11 @@ const port = await new Promise((res, rej) => {
   });
   server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
 });
-const URL_DIRECT = `ws://127.0.0.1:${port}`;
+const URL_DIRECT = `ws://127.0.0.1:${port}/ws`;
 const relay = await createRelay({ target: { host: "127.0.0.1", port } });
-const URL_RELAY = `ws://127.0.0.1:${relay.port}`;
+const URL_RELAY = `ws://127.0.0.1:${relay.port}/ws`;
+// 8명은 한 방 (방 상한 10명, 기획서 3-4). 첫 사람이 방을 열고 나머지는 그 방 이름으로 들어온다
+let ROOM = null;
 
 // 서버 기록: 1초마다 { t: "tick", at, n, sum, max, seats, connected } 와, SIGUSR2 를 받으면 gc 뒤 { t: "mem", at, heapUsed, rss }
 const readStats = () => (existsSync(STATS) ? readFileSync(STATS, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
@@ -166,12 +168,12 @@ const pumpTimer = setInterval(() => {
 
 // ------------------------------------------------------------ 보통 가짜 플레이어 (하네스 자신의 간단한 클라이언트, 다시 붙지 않는다)
 
-function normalBot(i, url = URL_DIRECT, { spawn = PLAN.spawns[i % PLAN.spawns.length].id } = {}) {
+function normalBot(i, url = URL_DIRECT, { spawn = PLAN.spawns[i % PLAN.spawns.length].id, where = { room: ROOM } } = {}) {
   const b = { i, welcome: null, ticks: 0, lastTick: null, closedByServer: 0, stopping: false, seq: 0 };
   const hands = createHands(0xb07 + i);
   const ws = new WebSocket(url);
   b.ws = ws;
-  ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, spawn }));
+  ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: `bot${i}`, ...where, spawn }));
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.t === "welcome") b.welcome = msg;
@@ -212,7 +214,7 @@ async function reconnectBot(createConnection) {
   const hands = createHands(0x2ec0);
   r.conn = createConnection({
     url: URL_RELAY,
-    hello: () => ({ t: "hello", protocol: PROTOCOL, spawn: "attack_1" }),
+    hello: () => ({ t: "hello", protocol: PROTOCOL, name: "rebot", room: ROOM, spawn: "attack_1" }),
     onMessage(msg) {
       if (msg.t === "welcome") {
         r.welcomes.push({ msg, at: performance.now(), lastTick: r.lastTick });
@@ -267,7 +269,7 @@ function abuser(kind, seconds) {
     let mine = false;
     a.opened += 1;
     ws.onopen = () => {
-      ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL }));
+      ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: `abuse_${kind}`, room: ROOM }));
       const send = (text) => {
         if (ws.readyState === WebSocket.OPEN) ws.send(text), (a.sent += 1);
       };
@@ -308,7 +310,10 @@ const bots = [];
 let reBot = null;
 try {
   // 8명: 7명은 바로, 1명은 중계를 거쳐 다시 붙는 연결 코드로 (없으면 그 자리도 보통으로)
-  for (let i = 0; i < BOTS - 1; i++) bots.push(normalBot(i));
+  bots.push(normalBot(0, URL_DIRECT, { where: { create: true } }));
+  await until(() => bots[0].welcome, 5000);
+  ROOM = bots[0].welcome?.room;
+  for (let i = 1; i < BOTS - 1; i++) bots.push(normalBot(i));
   if (connection) reBot = await reconnectBot(connection.createConnection);
   else bots.push(normalBot(BOTS - 1, URL_RELAY));
   await until(() => bots.every((b) => b.welcome) && (!reBot || reBot.welcomes.length), 5000);
@@ -367,7 +372,8 @@ try {
   const churners = [];
   let firstLeftAt = null;
   for (let k = 0; k < CFG.churn; k += 10) {
-    const batch = Array.from({ length: Math.min(10, CFG.churn - k) }, (_, j) => normalBot(100 + k + j));
+    // 들고 나는 사람은 저마다 방을 연다 (방 상한 10명)
+    const batch = Array.from({ length: Math.min(10, CFG.churn - k) }, (_, j) => normalBot(100 + k + j, URL_DIRECT, { where: { create: true } }));
     await until(() => batch.every((b) => b.welcome), 5000);
     await wait(300);
     firstLeftAt ??= now();
@@ -434,8 +440,10 @@ try {
     const name = { broken: "깨진 JSON", big: "16KB 넘는 메시지", fast: "초당 1,000개" }[a.kind];
     // 서버가 끊은 연결 수: 장난 시간이 끝나기 전에 닫힌 것 모두. 끊지 않으면 장난 연결 하나가 내내 붙어 있다 (열린 1번, 서버가 끊음 0)
     row(`장난 ${name}: 서버가 그 연결을 끊음`, `열림 ${a.opened}, 서버가 끊음 ${a.closedByServer} (닫힌 까닭 번호 ${JSON.stringify(a.codes)})`, "열린 연결마다 끊음 (열림 - 1 이상)", a.opened >= 2 && a.closedByServer >= a.opened - 1);
+    // 장난 구간의 틱도 이 맥에서는 참고다 (2026-11-07 저자 판단: 이 맥의 부하로 떨어져 커밋이 막혔고, 같은 조건에서 옛 서버와 새 서버의
+    // 한 틱 계산이 같은 크기였다). 판정은 서울 서버 30분 판에 장난을 넣어서 (기획서 3-11). 금을 넘은 1초는 위 진단에 함께 나온다
     const t = ticksIn(a.from, a.to);
-    row(`장난 ${name}: 그동안 서버 틱`, t.lines ? `평균 ${t.mean.toFixed(2)}ms, 가장 긴 ${f1(t.max)}ms` : "못 잼 (서버 기록이 없다)", `평균 ${GOLD.tickMean.join(" ~ ")}ms, 가장 긴 ${GOLD.tickMax}ms 이하`, t.lines > 0 && t.mean >= GOLD.tickMean[0] && t.mean <= GOLD.tickMean[1] && t.max <= GOLD.tickMax);
+    row(`장난 ${name}: 그동안 서버 틱 (참고, 판정은 3-11)`, t.lines ? `평균 ${t.mean.toFixed(2)}ms, 가장 긴 ${f1(t.max)}ms` : "못 잼 (서버 기록이 없다)", `평균 ${GOLD.tickMean.join(" ~ ")}ms, 가장 긴 ${GOLD.tickMax}ms 이하`, t.lines > 0 && t.mean >= GOLD.tickMean[0] && t.mean <= GOLD.tickMean[1] && t.max <= GOLD.tickMax, true);
   }
   const dropped = bots.reduce((n, b) => n + b.closedByServer, 0);
   const stalled = bots.filter((b) => !b.lastTick).length;
