@@ -123,7 +123,8 @@ parentPort.on("message", (m) => {
       if (t - last > 25) {
         st.lastStallEnd = t;
         st.stallCount = (st.stallCount ?? 0) + 1;
-        if (st.stalls.length < 50) st.stalls.push([+((t - st.start) / 1000).toFixed(2), +(t - last).toFixed(1)]);
+        // 셋째 칸은 그 기계의 벽시계 (멈춤이 그 기계의 매 분 정각에 몰리는지 가른다, docs/하네스.md 49.10)
+        if (st.stalls.length < 50) st.stalls.push([+((t - st.start) / 1000).toFixed(2), +(t - last).toFixed(1), Date.now()]);
       }
       last = t;
       const due = Math.floor(((performance.now() - st.start) / 1000) * 60);

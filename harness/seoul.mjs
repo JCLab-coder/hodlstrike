@@ -108,7 +108,8 @@ try {
     }
     row("배포 뒤 실제 크롬으로 서울의 배포 빌드를 열어 방에 들어가기", `${entered}, 실패한 받기와 페이지 오류 ${bad.length}${bad.length ? ` (${bad.slice(0, 2).join(" | ")})` : ""}`, "들어감, 0", entered === "들어감" && bad.length === 0);
     const echo = (await remote.ssh("ss -ltn | grep -c ':8090 '", { quiet: true })).out.trim();
-    row("지연 시험 echo (8090) 는 그대로", Number(echo) > 0 ? "돈다" : "없다", "돈다", Number(echo) > 0);
+    const echoPage = await fetch(remote.pageUrl(8090)).then((x) => x.status).catch(() => 0);
+    row("지연 시험 echo (8090) 가 돈다 (서버에서 듣기, 바깥에서 시험 페이지)", `${Number(echo) > 0 ? "듣는다" : "없다"}, 페이지 ${echoPage}`, "듣는다, 페이지 200", Number(echo) > 0 && echoPage === 200);
   }
 
   // ---------------------------------------------------- 되살아남

@@ -158,7 +158,7 @@ function measure(bots) {
   return { errs, jump };
 }
 
-const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, error: b.error?.code }));
+const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, stalls: b.done?.stalls, error: b.error?.code }));
 
 const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
 const record = { long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
@@ -187,9 +187,12 @@ try {
     const joinedBad = bad.filter((b) => b.welcome && b.done).length;
     record.remote = { rtt, bots: diag(bad) };
     const stalled = bad.filter((b) => b.done?.stallCount > 0).length;
+    // 멈춤이 가짜 플레이어 기계의 매 분 정각(00 ~ 03초)에 몰렸는지 (그 기계도 정각에 CPU 를 뺏기는지 가른다)
+    const at = bad.flatMap((b) => (b.done?.stalls ?? []).map((q) => q[2]).filter(Boolean));
+    record.remote.stallsAtMinute = { all: at.length, top: at.filter((w) => new Date(w).getUTCSeconds() <= 3).length };
     const fixesAll = bad.map((b) => b.done?.fixes ?? Infinity);
     const simR = sum(bad, (d) => d?.simDiverged) + sum(bad, (d) => d?.serverMismatch);
-    row(`서울, 왕복 100ms 흔들림 30ms ${BAD_S}초: 입력이 25ms 넘게 멈춘 가짜 플레이어`, `${stalled}명 (중계가 정한 때보다 가장 늦게 넘긴 것 ${record.relay.up.lateMaxMs.toFixed(1)}ms)`, "0명 (멈춤 없는 판이어야 잰 것)", joinedBad === BOTS && stalled === 0);
+    row(`서울, 왕복 100ms 흔들림 30ms ${BAD_S}초: 입력이 25ms 넘게 멈춘 가짜 플레이어`, `${stalled}명 (중계가 정한 때보다 가장 늦게 넘긴 것 ${record.relay.up.lateMaxMs.toFixed(1)}ms, 멈춤 ${record.remote.stallsAtMinute.all}번 가운데 정각 00 ~ 03초에 ${record.remote.stallsAtMinute.top}번)`, "0명 (멈춤 없는 판이어야 잰 것)", joinedBad === BOTS && stalled === 0);
     row(`서울, 멈춤 없는 판: 내 몸 맞춤을 가르지 않고 (한 사람)`, `평균 ${(fixesAll.reduce((a, b) => a + b, 0) / fixesAll.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixesAll)}번 (멈춤 탓 ${sum(bad, (d) => d?.fixStall)}, 몸 닿음 탓 ${sum(bad, (d) => d?.fixContact)})`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && stalled === 0 && Math.max(...fixesAll) <= GOLD.fixBadPerMin * (BAD_S / 60));
     row(`서울: sim 어긋남`, `${simR}번`, `${GOLD.simDiverged}번`, joinedBad === BOTS && simR === GOLD.simDiverged);
     throw { remoteDone: true };

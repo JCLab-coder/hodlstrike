@@ -68,11 +68,11 @@ const b = spawnSync(process.execPath, [vite, "build", "--outDir", dist, "--empty
 if (b.status !== 0) fail(`빌드: ${b.stderr || b.stdout}`);
 
 // ---------------------------------------------------- 2. 묶기 (서버가 쓰는 것만)
-step("2. 묶기: server/src, server/package*.json, server/deploy, shared, maps, dist");
+step("2. 묶기: server/src, server/package*.json, server/echo.*, server/deploy, shared, maps, dist");
 const tgz = join(work, "hodlstrike.tgz");
 const t = spawnSync(
   "tar",
-  ["-czf", tgz, "--exclude", "node_modules", "--exclude", ".DS_Store", "-C", ROOT, "server/src", "server/package.json", "server/package-lock.json", "server/deploy", "shared", "maps", "-C", work, "dist"],
+  ["-czf", tgz, "--exclude", "node_modules", "--exclude", ".DS_Store", "-C", ROOT, "server/src", "server/package.json", "server/package-lock.json", "server/echo.js", "server/echo.html", "server/deploy", "shared", "maps", "-C", work, "dist"],
   { env: { ...process.env, COPYFILE_DISABLE: "1" }, encoding: "utf8" },
 );
 if (t.status !== 0) fail(`묶기: ${t.stderr}`);
@@ -94,7 +94,7 @@ rm -f /tmp/hodlstrike-${rel}.tgz
 cd ${APP}/releases/${rel}/server
 npm ci --omit=dev --no-audit --no-fund --loglevel=error
 sudo install -m 644 ${APP}/releases/${rel}/server/deploy/hodlstrike.service /etc/systemd/system/hodlstrike.service
-# 옛 정적 파일 서비스(8080)는 끈다 (처음 한 번. echo 8090 은 건드리지 않는다)
+# 옛 정적 파일 서비스(8080)는 끈다 (처음 한 번)
 if systemctl is-enabled --quiet hs-test.service 2>/dev/null || systemctl is-active --quiet hs-test.service 2>/dev/null; then
   sudo systemctl disable --now hs-test.service
   echo "옛 정적 파일 서비스(hs-test)를 껐다"
@@ -109,6 +109,35 @@ for i in $(seq 1 40); do
   sleep 0.5
 done
 [ "$code" = "200" ] || { echo "서버가 20초 안에 8080 에서 답하지 않았다"; sudo journalctl -u hodlstrike -n 20 --no-pager; exit 1; }
+# 지연 시험 echo (8090, 기획서 3-2): 판과 따로 ${APP}/echo 에 둔다 (게임 판을 되돌려도 echo 는 그대로).
+# 손으로 띄운 옛 echo(hs-echo) 가 돌면 건드리지 않는다. 바뀐 것이 없고 돌고 있으면 다시 켜지 않는다 (누가 재는 중일 수 있다)
+if systemctl is-active --quiet hs-echo.service 2>/dev/null; then
+  echo "손으로 띄운 echo(hs-echo)가 돈다: 건드리지 않는다"
+else
+  new=${APP}/releases/${rel}/server
+  mkdir -p ${APP}/echo
+  changed=0
+  for f in echo.js echo.html package.json package-lock.json; do cmp -s $new/$f ${APP}/echo/$f || changed=1; done
+  cmp -s $new/deploy/hodlstrike-echo.service /etc/systemd/system/hodlstrike-echo.service || changed=1
+  if [ $changed = 1 ]; then
+    cp $new/echo.js $new/echo.html $new/package.json $new/package-lock.json ${APP}/echo/
+    rm -rf ${APP}/echo/node_modules && cp -r $new/node_modules ${APP}/echo/
+    sudo install -m 644 $new/deploy/hodlstrike-echo.service /etc/systemd/system/hodlstrike-echo.service
+    sudo systemctl daemon-reload
+    sudo systemctl enable --quiet hodlstrike-echo
+    sudo systemctl restart hodlstrike-echo
+    echo "echo 를 새로 깔고 켰다"
+  elif ! systemctl is-active --quiet hodlstrike-echo; then
+    sudo systemctl start hodlstrike-echo
+    echo "echo 를 켰다"
+  fi
+  for i in $(seq 1 20); do
+    code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8090/ || true)
+    [ "$code" = "200" ] && break
+    sleep 0.5
+  done
+  [ "$code" = "200" ] || { echo "echo 가 10초 안에 8090 에서 답하지 않았다"; sudo journalctl -u hodlstrike-echo -n 20 --no-pager; exit 1; }
+fi
 # 옛 판은 ${KEEP} 개만 남긴다
 cd ${APP}/releases && ls -1t | tail -n +$((${KEEP} + 1)) | xargs -r rm -rf
 echo "판 ${rel} 이 돈다"`);
@@ -120,4 +149,6 @@ const page = await fetch(pageUrl()).then((x) => x.status).catch(() => 0);
 if (page !== 200) fail(`페이지가 200 이 아니다 (${page})`);
 const w = await welcome();
 if (!w) fail("welcome 을 받지 못했다");
-step(`끝: 페이지 200, welcome 받음 (규약 ${w.protocol}, 방 ${w.room}). 판 ${rel}`);
+const echoPage = await fetch(pageUrl(8090)).then((x) => x.status).catch(() => 0);
+if (echoPage !== 200) fail(`지연 시험 echo 페이지(8090)가 200 이 아니다 (${echoPage})`);
+step(`끝: 페이지 200, welcome 받음, echo 페이지 200 (규약 ${w.protocol}, 방 ${w.room}). 판 ${rel}`);

@@ -69,7 +69,8 @@
     "enginesync": "node enginesync.mjs",
     "mathcheck": "node mathcheck.mjs",
     "samefeel": "node samefeel.mjs",
-    "seoul": "node seoul.mjs"
+    "seoul": "node seoul.mjs",
+    "syncfar": "node syncfar.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

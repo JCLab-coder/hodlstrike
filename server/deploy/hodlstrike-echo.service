@@ -1,0 +1,21 @@
+# 서울 지연 시험의 돌려주는 서버 (기획서 3-2, server/echo.js). 8090 에서 시험 페이지와 웹소켓(/echo)을 낸다. 게임 서버와 따로 돈다.
+# 죽으면 1초 뒤 다시 켠다. server/deploy/deploy.mjs 가 /etc/systemd/system/hodlstrike-echo.service 로 깐다.
+# 배포 때 echo.js, echo.html 이 바뀌지 않았으면 다시 켜지 않는다 (누가 지연을 재는 중일 수 있다).
+[Unit]
+Description=hodlstrike latency echo server
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/hodlstrike/echo
+Environment=PORT=8090
+Environment=HOST=0.0.0.0
+ExecStart=/usr/bin/node echo.js
+Restart=always
+RestartSec=1
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
