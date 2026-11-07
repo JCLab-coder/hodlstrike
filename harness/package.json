@@ -50,7 +50,9 @@
     "latencypage": "node latencypage.mjs",
     "netbots": "node netbots.mjs",
     "rooms": "node rooms.mjs",
-    "lobby": "node lobby.mjs"
+    "lobby": "node lobby.mjs",
+    "chat": "node chat.mjs",
+    "chatlive": "node chatlive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -6,6 +6,7 @@
 //                                             들어간다. team 은 바라는 팀 (없으면 사람이 적은 쪽). spawn 은 시험이 시작 자리를 고를 때만.
 //                                             resume 은 지난 welcome 의 token: 끊겼다 다시 붙으면 그 자리로 돌아간다 (3-3)
 //   { t: "team", team }                       팀 바꾸기. 그 팀의 시작 자리에서 새로 시작한다 (새 welcome)
+//   { t: "chat", text, team }                 채팅 한 줄 (3-5). team 이 참이면 같은 팀에게만. 틱을 기다리지 않고 바로 보낸다
 //   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
 //   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)
 // 서버 → 클라이언트
@@ -17,11 +18,12 @@
 //                                             digest 는 돈 뒤의 상태와 그 틱의 일의 지문 (shared/sim/digest.js),
 //                                             others 는 같은 방 다른 사람의 자리 [{ id, x, y, z, yaw, pitch, crouch, dead }] (3-4. 이어 그리기는 3-6)
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
-//   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol
+//   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
+//   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 3; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others)
+export const PROTOCOL = 4; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)
@@ -35,6 +37,19 @@ export const ROOM_MAX = 10; // 끊겨서 비워 둔 자리 포함
 export const ROOM_EMPTY_SECONDS = 60; // 사람이 없는 방을 지우기까지 (서버 게임 시계)
 export const NAME_MAX = 12; // 닉네임 글자 수 (유니코드 코드 포인트)
 export const ROOM_NAME = /^[a-z2-9]{6,12}$/; // 방 이름 (서버가 짓는다, 방 링크 /r/<방 이름>)
+
+// 채팅 (기획서 3-5)
+export const CHAT_MAX = 120; // 한 줄 글자 수 (코드 포인트)
+export const CHAT_PER_SECOND = 3; // 1초(서버 게임 시계)에 이보다 많이 보내면 거절
+
+// 채팅 한 줄: 앞뒤 빈칸을 떼고 1 ~ CHAT_MAX 자, 제어 문자와 줄바꿈 없음. 쓸 수 없으면 null. HTML 은 막지 않는다 (화면은 글자로만 넣는다)
+export function validChat(text) {
+  if (typeof text !== "string") return null;
+  const s = text.trim();
+  const n = [...s].length;
+  if (n < 1 || n > CHAT_MAX || /\p{Cc}|\p{Zl}|\p{Zp}/u.test(s)) return null;
+  return s;
+}
 
 // 닉네임: 앞뒤 빈칸을 떼고 1 ~ NAME_MAX 자, 제어 문자와 줄바꿈 없음. 쓸 수 없으면 null.
 // HTML 은 막지 않는다: 화면은 글자로만 넣는다 (textContent). 거르는 것은 화면 쪽이 아니라 이름의 길이와 보이지 않는 글자다

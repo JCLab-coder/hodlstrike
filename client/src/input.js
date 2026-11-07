@@ -40,11 +40,22 @@ export function createInputState(startYaw) {
     yaw: startYaw,
     pitch: 0,
     locked: false,
+    typing: false, // 채팅을 치는 중 (net/chat.js). 그동안 키, 단추, 휠은 게임으로 가지 않는다 (기획서 3-5)
   };
+}
+
+// 채팅 칸을 열고 닫는다. 열 때 누르고 있던 것을 모두 뗀다 (W 를 누른 채 채팅을 열면 계속 걸어가지 않게)
+export function inputTyping(state, on) {
+  state.typing = on;
+  if (on) {
+    for (const name of Object.values(KEYS)) state[name] = false;
+    state.fire = false;
+  }
 }
 
 // 키 하나를 누르거나 뗐다. 받은 키면 true (브라우저 기본 동작을 막는다)
 export function inputKey(state, code, down) {
+  if (state.typing) return false; // 채팅 칸이 받는다
   // G: 수류탄을 들고 있으면 다음 수류탄 (폭발, 섬광, 연막)
   if (down && state.locked && code === "KeyG") {
     state.cycleGrenadeQueued = true;
@@ -71,6 +82,7 @@ export function inputMouseMove(state, dx, dy) {
 
 // 마우스 단추를 누르거나 뗐다 (0 왼쪽, 2 오른쪽). 왼쪽을 누르고 있는 동안 쏜다. 잠그는 클릭은 잠기기 전이라 쏘지 않는다.
 export function inputButton(state, button, down) {
+  if (down && state.typing) return;
   if (down) {
     if (state.locked && button === 0) {
       state.fire = true;
@@ -83,7 +95,7 @@ export function inputButton(state, button, down) {
 
 // 휠: 아래로 굴리면 다음 무기, 위로 굴리면 앞 무기. 받았으면 true
 export function inputWheel(state, deltaY) {
-  if (!state.locked || deltaY === 0) return false;
+  if (!state.locked || state.typing || deltaY === 0) return false;
   state.wheelQueued += Math.sign(deltaY);
   return true;
 }

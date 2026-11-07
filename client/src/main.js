@@ -204,6 +204,7 @@ const input = createInput(canvas, player.yaw, (locked) => {
 netPanel.hidden = BLOCK_MAP;
 let lastOthers = []; // 서버가 마지막으로 보내 준 같은 방 다른 사람의 자리
 const online = createOnline({
+  input,
   onWelcome(msg) {
     if (msg.resumed) return;
     const fresh = createGame(plan, msg.seed, msg.spawn, game.boxes);

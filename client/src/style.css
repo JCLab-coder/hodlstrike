@@ -415,3 +415,78 @@ body {
 #net-msg:empty {
   display: none;
 }
+
+/* 채팅 (기획서 3-5): 왼쪽 위. 놀 때도 보인다. 오래된 줄은 옅어지고, 채팅을 치는 동안은 모두 진하게 */
+#chat {
+  z-index: 3;
+  position: fixed;
+  left: 16px;
+  top: 16px;
+  width: min(460px, calc(100vw - 32px));
+  color: #eee;
+  font-size: 0.95rem;
+  text-shadow: 0 1px 2px #000;
+  pointer-events: none;
+}
+
+#chat[hidden],
+#chat [hidden] {
+  display: none;
+}
+
+/* 밝은 모래빛 담 앞에서도 읽히게 줄마다 옅은 어두운 바탕 (2026-11-07 사진에서 연한 팀 색 이름이 묻혔다) */
+#chat-log > div {
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 2px;
+  padding: 1px 6px;
+  background: rgba(0, 0, 0, 0.45);
+  overflow-wrap: anywhere;
+  transition: opacity 1s;
+}
+
+#chat-log > div.old {
+  opacity: 0.35;
+}
+
+#chat.open #chat-log > div {
+  opacity: 1;
+}
+
+#chat-log .name.wolf {
+  color: #9fc3e6;
+}
+
+#chat-log .name.tiger {
+  color: #e6a99f;
+}
+
+#chat-log .scope {
+  color: #f2c94c;
+}
+
+#chat-log > div.system {
+  color: #bbb;
+}
+
+#chat-entry {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 6px;
+  padding: 4px 6px;
+  background: rgba(0, 0, 0, 0.6);
+  pointer-events: auto;
+}
+
+#chat-scope {
+  color: #f2c94c;
+  white-space: nowrap;
+}
+
+#chat-input {
+  flex: 1;
+  padding: 4px;
+  font: inherit;
+  color: #111;
+}

@@ -33,6 +33,8 @@ const JOBS = [
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
   ["방 10분 (40명 방 8개 섞임, 꽉 찬 방, 빈 방, 닉네임)", "node", ["rooms.mjs", "--long"]],
   ["로비와 방 (배포 빌드, 실제 크롬 여러 창)", "node", ["lobby.mjs"], ".", "live"],
+  ["채팅 (가짜 플레이어 10명, 1,000줄)", "node", ["chat.mjs"]],
+  ["채팅 (배포 빌드, 실제 크롬 두 창, 키가 새지 않음)", "node", ["chatlive.mjs"], ".", "live"],
   ["지연 시험 페이지 (넣은 지연과 끊김을 읽는가)", "node", ["latencypage.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],

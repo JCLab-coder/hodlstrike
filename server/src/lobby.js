@@ -6,11 +6,12 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validName, wireInput } from "../../shared/net/protocol.js";
+import { CHAT_PER_SECOND, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
 const EMPTY_TICKS = ticks(ROOM_EMPTY_SECONDS);
+const CHAT_WINDOW = ticks(1); // 채팅 빠르기를 세는 창 (서버 게임 시계)
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i, l, o, 0, 1)를 뺀 31자. 6자면 8억 가지
 
 export function createLobby({ plan, map, seed = 1 }) {
@@ -64,6 +65,7 @@ export function receive(lobby, conn, text) {
     conn.send(welcome(room, seat, false));
     return "ok";
   }
+  if (msg.t === "chat") return chat(lobby, conn, msg);
   if (msg.t === "bye") {
     disconnect(lobby, conn, { drop: true });
     return "ok";
@@ -114,6 +116,21 @@ function hello(lobby, conn, msg) {
   Object.assign(conn, { seat, room });
   conn.send(welcome(room, seat, false));
   conn.send(roster(room));
+  return "ok";
+}
+
+// 채팅 (기획서 3-5): 틱을 기다리지 않고 받는 대로 방 사람에게 보낸다 (팀 채팅은 보낸 사람과 같은 팀에게만, 보낸 사람 자신도 받는다).
+// 끊겨 비워 둔 자리에는 보내지 않는다. 1초(게임 시계)에 CHAT_PER_SECOND 줄을 넘으면 그 줄은 거절한다
+function chat(lobby, conn, msg) {
+  const { seat, room } = conn;
+  const text = validChat(msg.text);
+  if (!text) return refuse(conn, "chattext", "채팅은 1 ~ 120자");
+  seat.chatTicks = (seat.chatTicks ?? []).filter((t) => lobby.tick - t < CHAT_WINDOW);
+  if (seat.chatTicks.length >= CHAT_PER_SECOND) return refuse(conn, "chatfast", "채팅을 너무 빨리 보냈다");
+  seat.chatTicks.push(lobby.tick);
+  const scope = msg.team === true ? "team" : "all";
+  const line = { t: "chat", from: seat.id, name: seat.name, team: seat.team, scope, text };
+  for (const s of room.seats.values()) if (s.conn && (scope === "all" || s.team === seat.team)) s.conn.send(line);
   return "ok";
 }
 

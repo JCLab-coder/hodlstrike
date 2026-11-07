@@ -41,6 +41,10 @@
         <span id="reloading" hidden>재장전 중</span>
       </div>
     </div>
+    <div id="chat" hidden>
+      <div id="chat-log"></div>
+      <div id="chat-entry" hidden><span id="chat-scope">전체</span><input id="chat-input" maxlength="120" autocomplete="off" spellcheck="false" /></div>
+    </div>
     <div id="net">
       <div id="lobby">
         <label for="nick">닉네임</label>
@@ -54,7 +58,7 @@
         <div class="link"><input id="room-link" readonly /><button id="copy-link">링크 복사</button></div>
         <div class="teams"><button id="team-wolf" data-team="wolf">청랑</button><button id="team-tiger" data-team="tiger">적호</button></div>
         <ul id="roster"></ul>
-        <p class="hint">화면을 클릭하면 들어갑니다</p>
+        <p class="hint">화면을 클릭하면 들어갑니다. Enter 는 전체 채팅, T 는 팀 채팅</p>
       </div>
       <p id="net-msg"></p>
     </div>
