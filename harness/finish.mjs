@@ -55,6 +55,8 @@ const JOBS = [
   ["HTTPS 와 도메인 (https://hodlstrike.com, 넘기기, 인증서와 갱신, 두 창)", "node", ["https.mjs"], ".", "live"],
   ["같은 와이파이 판 (이 맥의 와이파이 주소, 크롬과 가짜 플레이어 10분)", "node", ["lanplay.mjs"], ".", "live"],
   ["프레임 기록 읽기가 맞는가 (개발자 도구 갈래의 기록과 rAF)", "node", ["frametrace.mjs", "--self-check"], ".", "live"],
+  ["비밀값 모양이 잡히는가 (가짜 값과 비슷한 것)", "node", ["secretscan.mjs", "--self-test"]],
+  ["AWS 권한과 비용 알림 (거절 둘, 서울 Lightsail, 예산 네 줄)", "node", ["awsperm.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],
