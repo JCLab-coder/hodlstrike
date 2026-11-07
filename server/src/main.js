@@ -68,7 +68,15 @@ wss.on("listening", () => console.log(JSON.stringify({ listening: wss.address().
 const clock = createClock();
 // work: 가장 오래 걸린 틱 계산과 그 틱에 일어난 일의 수(workEvents), late: 깨기로 한 때보다 가장 늦게 깬 정도.
 // 틱 사이가 벌어지면 서버 코드가 오래 걸렸는지(work, 그것도 일이 있었던 틱인지), 프로세스가 늦게 깼는지(late), GC 인지 가른다
-const gaps = { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0 };
+// cause: 그 1초의 가장 긴 틱 사이 바로 그것의 까닭. 바로 앞 틱의 계산 시간과 일 수, 이 틱을 돌린 깸의 늦음.
+// (1초 줄의 가장 큰 값끼리 견주면 늦은 틱의 계산은 앞 줄에, 그 때문에 벌어진 틱 사이는 다음 줄에 나뉘어 가르지 못한다. 2026-11-07)
+const gaps = { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null };
+let prevWork = 0;
+let prevWorkEvents = 0;
+let wakeLate = 0;
+// 하네스만 끼워 넣는 시험 길 (harness/slowtick.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다). --stats 없이는 읽지 않는다
+const harnessHook = STATS ? globalThis[Symbol.for("hodlstrike.harness.afterRoomTick")] : undefined;
+if (harnessHook) console.error("경고: 하네스의 틱 늦추기 길이 켜져 있다 (harness/slowtick.mjs). 시험에서만 쓴다");
 let lastTickAt = null;
 function onTick() {
   const t = performance.now();
@@ -76,18 +84,22 @@ function onTick() {
     const gap = t - lastTickAt;
     gaps.n += 1;
     gaps.sum += gap;
-    gaps.max = Math.max(gaps.max, gap);
+    if (gap > gaps.max) Object.assign(gaps, { max: gap, cause: { prevWork, prevWorkEvents, late: wakeLate } });
   }
   lastTickAt = t;
   const events = stepRoom(room);
+  harnessHook?.(events);
   const work = performance.now() - t;
   if (work > gaps.work) Object.assign(gaps, { work, workEvents: events });
+  prevWork = work;
+  prevWorkEvents = events;
 }
 let timer = null;
 let wakeAt = null;
 function loop() {
   const now = performance.now();
-  if (wakeAt !== null) gaps.late = Math.max(gaps.late, now - wakeAt);
+  wakeLate = wakeAt === null ? 0 : now - wakeAt;
+  gaps.late = Math.max(gaps.late, wakeLate);
   const alpha = advanceClock(clock, now, onTick);
   const wait = Math.max(1, Math.floor((1 - alpha) * TICK_SECONDS * 1000));
   wakeAt = performance.now() + wait;
@@ -113,8 +125,8 @@ const statsTimer = STATS
       const cpu = process.cpuUsage(cpuLast);
       cpuLast = process.cpuUsage();
       const connected = [...room.seats.values()].filter((s) => s.conn).length;
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats: room.seats.size, connected, closed, gc: { ...gcs } });
-      Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0 });
+      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats: room.seats.size, connected, closed, gc: { ...gcs } });
+      Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null });
       Object.assign(gcs, { n: 0, sum: 0, max: 0 });
     }, 1000)
   : null;

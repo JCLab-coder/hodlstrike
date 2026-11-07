@@ -29,6 +29,9 @@ const LONG = process.argv.includes("--long");
 // --pause-server-ms N: 가짜 플레이어가 들어온 뒤 서버 프로세스를 N ms 멈췄다(SIGSTOP) 잇는다(SIGCONT). 틱이 밀렸을 때의 진단이
 // '서버 계산 탓' 이 아니라 '프로세스가 늦게 깸' 으로 가르는지 보는 일부러 틀린 판
 const PAUSE_MS = process.argv.includes("--pause-server-ms") ? Number(process.argv[process.argv.indexOf("--pause-server-ms") + 1]) : 0;
+// --slow-tick-ms N: 하네스만 끼워 넣는 길(harness/slowtick.mjs)로 서버의 틱 계산을 5초에 한 번 N ms 늦춘다 (일이 있었던 틱만).
+// 진단이 '서버 계산 탓 의심' 을 붙이는지 보는 일부러 틀린 판
+const SLOW_MS = process.argv.includes("--slow-tick-ms") ? Number(process.argv[process.argv.indexOf("--slow-tick-ms") + 1]) : 0;
 const CFG = LONG
   ? { totalS: 600, cuts: 100, abuseS: 60, abuseTogether: false, churn: 100 }
   : { totalS: 0, cuts: 10, abuseS: 10, abuseTogether: true, churn: 100 };
@@ -54,18 +57,22 @@ const phase = async (name, fn) => {
 };
 const phaseAt = (t) => phases.filter((p) => p.from <= t && (p.to ?? Infinity) >= t - 1000).map((p) => p.name).join(", ") || "쉼";
 
-// 틱 사이가 금을 넘은 1초마다 진단: 그 1초의 가장 긴 틱 사이, 가장 늦게 깬 정도, 가장 오래 걸린 틱 계산과 그 틱의 일 수, GC,
-// 서버 CPU 시간, 이 맥의 부하. 셋 가운데 가장 큰 몫으로 가른다. 서버 계산이 가장 크고 그 틱에 일이 있었을 때만 '서버 계산 탓 의심'
+// 틱 사이가 금을 넘은 1초마다 진단: 그 가장 긴 틱 사이 바로 그것의 까닭(서버 기록의 cause: 바로 앞 틱의 계산 시간과 일 수,
+// 이 틱을 돌린 깸의 늦음)과 그 1초의 GC 가장 긴 것, 서버 CPU 시간, 이 맥의 부하. 셋(늦게 깸, 계산, GC) 가운데 가장 큰 몫으로 가른다.
+// 서버 계산이 가장 크고 그 틱에 일이 있었을 때만 '서버 계산 탓 의심'. 셋 모두 벌어진 몫(틱 사이 - 16.7ms)의 절반에 못 미치면 '가를 수 없음'.
 function diagnose(s) {
-  const late = s.late ?? NaN;
-  const work = s.work ?? NaN;
+  const late = s.cause?.late ?? NaN;
+  const work = s.cause?.prevWork ?? NaN;
+  const events = s.cause?.prevWorkEvents;
   const gc = s.gc?.max ?? 0;
+  const extra = s.max - 1000 / 60;
   let why;
-  if (s.late == null) why = "가를 수 없음 (서버 기록에 늦게 깸과 계산 시간이 없다)";
-  else if (work >= late && work >= gc) why = s.workEvents > 0 ? "서버 계산 탓 의심 (일이 있는 틱이 오래 걸림)" : "계산 중에 멈춤 (일이 없는 틱. 서버 코드로 보기 어렵다)";
+  if (!s.cause) why = "가를 수 없음 (서버 기록에 틱 사이의 까닭이 없다)";
+  else if (Math.max(late, work, gc) < extra / 2) why = "가를 수 없음 (늦게 깸, 계산, GC 모두 작다)";
+  else if (work >= late && work >= gc) why = events > 0 ? "서버 계산 탓 의심 (일이 있는 틱이 오래 걸림)" : "계산 중에 멈춤 (일이 없는 틱. 서버 코드로 보기 어렵다)";
   else if (gc >= late) why = "GC";
   else why = "프로세스가 늦게 깸 (서버 계산 아님)";
-  return { at: s.at, phase: phaseAt(s.at), gapMs: s.max, lateMs: late, workMs: work, workEvents: s.workEvents, gcMaxMs: gc, cpuMs: s.cpuMs, load1: s.load1, why };
+  return { at: s.at, phase: phaseAt(s.at), gapMs: s.max, lateMs: late, workMs: work, workEvents: events, gcMaxMs: gc, cpuMs: s.cpuMs, load1: s.load1, why };
 }
 const f1 = (v) => (v == null || Number.isNaN(v) ? "-" : v.toFixed(1));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -75,8 +82,8 @@ const T0 = performance.now();
 
 // ------------------------------------------------------------ 서버
 
-const server = spawn(process.execPath, ["--expose-gc", join(ROOT, "server", "src", "main.js"), "--stats", STATS], {
-  env: { ...process.env, PORT: "0", HOST: "127.0.0.1" },
+const server = spawn(process.execPath, ["--expose-gc", ...(SLOW_MS ? ["--import", pathToFileURL(join(ROOT, "harness", "slowtick.mjs")).href] : []), join(ROOT, "server", "src", "main.js"), "--stats", STATS], {
+  env: { ...process.env, PORT: "0", HOST: "127.0.0.1", ...(SLOW_MS ? { HODL_SLOW_TICK_MS: String(SLOW_MS) } : {}) },
   stdio: ["ignore", "pipe", "pipe"],
 });
 let serverErr = "";
@@ -456,6 +463,7 @@ if (serverErr.trim()) console.log(`서버 오류 출력:\n${serverErr.trim().spl
 record.rows = rows;
 record.phases = phases;
 record.pauseMs = PAUSE_MS;
+record.slowTickMs = SLOW_MS;
 writeFileSync(join(out, "결과.json"), JSON.stringify(record, null, 2));
 console.log(`기록: ${relative(ROOT, out)}/`);
 // 참고 줄은 종료 코드에 넣지 않는다
