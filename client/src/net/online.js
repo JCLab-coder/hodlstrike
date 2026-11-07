@@ -32,7 +32,9 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
   const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], hits: [], latest: [] };
   const q = new URLSearchParams(location.search);
-  const testSeat = { ...(q.get("spawn") ? { spawn: q.get("spawn") } : {}), ...(q.get("team") ? { team: q.get("team") } : {}) };
+  // 주소의 ?spawn= 은 그대로 싣지만 서버는 하네스가 띄울 때만 받는다 (harness/testseat.mjs, 시작 자리는 서버가 정한다).
+  // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
+  const testSeat = q.get("spawn") ? { spawn: q.get("spawn") } : {};
   let hurtCount = 0;
   let hitCount = 0;
   const chat = createChat({ input, active: () => st.welcomed, send: (text, team) => st.conn?.send({ t: "chat", text, team }) });
@@ -73,7 +75,6 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     st.conn = createConnection({
       url,
       // tick: 화면의 지금 게임 틱 (서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다)
-      // 주소의 ?spawn=자리&team=팀 은 시험용으로 실어 보낸다 (서버는 시작 자리를 시험용으로 받는다, harness/bloodlive.mjs)
       hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...testSeat, ...(st.room ? { room: st.room } : where) }),
       onMessage: (msg) => handle(msg),
       onStatus: (s, ms) => {

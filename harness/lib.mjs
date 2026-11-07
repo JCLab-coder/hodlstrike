@@ -5,11 +5,13 @@ import { get as httpGet } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
 export const ROOT = fileURLToPath(new URL("..", import.meta.url));
 export const CLIENT = join(ROOT, "client");
+// 서버를 띄울 때 넣는 인자: 하네스의 시험 자리 길 (들어갈 때 보낸 시작 자리를 받는다, testseat.mjs). 배포 서버에는 없다
+export const TEST_SEAT = ["--import", pathToFileURL(join(ROOT, "harness", "testseat.mjs")).href];
 export const VITE = join(CLIENT, "node_modules", "vite", "bin", "vite.js");
 export const VIEWPORT = { width: 1280, height: 720 };
 // 검사가 쓰는 평면도. 2-2-7 에서 첫 블록(시험장)에서 볕골로 옮겼다 (기획서 2-2-7, docs/하네스.md 41장)

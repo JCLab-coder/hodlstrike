@@ -95,6 +95,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
       let contact = false;
       const near = new Map((snap.near ?? []).map(([at, list]) => [at, list]));
       const external = []; // 다른 사람에게 맞아 확인된 판에서 일어난 일 (playerHit, playerDown). 화면이 소리로 낸다
+      const attacks = []; // 확인된 판(서버와 같은 차례)이 낸 공격 [입력 번호(들고 간 틱은 null), 일] (서버의 judged 와 같은 번호, 하네스가 판정을 견준다)
       let d = null;
       applied.forEach((seq, k) => {
         let input;
@@ -127,7 +128,9 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
         // 서버가 이 틱에 내 몸을 막는 데 쓴 다른 사람의 몸 (없으면 빈 것)
         confirmed.bodies = near.get(k) ?? [];
         if (confirmed.bodies.length) contact = true;
-        d = tickDigest(confirmed, stepGame(confirmed, input));
+        const evs = stepGame(confirmed, input);
+        for (const ev of evs) if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab") attacks.push([seq ?? null, ev]);
+        d = tickDigest(confirmed, evs);
         if (pend && pend.digest !== d) dirty = true;
         // 이 틱을 돈 뒤 다른 사람에게 맞은 것 (서버의 방과 같은 자리, 기획서 3-7). 내 판은 그것을 몰랐으니 다시 세운다
         for (const [at, part, raw, pen, fx, fy, fz] of snap.hurts ?? []) {
@@ -146,7 +149,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
       if (!smooth || predicted.health.dead || Math.hypot(...offset) > SMOOTH_SNAP) offset.fill(0);
       const corrected = Math.hypot(...delta) > MOVED_M;
       if (corrected) (stats.corrections += 1), held && (stats.heldFixes += 1), cause === "contact" && (stats.contactFixes += 1);
-      return { corrected, cause, delta, truth, external };
+      return { corrected, cause, delta, truth, external, attacks };
     },
   };
 }

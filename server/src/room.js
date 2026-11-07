@@ -49,7 +49,8 @@ function pickSpawn(room, team, seatId, want) {
 
 // 자리 하나를 그 팀의 시작 자리에 새 판으로 (들어올 때, 팀을 바꿀 때)
 // tick: 판을 시작할 게임 틱 (클라이언트 화면의 틱을 되돌리지 않게. 팀을 바꾸면 지금 판의 틱을 잇는다)
-function startGame(room, seat, wantSpawn, tick = seat.game?.tick ?? 0) {
+// wantSpawn 이 없으면 들어올 때 받은 시험 자리(harness/testseat.mjs 가 켜졌을 때만 있다)를 지킨다 (팀을 바꿔도)
+function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tick ?? 0) {
   seat.spawn = pickSpawn(room, seat.team, seat.id, wantSpawn);
   seat.game = createGame(room.plan, seat.seed, seat.spawn, room.boxes);
   seat.game.tick = tick;
@@ -67,6 +68,7 @@ function startGame(room, seat, wantSpawn, tick = seat.game?.tick ?? 0) {
 
 export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0 }) {
   const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null, buffering: true, applied: [], life: 0, hurts: [], judged: [], near: [] };
+  seat.testSpawn = spawn ?? undefined;
   room.seats.set(id, seat);
   startGame(room, seat, spawn, tick);
   room.emptySince = null;

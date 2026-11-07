@@ -39,6 +39,9 @@ export function disconnect(lobby, conn, { drop = false } = {}) {
   else seat.goneTick = room.tick;
 }
 
+// 하네스의 시험 자리 길이 켜졌는가 (harness/testseat.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다)
+export const testSeats = () => globalThis[Symbol.for("hodlstrike.harness.testSeats")] === true;
+
 function dropSeat(lobby, room, seat) {
   removeSeat(room, seat);
   lobby.byToken.delete(seat.token);
@@ -113,7 +116,9 @@ function hello(lobby, conn, msg) {
   if (!team) return refuse(conn, "full", "방이 꽉 찼다");
   const id = lobby.nextId++;
   const tick = Number.isInteger(msg.tick) && msg.tick >= 0 && msg.tick < 1e9 ? msg.tick : 0;
-  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn: typeof msg.spawn === "string" ? msg.spawn : null, tick });
+  // 시작 자리는 서버가 정한다. 들어갈 때 보낸 spawn 은 하네스가 서버를 띄울 때만 끼워 넣는 길(harness/testseat.mjs)에서만 받는다
+  const spawn = testSeats() && typeof msg.spawn === "string" ? msg.spawn : null;
+  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick });
   lobby.byToken.set(seat.token, { seat, room });
   Object.assign(conn, { seat, room });
   conn.send(welcome(room, seat, false));

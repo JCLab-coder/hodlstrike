@@ -11,13 +11,17 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, makeVideo, sheet } from "./playlive.mjs";
+import { startRelayWorker } from "./relayworker.mjs";
 
 const args = process.argv.slice(2);
 const LABEL = args.includes("--label") ? args[args.indexOf("--label") + 1] : "지금";
+// --delay N: 두 창 모두 중계(저만의 워커 스레드)를 거쳐 왕복 N ms 늦게 (기획서 3-8). --root: 다른 작업 사본의 client 와 server 로
+const DELAY = args.includes("--delay") ? Number(args[args.indexOf("--delay") + 1]) : 0;
+const SRC = resolve(args.includes("--root") ? args[args.indexOf("--root") + 1] : ROOT);
 const SENS = 0.0022;
 
 const out = makeOutDir("synclive");
@@ -26,8 +30,8 @@ const row = (name, value, gold, ok) => rows.push({ name, value: String(value), g
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const dist = mkdtempSync(join(tmpdir(), "hodlstrike-synclive-"));
-await build(CLIENT, dist);
-const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), dist);
+const server = spawn(process.execPath, [join(SRC, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
 onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
 const port = await new Promise((res, rej) => {
   let buf = "";
@@ -38,7 +42,13 @@ const port = await new Promise((res, rej) => {
   });
   server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
 });
-const BASE = `http://127.0.0.1:${port}`;
+let BASE = `http://127.0.0.1:${port}`;
+let relay = null;
+if (DELAY) {
+  relay = await startRelayWorker({ host: "127.0.0.1", port });
+  relay.set({ delay: DELAY / 2, jitter: 0 });
+  BASE = `http://127.0.0.1:${relay.port}`;
+}
 
 const browser = await launchLive();
 const errors = [];
@@ -173,6 +183,7 @@ try {
   row("돌리기", `멈춤: ${e.message.split("\n")[0]}`, "끝까지", false);
 } finally {
   await browser.close();
+  await relay?.close();
   if (server.exitCode == null) server.kill("SIGTERM");
 }
 row("페이지 오류", `${errors.length}${errors.length ? ` (${errors.slice(0, 2).join(" | ")})` : ""}`, "0", errors.length === 0);

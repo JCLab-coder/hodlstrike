@@ -1,8 +1,9 @@
 // 다른 사람을 맞힌 피를 화면에서 잰다 (docs/화풍.md 2.6, 기획서 3-7, docs/하네스.md 49.8). 금은 화풍의 '피 기준표' 에서 읽는다.
 // 배포 빌드 두 창: 게임 서버가 배포 빌드를 --static 으로 내주고, 실제 크롬(화면 없는 크롬, 그래픽 카드로 그린다)의 두 창이 같은 방에
-// 들어간다. A 는 attack_2 (50, 6), B 는 attack_3 (50, 10) 에서 둘 다 북쪽을 본다 (주소의 ?spawn=, ?team= 은 시험용). B 가 Shift 로
+// 들어간다. A 는 attack_2 (50, 6), B 는 attack_3 (50, 10) 에서 둘 다 북쪽을 본다 (주소의 ?spawn= 은 하네스가 서버를 띄울 때 켜는
+// 시험 자리 길(testseat.mjs)에서만 받는다). B 가 Shift 로
 // 걸어가 거리를 벌리고(가까이 4m, 중간 10m, 멀리 15m), A 는 B 의 몸통 가운데를 겨누고 참매를 한 발씩 쏜다 (크롬 안으로 넣는 마우스).
-// B 의 군복은 적호와 청랑 둘 (B 창을 팀마다 새로 연다). 칸(거리, 군복)마다 세 번 맞힌 뒤 B 를 쓰러뜨려 시작 자리로 돌려보낸다.
+// B 의 군복은 적호와 청랑 둘 (B 창을 팀마다 새로 열고, 필요하면 팀 버튼을 누른다. 시작 자리는 시험 자리 길로 지킨다). 칸(거리, 군복)마다 세 번 맞힌 뒤 B 를 쓰러뜨려 시작 자리로 돌려보낸다.
 // A 의 화면을 장마다 받아, 맞힘마다 피를 그리기 시작한 때(data-hit-shown, 맞힌 거리도)의 바로 전 장을 바탕으로 두고
 // 조준점 둘레 그 거리의 0.8m 안 픽셀을 CIE Lab 으로 견준다: 바탕보다 ΔE 6 넘게 바뀌고 피의 색(색상각 0~50도, 맑기 25 넘게)이면 피.
 //  1) 그린 뒤 0.1초 안의 장 가운데 가장 큰 피 넓이 / 그 거리의 머리 앞면 넓이 >= blood_head_share
@@ -18,7 +19,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 
-import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, VIEWPORT, TEST_SEAT } from "./lib.mjs";
 import { build, makeVideo, sheet } from "./playlive.mjs";
 
 const args = process.argv.slice(2);
@@ -74,7 +75,7 @@ function trace() {
 
 const dist = mkdtempSync(join(tmpdir(), "hodlstrike-bloodlive-"));
 await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), dist);
-const server = spawn(process.execPath, [join(SRC, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, [...TEST_SEAT, join(SRC, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
 onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
 const port = await new Promise((res, rej) => {
   let buf = "";
@@ -240,7 +241,8 @@ const fire = async (page) => {
 
 const record = { label: LABEL, root: SRC, gold: T, cells: [] };
 try {
-  const A = await open(`${BASE}/?spawn=attack_2&team=tiger`, trace);
+  // 시작 자리는 하네스의 시험 자리 길(testseat.mjs)로만 고른다. 팀은 방 안의 팀 버튼으로 (주소로 고르지 않는다)
+  const A = await open(`${BASE}/?spawn=attack_2`, trace);
   record.gpu = await liveGpu(A);
   await enter(A, "가람", "#make-room");
   const link = await A.inputValue("#room-link");
@@ -250,8 +252,12 @@ try {
   let pitch = 0;
   const hp = (page) => page.evaluate(() => Number(document.querySelector("#hp").textContent));
   for (const team of ["tiger", "wolf"]) {
-    const B = await open(`${link}?spawn=attack_3&team=${team}`);
+    const B = await open(`${link}?spawn=attack_3`);
     await enter(B, team === "tiger" ? "벼리" : "누리", "#join-room");
+    if ((await B.evaluate(() => document.body.dataset.team)) !== team) {
+      await B.click(`#team-${team}`);
+      await B.waitForFunction((t) => document.body.dataset.team === t, team, { timeout: 5000 });
+    }
     if ((await B.evaluate(() => document.body.dataset.spawn)) !== "attack_3") throw new Error("B 의 시작 자리가 attack_3 이 아니다");
     await B.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
     await wait(800);
@@ -334,20 +340,34 @@ try {
     const band = BANDS.find((b) => b.name === cell.band);
     const mine = hits.filter((h) => h.t >= cell.from && h.t <= cell.to && h.dist >= band.lo && h.dist <= band.hi);
     const cellRows = [];
+    const skipped = [];
     const pics = [];
     const labels = [];
     for (const h of mine) {
       const side = Math.max(32, Math.round(((2 * 0.8 * FOCAL) / h.dist) / 2) * 2);
       const drawMs = h.t + off;
       const k = cast.shots.indexOf(frameAt(drawMs));
-      const base = labCrop(cast.shots[Math.max(0, k - 1)].file, side);
+      // 바탕: 그리기 시작 60ms 전의 장 (바로 전 장은 화면 전송과 페이지 시계를 맞춘 것이 한 장쯤 어긋나면 이미 피가 든 장이라,
+      // 청랑 가까이에서 바탕에 피가 들어 색 차이가 작게 세어졌다, 2026-11-07. B 는 서 있고 움찔은 그린 뒤에 시작한다)
+      const baseShot = [...cast.shots].reverse().find((f) => f.t * 1000 < drawMs - 60) ?? cast.shots[Math.max(0, k - 1)];
+      const base = labCrop(baseShot.file, side);
       let best = { n: 0, de: 0, mask: null, file: null };
       let most = 0;
+      let early = 0; // 0.1초 안에 받은 장 수
       for (let i = k; i < cast.shots.length && cast.shots[i].t * 1000 <= drawMs + 500; i++) {
         const now = labCrop(cast.shots[i].file, side);
         const b = bloodOf(base, now);
         most = Math.max(most, b.n);
-        if (cast.shots[i].t * 1000 <= drawMs + 100 && b.n > best.n) best = { ...b, now, file: cast.shots[i].file };
+        if (cast.shots[i].t * 1000 <= drawMs + 100) {
+          early += 1;
+          if (b.n > best.n) best = { ...b, now, file: cast.shots[i].file };
+        }
+      }
+      // 화면 전송이 그 0.1초 안에 장을 하나도 보내지 않았으면 '0' 이 아니라 못 잼 (PNG 전송은 느려 장 사이가 벌어질 때가 있다.
+      // 처음에는 0px 로 세어, 0.05초와 0.1초 그림에 붉은 덩이가 또렷한 맞힘이 떨어졌다, 2026-11-07)
+      if (!early) {
+        skipped.push({ team: cell.team, band: cell.band, dist: h.dist });
+        continue;
       }
       const headPx = px2(HEAD_M2, h.dist);
       const bodyPx = px2(BODY_M2, h.dist);
@@ -359,7 +379,7 @@ try {
       for (const [ms, name] of [[-20, "바탕"], [50, "0.05초"], [100, "0.1초"], [200, "0.2초"], [300, "0.3초"]]) {
         const f = join(out, "잘라냄", `${cell.team}_${cell.band}_${h.n}_${name}.png`);
         mkdirSync(join(out, "잘라냄"), { recursive: true });
-        cropFile(ms < 0 ? cast.shots[Math.max(0, k - 1)].file : at(ms), side, f);
+        cropFile(ms < 0 ? baseShot.file : at(ms), side, f);
         pics.push(f);
         labels.push(`${h.dist.toFixed(1)}m ${name}`);
       }
@@ -371,6 +391,7 @@ try {
     }
     if (pics.length) await sheet(browser, pics, labels, join(out, `피_${cell.team === "tiger" ? "적호" : "청랑"}_${cell.band}.png`), 6, 200);
     results.push(...cellRows);
+    record.skipped = [...(record.skipped ?? []), ...skipped];
     const team = cell.team === "tiger" ? "적호" : "청랑";
     const worstHead = cellRows.reduce((m, r) => Math.min(m, r.headShare), Infinity);
     const worstBody = cellRows.reduce((m, r) => Math.max(m, r.bodyShare), 0);
@@ -378,7 +399,7 @@ try {
     const f2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : "-");
     row(
       `피 (${team} 군복, ${cell.band} ${band.want}m): 0.1초 안 넓이 / 머리, 0.5초 안 가장 큰 넓이 / 몸, ΔE`,
-      cellRows.length ? `${cellRows.length}번: ${f2(worstHead)} (${cellRows.map((r) => r.area).join(", ")}px, 하한 ${cellRows[0].minPx}px), ${f2(worstBody)} (${cellRows.map((r) => r.most).join(", ")}px), ΔE ${f2(worstDe)}` : "못 잼 (그 거리의 맞힘이 없다)",
+      cellRows.length ? `${cellRows.length}번${skipped.length ? ` (0.1초 안에 받은 장이 없어 못 잰 ${skipped.length}번 뺌)` : ""}: ${f2(worstHead)} (${cellRows.map((r) => r.area).join(", ")}px, 하한 ${cellRows[0].minPx}px), ${f2(worstBody)} (${cellRows.map((r) => r.most).join(", ")}px), ΔE ${f2(worstDe)}` : "못 잼 (그 거리의 맞힘이 없다)",
       `머리 ${T.blood_head_share.min} 이상, 몸 ${T.blood_body_share.max} 이하, ΔE ${T.blood_de.min} 이상, ${T.blood_hits.min}번 이상`,
       cellRows.length >= T.blood_hits.min && cellRows.every((r) => r.ok),
     );

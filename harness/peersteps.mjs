@@ -16,7 +16,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { CLIENT, exitWith, launchLive, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, launchLive, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT, TEST_SEAT } from "./lib.mjs";
 import { build } from "./playlive.mjs";
 import { audioTap, pull } from "./soundtap.mjs";
 import { createNav, findPath } from "../client/src/bot/nav.js";
@@ -44,7 +44,7 @@ const log = (...a) => console.log(`[${((performance.now() - T0) / 1000).toFixed(
 
 const dist = mkdtempSync(join(tmpdir(), "hodlstrike-steps-"));
 await build(CLIENT, dist);
-const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, [...TEST_SEAT, join(ROOT, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
 onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
 const port = await new Promise((res, rej) => {
   let buf = "";

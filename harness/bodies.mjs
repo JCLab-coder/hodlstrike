@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
+import { exitWith, makeOutDir, onShutdown, ROOT, table, TEST_SEAT } from "./lib.mjs";
 import { createRelay } from "./netbad.mjs";
 
 const PLAN = JSON.parse(readFileSync(join(ROOT, "maps", "byeotgol.json"), "utf8"));
@@ -42,7 +42,7 @@ const until = async (cond, ms, what) => {
   throw new Error(`${what} (${ms / 1000}초 안에 안 됨)`);
 };
 
-const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js")], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+const server = spawn(process.execPath, [...TEST_SEAT, join(ROOT, "server", "src", "main.js")], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
 onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
 const port = await new Promise((res, rej) => {
   let buf = "";

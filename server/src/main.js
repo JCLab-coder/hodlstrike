@@ -19,7 +19,7 @@ import { WebSocketServer } from "ws";
 import { advanceClock, createClock } from "../../shared/clock.js";
 import { TICK_SECONDS } from "../../shared/config.js";
 import { MAX_MESSAGE, MAX_PER_SECOND, ROOM_NAME } from "../../shared/net/protocol.js";
-import { connect, createLobby, disconnect, lobbyStats, receive, stepLobby } from "./lobby.js";
+import { connect, createLobby, disconnect, lobbyStats, receive, stepLobby, testSeats } from "./lobby.js";
 
 const PORT = Number(process.env.PORT ?? 4510);
 const HOST = process.env.HOST ?? "127.0.0.1"; // 같은 와이파이에 여는 것은 기획서 3-9
@@ -116,6 +116,7 @@ let wakeLate = 0;
 // 하네스만 끼워 넣는 시험 길 (harness/slowtick.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다). --stats 없이는 읽지 않는다
 const harnessHook = STATS ? globalThis[Symbol.for("hodlstrike.harness.afterRoomTick")] : undefined;
 if (harnessHook) console.error("경고: 하네스의 틱 늦추기 길이 켜져 있다 (harness/slowtick.mjs). 시험에서만 쓴다");
+if (testSeats()) console.error("경고: 하네스의 시험 자리 길이 켜져 있다 (harness/testseat.mjs). 들어갈 때 보낸 시작 자리를 받는다. 시험에서만 쓴다");
 let lastTickAt = null;
 function onTick() {
   const t = performance.now();

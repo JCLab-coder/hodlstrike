@@ -62,7 +62,10 @@
     "hitlive": "node hitlive.mjs",
     "bodies": "node bodies.mjs",
     "bodylive": "node bodylive.mjs",
-    "bloodlive": "node bloodlive.mjs"
+    "bloodlive": "node bloodlive.mjs",
+    "seatgate": "node seatgate.mjs",
+    "badnet": "node badnet.mjs",
+    "inputlag": "node inputlag.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -21,7 +21,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
+import { exitWith, makeOutDir, onShutdown, ROOT, table, TEST_SEAT } from "./lib.mjs";
 import { createRelay } from "./netbad.mjs";
 import { PROTOCOL, wireInput } from "../shared/net/protocol.js";
 
@@ -82,7 +82,7 @@ const T0 = performance.now();
 
 // ------------------------------------------------------------ 서버
 
-const server = spawn(process.execPath, ["--expose-gc", ...(SLOW_MS ? ["--import", pathToFileURL(join(ROOT, "harness", "slowtick.mjs")).href] : []), join(ROOT, "server", "src", "main.js"), "--stats", STATS], {
+const server = spawn(process.execPath, ["--expose-gc", ...TEST_SEAT, ...(SLOW_MS ? ["--import", pathToFileURL(join(ROOT, "harness", "slowtick.mjs")).href] : []), join(ROOT, "server", "src", "main.js"), "--stats", STATS], {
   env: { ...process.env, PORT: "0", HOST: "127.0.0.1", ...(SLOW_MS ? { HODL_SLOW_TICK_MS: String(SLOW_MS) } : {}) },
   stdio: ["ignore", "pipe", "pipe"],
 });

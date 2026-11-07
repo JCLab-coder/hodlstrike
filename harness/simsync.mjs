@@ -20,7 +20,9 @@ import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { afterTickInput, createInputState, takeTickInput } from "../client/src/input.js";
-import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
+import { exitWith, makeOutDir, onShutdown, ROOT, table, TEST_SEAT } from "./lib.mjs";
+// 같은 프로세스 안의 로비도 들어갈 때 보낸 시작 자리를 받게 (하네스의 시험 자리 길)
+import "./testseat.mjs";
 import { createPlayerScript } from "./netscript.mjs";
 
 const ARGS = process.argv.slice(2);
@@ -227,7 +229,7 @@ function runVirtual(mods, seed) {
 async function runLive(mods) {
   const { protocol } = mods;
   if (!existsSync(SERVER_MAIN)) throw new Error(`${rel(SERVER_MAIN)} 이 없다`);
-  const proc = spawn(process.execPath, [SERVER_MAIN], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+  const proc = spawn(process.execPath, [...TEST_SEAT, SERVER_MAIN], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
   const kill = () => proc.exitCode == null && proc.kill("SIGTERM");
   onShutdown(kill);
   try {
