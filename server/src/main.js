@@ -9,6 +9,7 @@
 // 비밀값(키, 계정 정보)은 읽지도 출력하지도 않는다 (CLAUDE.md 9번). 기록에 IP 주소와 token 을 남기지 않는다.
 
 import { appendFile, readFileSync } from "node:fs";
+import { loadavg } from "node:os";
 import { PerformanceObserver } from "node:perf_hooks";
 import { WebSocketServer } from "ws";
 
@@ -65,7 +66,9 @@ wss.on("listening", () => console.log(JSON.stringify({ listening: wss.address().
 
 // 서버의 게임 시계. 다음 틱까지 남은 시간만큼 쉬었다가 밀린 틱을 돌린다. 틱 사이 간격을 잰다 (--stats)
 const clock = createClock();
-const gaps = { n: 0, sum: 0, max: 0, work: 0, late: 0 }; // work: 가장 오래 걸린 틱 계산, late: 깨기로 한 때보다 가장 늦게 깬 정도
+// work: 가장 오래 걸린 틱 계산과 그 틱에 일어난 일의 수(workEvents), late: 깨기로 한 때보다 가장 늦게 깬 정도.
+// 틱 사이가 벌어지면 서버 코드가 오래 걸렸는지(work, 그것도 일이 있었던 틱인지), 프로세스가 늦게 깼는지(late), GC 인지 가른다
+const gaps = { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0 };
 let lastTickAt = null;
 function onTick() {
   const t = performance.now();
@@ -76,8 +79,9 @@ function onTick() {
     gaps.max = Math.max(gaps.max, gap);
   }
   lastTickAt = t;
-  stepRoom(room);
-  gaps.work = Math.max(gaps.work, performance.now() - t);
+  const events = stepRoom(room);
+  const work = performance.now() - t;
+  if (work > gaps.work) Object.assign(gaps, { work, workEvents: events });
 }
 let timer = null;
 let wakeAt = null;
@@ -102,11 +106,15 @@ if (STATS) new PerformanceObserver((list) => {
     gcs.max = Math.max(gcs.max, e.duration);
   }
 }).observe({ entryTypes: ["gc"] });
+// 그 1초 동안 이 프로세스가 쓴 CPU 시간(ms)과 이 맥의 1분 부하 평균: 늦게 깼을 때 프로세스가 바빴는지, 기계가 바빴는지
+let cpuLast = process.cpuUsage();
 const statsTimer = STATS
   ? setInterval(() => {
+      const cpu = process.cpuUsage(cpuLast);
+      cpuLast = process.cpuUsage();
       const connected = [...room.seats.values()].filter((s) => s.conn).length;
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, late: gaps.late, seats: room.seats.size, connected, closed, gc: { ...gcs } });
-      Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, late: 0 });
+      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats: room.seats.size, connected, closed, gc: { ...gcs } });
+      Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0 });
       Object.assign(gcs, { n: 0, sum: 0, max: 0 });
     }, 1000)
   : null;

@@ -26,6 +26,9 @@ import { createRelay } from "./netbad.mjs";
 import { PROTOCOL, wireInput } from "../shared/net/protocol.js";
 
 const LONG = process.argv.includes("--long");
+// --pause-server-ms N: 가짜 플레이어가 들어온 뒤 서버 프로세스를 N ms 멈췄다(SIGSTOP) 잇는다(SIGCONT). 틱이 밀렸을 때의 진단이
+// '서버 계산 탓' 이 아니라 '프로세스가 늦게 깸' 으로 가르는지 보는 일부러 틀린 판
+const PAUSE_MS = process.argv.includes("--pause-server-ms") ? Number(process.argv[process.argv.indexOf("--pause-server-ms") + 1]) : 0;
 const CFG = LONG
   ? { totalS: 600, cuts: 100, abuseS: 60, abuseTogether: false, churn: 100 }
   : { totalS: 0, cuts: 10, abuseS: 10, abuseTogether: true, churn: 100 };
@@ -37,7 +40,33 @@ const PLAN = JSON.parse(readFileSync(join(ROOT, "maps", "byeotgol.json"), "utf8"
 const out = makeOutDir("netbots");
 const STATS = join(out, "서버기록.jsonl");
 const rows = [];
-const row = (name, value, gold, ok) => rows.push({ name, value: String(value), gold: String(gold), ok });
+const row = (name, value, gold, ok, ref = false) => rows.push({ name, value: String(value), gold: String(gold), ok, ref });
+// 단계: 틱이 밀린 1초가 어느 단계였는지 적으려고
+const phases = [];
+const phase = async (name, fn) => {
+  const p = { name, from: now(), to: null };
+  phases.push(p);
+  try {
+    return await fn();
+  } finally {
+    p.to = now();
+  }
+};
+const phaseAt = (t) => phases.filter((p) => p.from <= t && (p.to ?? Infinity) >= t - 1000).map((p) => p.name).join(", ") || "쉼";
+
+// 틱 사이가 금을 넘은 1초마다 진단: 그 1초의 가장 긴 틱 사이, 가장 늦게 깬 정도, 가장 오래 걸린 틱 계산과 그 틱의 일 수, GC,
+// 서버 CPU 시간, 이 맥의 부하. 셋 가운데 가장 큰 몫으로 가른다. 서버 계산이 가장 크고 그 틱에 일이 있었을 때만 '서버 계산 탓 의심'
+function diagnose(s) {
+  const late = s.late ?? NaN;
+  const work = s.work ?? NaN;
+  const gc = s.gc?.max ?? 0;
+  let why;
+  if (s.late == null) why = "가를 수 없음 (서버 기록에 늦게 깸과 계산 시간이 없다)";
+  else if (work >= late && work >= gc) why = s.workEvents > 0 ? "서버 계산 탓 의심 (일이 있는 틱이 오래 걸림)" : "계산 중에 멈춤 (일이 없는 틱. 서버 코드로 보기 어렵다)";
+  else if (gc >= late) why = "GC";
+  else why = "프로세스가 늦게 깸 (서버 계산 아님)";
+  return { at: s.at, phase: phaseAt(s.at), gapMs: s.max, lateMs: late, workMs: work, workEvents: s.workEvents, gcMaxMs: gc, cpuMs: s.cpuMs, load1: s.load1, why };
+}
 const f1 = (v) => (v == null || Number.isNaN(v) ? "-" : v.toFixed(1));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const now = () => Date.now(); // 서버 기록과 맞추는 벽시계 (기록의 at 도 Date.now). 게임 규칙 시간이 아니다
@@ -278,6 +307,15 @@ try {
   await until(() => bots.every((b) => b.welcome) && (!reBot || reBot.welcomes.length), 5000);
   const startAt = now();
   log(`가짜 플레이어 ${BOTS}명 들어옴`);
+  if (PAUSE_MS) {
+    await phase(`서버 ${PAUSE_MS}ms 멈춤`, async () => {
+      await wait(2000);
+      server.kill("SIGSTOP");
+      await wait(PAUSE_MS);
+      server.kill("SIGCONT");
+      await wait(2000);
+    });
+  }
 
   // 2) 다시 붙기, 3) 장난 (짧은 판은 함께, 긴 판은 차례로)
   const cuts = [];
@@ -306,15 +344,17 @@ try {
       }
     }
   };
-  if (CFG.abuseTogether) await Promise.all([doCuts(), doAbuse()]);
+  if (CFG.abuseTogether) await phase("다시 붙기와 장난", () => Promise.all([doCuts(), doAbuse()]));
   else {
-    await doCuts();
-    await doAbuse();
+    await phase("다시 붙기", doCuts);
+    await phase("장난", doAbuse);
   }
   await wait(1500);
   const aliveAfterAbuse = serverAlive();
 
   // 4) 들고 나기 100번
+  const churnPhase = { name: "들고 나기", from: now(), to: null };
+  phases.push(churnPhase);
   const memBefore = await memNow();
   const seatsBefore = seatsAt(now());
   const churners = [];
@@ -337,17 +377,32 @@ try {
   await wait(lastLeftAt + 32_000 + 1200 - now());
   const seatsGone = seatsAt(lastLeftAt + 32_000);
   const memAfter = await memNow();
+  churnPhase.to = now();
 
-  if (CFG.totalS) while ((now() - startAt) / 1000 < CFG.totalS) await wait(1000);
+  if (CFG.totalS) await phase("쉼 (10분 채우기)", async () => { while ((now() - startAt) / 1000 < CFG.totalS) await wait(1000); });
   const endAt = now();
 
   // ---------------------------------------------------- 줄
 
   const all = ticksIn(startAt, endAt);
   record.ticks = all;
-  const tickName = `틱: 8명이 노는 ${((endAt - startAt) / 1000).toFixed(0)}초`;
-  if (!all.lines) row(tickName, "못 잼 (서버 기록이 없다: --stats)", `평균 ${GOLD.tickMean.join(" ~ ")}ms, 가장 긴 ${GOLD.tickMax}ms 이하`, false);
-  else row(tickName, `평균 ${all.mean.toFixed(2)}ms, 가장 긴 ${f1(all.max)}ms (틱 ${all.n})`, `평균 ${GOLD.tickMean.join(" ~ ")}ms, 가장 긴 ${GOLD.tickMax}ms 이하`, all.mean >= GOLD.tickMean[0] && all.mean <= GOLD.tickMean[1] && all.max <= GOLD.tickMax);
+  // 이 줄은 참고다 (2026-11-07 저자 판단): 지키려는 것은 사람들이 실제로 붙는 서버의 시계라 최종 판정은 서울 서버 30분 판(기획서 3-11).
+  // 이 맥에서는 계속 재고, 금을 넘은 1초마다 진단을 남긴다. 멈춘 시간을 빼서 통과시키지 않는다
+  const tickName = `틱 (참고, 판정은 3-11): 8명이 노는 ${((endAt - startAt) / 1000).toFixed(0)}초`;
+  const tickGold = `평균 ${GOLD.tickMean.join(" ~ ")}ms, 가장 긴 ${GOLD.tickMax}ms 이하`;
+  if (!all.lines) row(tickName, "못 잼 (서버 기록이 없다: --stats)", tickGold, false, true);
+  else {
+    const over = readStats().filter((x) => x.t === "tick" && x.at > startAt && x.at <= endAt && x.max > GOLD.tickMax).map(diagnose);
+    record.slowSeconds = over;
+    const kinds = [...new Set(over.map((d) => d.why))];
+    const met = all.mean >= GOLD.tickMean[0] && all.mean <= GOLD.tickMean[1] && all.max <= GOLD.tickMax;
+    row(tickName, `평균 ${all.mean.toFixed(2)}ms, 가장 긴 ${f1(all.max)}ms (틱 ${all.n})${over.length ? `, 금을 넘은 1초 ${over.length}번: ${kinds.join(", ")}` : ""}`, tickGold, met, true);
+    if (over.length) {
+      writeFileSync(join(out, "틱밀림.json"), JSON.stringify(over, null, 2));
+      console.log("틱 사이가 금을 넘은 1초 (진단):");
+      console.log(table(["단계", "틱 사이", "늦게 깸", "계산 (일 수)", "GC 가장 긴", "서버 CPU", "부하", "가른 것"], over.map((d) => [d.phase, f1(d.gapMs), f1(d.lateMs), `${f1(d.workMs)} (${d.workEvents ?? "-"})`, f1(d.gcMaxMs), `${f1(d.cpuMs)}ms`, d.load1?.toFixed(2) ?? "-", d.why])));
+    }
+  }
 
   record.cuts = cuts;
   const cutName = `다시 붙기: 중계에서 실제로 끊기 ${CFG.cuts}번`;
@@ -396,9 +451,12 @@ try {
   if (serverAlive()) server.kill("SIGTERM");
 }
 
-console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ok ? "○" : "×"])));
+console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ref ? (r.ok ? "참고 ○" : "참고 ×") : r.ok ? "○" : "×"])));
 if (serverErr.trim()) console.log(`서버 오류 출력:\n${serverErr.trim().split("\n").slice(-10).join("\n")}`);
 record.rows = rows;
+record.phases = phases;
+record.pauseMs = PAUSE_MS;
 writeFileSync(join(out, "결과.json"), JSON.stringify(record, null, 2));
 console.log(`기록: ${relative(ROOT, out)}/`);
-exitWith(rows.every((r) => r.ok) ? 0 : 1);
+// 참고 줄은 종료 코드에 넣지 않는다
+exitWith(rows.every((r) => r.ref || r.ok) ? 0 : 1, "실패가 있다 (위 표의 × 줄. '참고' 줄은 빼고)");

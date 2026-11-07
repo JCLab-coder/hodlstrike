@@ -109,8 +109,9 @@ function welcome(room, seat, resumed) {
 }
 
 // 게임 시계 한 틱: 붙어 있는 자리마다 줄 선 입력 하나(없으면 지난 입력을 들고 간다)로 sim 을 돌리고 결과를 알린다.
-// 끊긴 자리의 판은 멈춰 두고, 끊긴 지 HOLD_TICKS 가 지나면 지운다
+// 끊긴 자리의 판은 멈춰 두고, 끊긴 지 HOLD_TICKS 가 지나면 지운다. 이 틱에 일어난 일의 수를 돌려준다 (서버 기록용)
 export function stepRoom(room) {
+  let count = 0;
   for (const seat of [...room.seats.values()]) {
     if (!seat.conn) {
       if (room.tick - seat.goneTick >= HOLD_TICKS) removeSeat(room, seat);
@@ -122,8 +123,10 @@ export function stepRoom(room) {
     if (next) seat.appliedSeq = next.seq;
     const tick = seat.game.tick;
     const events = stepGame(seat.game, input);
+    count += events.length;
     seat.lastDigest = tickDigest(seat.game, events);
     seat.conn.send({ t: "tick", tick, seq: next ? next.seq : null, digest: seat.lastDigest });
   }
   room.tick += 1;
+  return count;
 }
