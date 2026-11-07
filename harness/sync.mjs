@@ -165,20 +165,20 @@ const record = { long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, 
 try {
   for (const f of ["shared/net/protocol.js", "shared/net/interp.js", "shared/net/predict.js"]) if (!existsSync(join(ROOT, f))) throw new Error(`${f} 이 없다`);
   if (REMOTE) {
-    // 이 맥과 서울 게임 서버의 실제 왕복: TCP 연결을 20번 맺은 시간의 가운데값
+    // 이 기계와 서울 게임 서버(https 앞단, 443)의 실제 왕복: TCP 연결을 20번 맺은 시간의 가운데값
     const { connect } = await import("node:net");
-    const host = remote.target().host;
     const rtts = [];
     for (let k = 0; k < 20; k++) {
       const t0 = performance.now();
       await new Promise((res) => {
-        const so = connect(8080, host, () => (so.destroy(), res()));
+        const so = connect(443, remote.DOMAIN, () => (so.destroy(), res()));
         so.on("error", () => res());
       });
       rtts.push(performance.now() - t0);
     }
     const rtt = p(rtts, 0.5);
-    const relay = await startRelayWorker({ host, port: 8080 });
+    // 게임 서버는 https 앞단 뒤에 있다 (기획서 3-12): 중계가 서버 쪽을 TLS 로 잇는다
+    const relay = await startRelayWorker({ host: remote.DOMAIN, port: 443, tls: remote.DOMAIN });
     relay.set({ delay: Math.max(0, (100 - rtt) / 2), jitter: 30 });
     log(`서울: 실제 왕복 ${rtt.toFixed(1)}ms, 중계로 방향마다 ${Math.max(0, (100 - rtt) / 2).toFixed(1)}ms 와 흔들림 30ms 를 더해 ${BAD_S}초`);
     const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, 0);

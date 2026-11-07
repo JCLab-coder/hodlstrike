@@ -17,6 +17,8 @@ import { gameUrl, mask, pageUrl, scp, ssh } from "./remote.mjs";
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const APP = "/opt/hodlstrike";
 const KEEP = 3; // 남겨 둘 판 수
+const DOMAIN = "hodlstrike.com";
+const RENEW_DAYS = 35; // 인증서 남은 날이 이만큼이 되면 갱신을 시작한다 (기획서 3-12: 30일 아래로 내려가기 전에)
 const T0 = performance.now();
 const step = (name) => console.log(`[${((performance.now() - T0) / 1000).toFixed(1)}초] ${name}`);
 const fail = (why) => {
@@ -138,6 +140,38 @@ else
   done
   [ "$code" = "200" ] || { echo "echo 가 10초 안에 8090 에서 답하지 않았다"; sudo journalctl -u hodlstrike-echo -n 20 --no-pager; exit 1; }
 fi
+# https 앞단 (기획서 3-12): nginx 와 certbot. 인증서가 없으면 확인 길만 연 설정으로 먼저 받는다.
+# 받을 때 전자우편은 넘기지 않는다 (만료 알림 대신 갱신 타이머와 harness/https.mjs 로 본다)
+new=${APP}/releases/${rel}/server/deploy
+if ! command -v nginx >/dev/null || ! command -v certbot >/dev/null; then
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq nginx certbot >/dev/null
+  echo "nginx 와 certbot 을 깔았다"
+fi
+sudo mkdir -p /var/www/letsencrypt
+sudo rm -f /etc/nginx/sites-enabled/default
+if ! sudo test -f /etc/letsencrypt/live/${DOMAIN}/fullchain.pem; then
+  sudo install -m 644 $new/nginx-acme.conf /etc/nginx/sites-enabled/hodlstrike
+  sudo nginx -t -q || { sudo rm -f /etc/nginx/sites-enabled/hodlstrike; echo "확인 길 nginx 설정이 틀렸다"; exit 1; }
+  sudo systemctl reload nginx
+  sudo certbot certonly --webroot -w /var/www/letsencrypt -d ${DOMAIN} -d www.${DOMAIN} --non-interactive --agree-tos --register-unsafely-without-email --deploy-hook "systemctl reload nginx" -q
+  echo "인증서를 받았다"
+fi
+# 남은 날이 ${RENEW_DAYS}일이 되면 갱신을 시작한다 (30일 아래로 내려가기 전에)
+conf=/etc/letsencrypt/renewal/${DOMAIN}.conf
+if sudo grep -q '^renew_before_expiry' $conf; then sudo sed -i 's/^renew_before_expiry.*/renew_before_expiry = ${RENEW_DAYS} days/' $conf; else sudo sed -i '1i renew_before_expiry = ${RENEW_DAYS} days' $conf; fi
+if ! cmp -s $new/nginx-hodlstrike.conf /etc/nginx/sites-enabled/hodlstrike; then
+  # 새 설정이 nginx -t 를 지나지 못하면 옛 설정을 되돌리고 멈춘다 (틀린 설정을 남기면 다음에 다시 켤 때 nginx 가 서지 못한다)
+  sudo cp -a /etc/nginx/sites-enabled/hodlstrike /tmp/hs-nginx-old 2>/dev/null || true
+  sudo install -m 644 $new/nginx-hodlstrike.conf /etc/nginx/sites-enabled/hodlstrike
+  if ! sudo nginx -t -q; then
+    if [ -f /tmp/hs-nginx-old ]; then sudo mv /tmp/hs-nginx-old /etc/nginx/sites-enabled/hodlstrike; else sudo rm -f /etc/nginx/sites-enabled/hodlstrike; fi
+    echo "새 nginx 설정이 nginx -t 를 지나지 못해 옛 설정을 되돌렸다"; exit 1
+  fi
+  sudo rm -f /tmp/hs-nginx-old
+  sudo systemctl reload nginx
+  echo "nginx 설정을 바꿨다"
+fi
+sudo systemctl enable --quiet --now nginx certbot.timer
 # 옛 판은 ${KEEP} 개만 남긴다
 cd ${APP}/releases && ls -1t | tail -n +$((${KEEP} + 1)) | xargs -r rm -rf
 echo "판 ${rel} 이 돈다"`);

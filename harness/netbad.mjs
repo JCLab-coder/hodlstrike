@@ -10,9 +10,11 @@
 // 넘긴 덩어리마다 실제로 붙잡은 시간을 재어 둔다 (Node 타이머는 정한 것보다 조금 늦게 깬다. 페이지가 읽어야 하는 것은 실제로 넣은 값이다).
 //
 //   const relay = await createRelay({ target: { host: "127.0.0.1", port } });
+//   target.tls 에 이름을 주면 서버 쪽은 TLS 로 잇는다 (클라이언트 쪽은 그대로 평문). https 뒤의 서울 게임 서버를 잴 때 (기획서 3-12)
 //   relay.set({ delay: 20 }); relay.stall(1500); relay.resetStats(); relay.stats(); await relay.close();
 
 import { connect, createServer } from "node:net";
+import { connect as tlsConnect } from "node:tls";
 
 export async function createRelay({ target, host = "127.0.0.1" }) {
   const cfg = { delay: 0, jitter: 0 };
@@ -70,7 +72,7 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
       return;
     }
     accepted += 1;
-    const upstream = connect(target);
+    const upstream = target.tls ? tlsConnect({ host: target.host, port: target.port, servername: target.tls }) : connect(target);
     const pair = [client, upstream];
     pairs.add(pair);
     client.setNoDelay(true);

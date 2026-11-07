@@ -68,9 +68,12 @@ export function tunnel(localPort, remotePort) {
   return { close: () => p.kill("SIGTERM"), proc: p };
 }
 
-// 웹소켓 주소 (주소는 문자열로만 쓰고 찍지 않는다)
-export const gameUrl = (port = 8080) => `ws://${target().host}:${port}/ws`;
-export const pageUrl = (port = 8080) => `http://${target().host}:${port}/`;
+// 게임은 https 앞단(nginx) 뒤에 있다 (기획서 3-12). 게임 서버의 8080 은 서버 안에서만 듣는다. HS_SITE 로 바꿀 수 있다
+export const SITE = process.env.HS_SITE ?? "https://hodlstrike.com";
+export const DOMAIN = new URL(SITE).hostname;
+export const gameUrl = () => `${SITE.replace(/^http/, "ws")}/ws`;
+// port 를 주면 그 포트를 서버 주소로 (지연 시험 echo 8090). 주소는 문자열로만 쓰고 찍지 않는다
+export const pageUrl = (port) => (port ? `http://${target().host}:${port}/` : `${SITE}/`);
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const r = await ssh(process.argv.slice(2).join(" "));

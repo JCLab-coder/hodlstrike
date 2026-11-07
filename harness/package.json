@@ -70,7 +70,8 @@
     "mathcheck": "node mathcheck.mjs",
     "samefeel": "node samefeel.mjs",
     "seoul": "node seoul.mjs",
-    "syncfar": "node syncfar.mjs"
+    "syncfar": "node syncfar.mjs",
+    "https": "node https.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"
