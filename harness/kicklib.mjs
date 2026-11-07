@@ -11,7 +11,7 @@
 // 쏘기와 쏘기를 바로 섞는 버그를 못 봤고, 화면 밖으로 나간 점을 빼서 총이 카메라 앞으로 튀어나온 장을 움직임 0 으로 쟀다.
 // 실제 시계로 그린 장은 livefire.mjs(게임 속 숫자)와 playlive.mjs(배포 빌드 화면과 영상)가 잰다.
 
-import { VIEW } from "../client/src/config.js";
+import { VIEW } from "../shared/config.js";
 import { VIEWPORT } from "./lib.mjs";
 import { yard } from "./spots.mjs";
 

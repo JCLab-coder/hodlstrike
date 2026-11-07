@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { createGame, stepGame, wouldShootNow } from "../src/sim/game.js";
+import { createGame, stepGame, wouldShootNow } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 

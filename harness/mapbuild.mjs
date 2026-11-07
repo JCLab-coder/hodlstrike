@@ -1,6 +1,6 @@
 // 세우기 검사 (기획서 2-2-3): 세운 맵(assets/map_byeotgol.glb)이 평면도(maps/byeotgol.json)와 같은지 잰다.
 //  - 막힘 지도: 세운 glb 를 발 높이와 눈 높이에서 잘라 위에서 본 막힘 지도를 만들고,
-//    평면도의 충돌 상자(client/src/sim/collision.js 의 buildColliders)로 만든 막힘 지도와 칸마다 견준다.
+//    평면도의 충돌 상자(shared/sim/collision.js 의 buildColliders)로 만든 막힘 지도와 칸마다 견준다.
 //    자른다는 것은 칸 가운데에서 아래로 광선을 쏴, 지나는 면마다 아래를 보면 +1, 위를 보면 -1 을 더하는 것이다.
 //    그 합이 그 자리를 덮은 덩어리의 수다 (한 덩이 속이면 1, 밖이면 0). 1 이상이면 막힌 자리로 친다.
 //    홀짝만 세면 담과 모서리 기둥처럼 겹쳐 놓인 조각이 서로 지워지고, 바로 아래 면만 보면
@@ -18,8 +18,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { PLAYER } from "../client/src/config.js";
-import { buildColliders } from "../client/src/sim/collision.js";
+import { PLAYER } from "../shared/config.js";
+import { buildColliders } from "../shared/sim/collision.js";
 import { launch, makeOutDir, ROOT, table } from "./lib.mjs";
 
 const PLAN = join(ROOT, "maps", "byeotgol.json");

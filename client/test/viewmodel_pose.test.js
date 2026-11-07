@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as THREE from "three";
 
-import { createGame, stepGame } from "../src/sim/game.js";
+import { createGame, stepGame } from "../../shared/sim/game.js";
 import { WEAPONS } from "../src/weapons.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent } from "../src/view/viewmodel.js";
 

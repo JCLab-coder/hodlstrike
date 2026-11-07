@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 
 import { PLAYER, TARGET } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../src/sim/game.js";
-import { aimPoint, bodyHitboxes, localHitboxes, targetColliders, targetHitboxes } from "../src/sim/targets.js";
-import { rayBox } from "../src/sim/raycast.js";
+import { createGame, stepGame, traceShot, aimDirection, eyePosition } from "../../shared/sim/game.js";
+import { aimPoint, bodyHitboxes, localHitboxes, targetColliders, targetHitboxes } from "../../shared/sim/targets.js";
+import { rayBox } from "../../shared/sim/raycast.js";
 import { expectedRaw } from "./oracle.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

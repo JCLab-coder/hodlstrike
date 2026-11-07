@@ -3,8 +3,8 @@
 // 공간마다 붙이는 꼬리(코드로 만든 응답)는 audio.js. 목표와 까닭은 docs/기획서.md '2-1 더함. 폭발과 공간의 소리'.
 // three.js 없이 시험할 수 있다 (client/test/acoustics.test.js).
 
-import { nearBoxes, pushOutXY, rayBoxes } from "../sim/collision.js";
-import { rayBox } from "../sim/raycast.js";
+import { nearBoxes, pushOutXY, rayBoxes } from "../../../shared/sim/collision.js";
+import { rayBox } from "../../../shared/sim/raycast.js";
 
 export const SPACE = {
   rays: 12, // 옆으로 쏘는 방향 수 (30도마다)
@@ -22,7 +22,7 @@ export const SPACE = {
   // 실내: 머리 위를 덮은 것이 '천장' 인 곳 (1층 방, docs/맵.md 3.15). 골목 지붕이나 천막이 덮은 곳과 가른다.
   // 둘레까지 얼마나 트였는지로는 갈리지 않는다: 꺾인 골목은 광선이 8m 만에 막히고(시장 골목 7.97m),
   // 방은 열린 출입구로 광선이 빠져나가 26.9m 까지 간다 (장터 가게). 머리 위에 무엇이 있는지가 또렷한 금이다.
-  ceilingPart: "천장", // client/src/sim/collision.js 가 실내 천장 상자에 다는 이름
+  ceilingPart: "천장", // shared/sim/collision.js 가 실내 천장 상자에 다는 이름
   alleyWidth: 5.5, // 맞은편 두 방향 거리의 합(폭)이 가장 좁은 곳이 이 안이고
   alleyLong: 2, // 그 폭에 직각인 폭이 이 배 넘게 길면 좁은 골목 (마당 모퉁이는 대각선 폭이 좁아도 골목이 아니다)
   mixSeconds: 0.3, // 공간이 바뀌면 이 동안 섞는다

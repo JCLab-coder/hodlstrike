@@ -1,10 +1,10 @@
-// Node 의 플레이 프로그램: client/src/sim 만으로, 화면 없이 할 수 있는 만큼 빠르게 돈다. 브라우저와 같은 한 판(session.js)을
+// Node 의 플레이 프로그램: shared/sim 만으로, 화면 없이 할 수 있는 만큼 빠르게 돈다. 브라우저와 같은 한 판(session.js)을
 // 같은 차례로 부른다: 마우스가 잠기기 전 startTick 틱은 아무것도 누르지 않고, 그다음 틱마다 보고 판단해 입력을 넣고 sim 을 돌린다.
 // extraBoxes: 플레이어가 모르는 상자 (시험용 끼임 자리, 평면도에 없다)
 
 import { afterTickInput, createInputState, inputLock, takeTickInput } from "../input.js";
-import { addCollider } from "../sim/collision.js";
-import { createGame, stepGame } from "../sim/game.js";
+import { addCollider } from "../../../shared/sim/collision.js";
+import { createGame, stepGame } from "../../../shared/sim/game.js";
 import { stateSink } from "./driver.js";
 import { createSession } from "./session.js";
 

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { BLAST } from "../src/config.js";
-import { buildColliders } from "../src/sim/collision.js";
+import { buildColliders } from "../../shared/sim/collision.js";
 import { addBlast, blastDebug, blastLight, blastRoom, blastShade, blastShake, createBlastFx, firePieces, nearFade, smokePuffs, stepBlastFx } from "../src/view/blastfx.js";
 import { addBlastMarks, createImpacts } from "../src/view/impacts.js";
 

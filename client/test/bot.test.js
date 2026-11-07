@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { runHeadless } from "../src/bot/headless.js";
 import { createNav, findPath } from "../src/bot/nav.js";
 import { observe } from "../src/bot/observe.js";
-import { createGame } from "../src/sim/game.js";
+import { createGame } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 

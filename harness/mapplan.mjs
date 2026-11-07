@@ -19,9 +19,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { MOVE, PLAYER, VIEW } from "../client/src/config.js";
-import { DEFAULT_WEAPON, WEAPONS } from "../client/src/weapons.js";
-import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
+import { MOVE, PLAYER, VIEW } from "../shared/config.js";
+import { DEFAULT_WEAPON, WEAPONS } from "../shared/weapons.js";
+import { buildColliders, pushOutXY } from "../shared/sim/collision.js";
 import { exitWith, launch, makeOutDir, ROOT, table } from "./lib.mjs";
 
 const args = process.argv.slice(2);

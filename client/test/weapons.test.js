@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 
 import { TARGET } from "../src/config.js";
 import { DEFAULT_WEAPON, WEAPONS, weaponDef } from "../src/weapons.js";
-import { createWeapon } from "../src/sim/weapon.js";
+import { createWeapon } from "../../shared/sim/weapon.js";
 
 const isNum = (v) => typeof v === "number" && Number.isFinite(v);
 const isTicks = (v) => Number.isInteger(v) && v > 0;

@@ -7,9 +7,9 @@ import { readFileSync } from "node:fs";
 
 import { TICK_RATE } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { posture } from "../src/sim/player.js";
-import { nextShotSpread } from "../src/sim/weapon.js";
-import { createGame, stepGame } from "../src/sim/game.js";
+import { posture } from "../../shared/sim/player.js";
+import { nextShotSpread } from "../../shared/sim/weapon.js";
+import { createGame, stepGame } from "../../shared/sim/game.js";
 import { readTargets } from "../../harness/crosshairtargets.mjs";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 
 import { SHOTFX } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { createGame, eyePosition, stepGame } from "../src/sim/game.js";
+import { createGame, eyePosition, stepGame } from "../../shared/sim/game.js";
 import { burstEnded, createShotFx, ejectShell, flashAt, flashLook, hasShell, noteShotFx, puffAt, puffSmoke, shellAt, shellVelocity, stepShotFx } from "../src/view/shotfx.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

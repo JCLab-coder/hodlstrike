@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { MOVE, PLAYER, TICK_RATE } from "../src/config.js";
-import { buildColliders } from "../src/sim/collision.js";
-import { createPlayer, stepPlayer } from "../src/sim/player.js";
+import { buildColliders } from "../../shared/sim/collision.js";
+import { createPlayer, stepPlayer } from "../../shared/sim/player.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const boxes = buildColliders(plan);

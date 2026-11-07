@@ -15,8 +15,8 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { buildColliders, rayBoxes } from "../client/src/sim/collision.js";
-import { rayBox } from "../client/src/sim/raycast.js";
+import { buildColliders, rayBoxes } from "../shared/sim/collision.js";
+import { rayBox } from "../shared/sim/raycast.js";
 import { build, serveStatic } from "./playlive.mjs";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { readBudget, readShotTargets } from "./soundlimits.mjs";

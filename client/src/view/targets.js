@@ -15,7 +15,7 @@ import * as THREE from "three";
 import { clone as cloneSkinned } from "three/addons/utils/SkeletonUtils.js";
 
 import { SOLDIER, TARGET } from "../config.js";
-import { localHitboxes, targetPosture } from "../sim/targets.js";
+import { localHitboxes, targetPosture } from "../../../shared/sim/targets.js";
 import { soldierPose } from "./soldierpose.js";
 
 // 몸 꼭짓점을 가장 무거운 뼈로 부위에 나눈다 (단위 시험의 partOf 와 같다). z 는 평면도 높이

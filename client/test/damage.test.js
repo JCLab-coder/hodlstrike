@@ -10,11 +10,11 @@ import { readFileSync } from "node:fs";
 
 import { TARGET } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { armorBlock, falloffMultiplier, rawDamage } from "../src/sim/damage.js";
-import { blastDamage } from "../src/sim/grenade.js";
+import { armorBlock, falloffMultiplier, rawDamage } from "../../shared/sim/damage.js";
+import { blastDamage } from "../../shared/sim/grenade.js";
 import { expectedBlast, expectedHit, expectedRaw, expectedThroughArmor, same } from "./oracle.js";
-import { aimPoint, createTargets, damageTarget, stepTargets } from "../src/sim/targets.js";
-import { createGame, stepGame, eyePosition } from "../src/sim/game.js";
+import { aimPoint, createTargets, damageTarget, stepTargets } from "../../shared/sim/targets.js";
+import { createGame, stepGame, eyePosition } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) < 1e-9, `${msg ?? ""} ${a} != ${b}`);

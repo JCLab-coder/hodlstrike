@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { FOOTSTEP, HEALTH, MOVE, PLAYER, SHOOTER, TICK_RATE } from "../src/config.js";
-import { createHealth, hitDirection, hurtPlayer, playerHitboxes, footstep } from "../src/sim/health.js";
-import { canSee } from "../src/sim/shooter.js";
-import { burst, createGame, stepGame } from "../src/sim/game.js";
-import { createPlayer, stepPlayer } from "../src/sim/player.js";
+import { createHealth, hitDirection, hurtPlayer, playerHitboxes, footstep } from "../../shared/sim/health.js";
+import { canSee } from "../../shared/sim/shooter.js";
+import { burst, createGame, stepGame } from "../../shared/sim/game.js";
+import { createPlayer, stepPlayer } from "../../shared/sim/player.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;

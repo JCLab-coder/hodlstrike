@@ -19,7 +19,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { buildColliders, groundMaterialAt } from "../client/src/sim/collision.js";
+import { buildColliders, groundMaterialAt } from "../shared/sim/collision.js";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, serveStatic } from "./playlive.mjs";
 import { readStepTargets } from "./soundlimits.mjs";

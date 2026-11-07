@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { IMPACT } from "../src/config.js";
-import { buildColliders, materialDefaults } from "../src/sim/collision.js";
-import { createGame, stepGame, traceShot } from "../src/sim/game.js";
+import { buildColliders, materialDefaults } from "../../shared/sim/collision.js";
+import { createGame, stepGame, traceShot } from "../../shared/sim/game.js";
 import { addBlood, addImpact, createImpacts, holeFits, stepImpacts } from "../src/view/impacts.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

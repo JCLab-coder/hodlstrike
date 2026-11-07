@@ -4,8 +4,8 @@
 // 목표와 까닭은 docs/기획서.md '2-1 더함. 조준선이 벌어지고 모인다'.
 
 import { CROSSHAIR } from "../config.js";
-import { posture } from "../sim/player.js";
-import { nextShotSpread } from "../sim/weapon.js";
+import { posture } from "../../../shared/sim/player.js";
+import { nextShotSpread } from "../../../shared/sim/weapon.js";
 import { weaponDef } from "../weapons.js";
 
 // 퍼짐 각도(라디안)를 화면 틈(px)으로: 세로 시야각 fovDeg, 화면 높이 heightPx

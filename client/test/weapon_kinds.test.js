@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { TARGET } from "../src/config.js";
 import { WEAPONS, WEAPON_ORDER } from "../src/weapons.js";
 import { expectedRaw } from "./oracle.js";
-import { createGame, stepGame, eyePosition, aimDirection } from "../src/sim/game.js";
-import { aimPoint, localHitboxes } from "../src/sim/targets.js";
+import { createGame, stepGame, eyePosition, aimDirection } from "../../shared/sim/game.js";
+import { aimPoint, localHitboxes } from "../../shared/sim/targets.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const { rifle: RIFLE, sniper: SNIPER, pistol: PISTOL, knife: KNIFE } = WEAPONS;

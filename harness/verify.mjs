@@ -10,17 +10,17 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { HEALTH, IMPACT, MOVE, PLAYER, SHOOTER, SHOTFX, SOLDIER, TARGET, VIEW } from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
+import { HEALTH, IMPACT, MOVE, PLAYER, SHOOTER, SHOTFX, SOLDIER, TARGET, VIEW } from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
 import { expectedBlast, expectedHit, expectedRaw, same } from "../client/test/oracle.js";
 import { judgeHoles, measureHoleSizes, setupPanels } from "./holelib.mjs";
 import { judgeFits, measureFits } from "./soldierlib.mjs";
 import { KICK_LIMITS, SCENES as KICK_SCENES, judge as judgeKick, measureScene as measureKick } from "./kicklib.mjs";
-import { buildColliders, floorMaterialAt } from "../client/src/sim/collision.js";
+import { buildColliders, floorMaterialAt } from "../shared/sim/collision.js";
 import { AWAY, SPOTS, spotChecks } from "./spots.mjs";
-import { rayBox } from "../client/src/sim/raycast.js";
+import { rayBox } from "../shared/sim/raycast.js";
 import { roofCover } from "../client/src/view/acoustics.js";
-import { nearBoxes, pushOutXY, rayBoxes } from "../client/src/sim/collision.js";
+import { nearBoxes, pushOutXY, rayBoxes } from "../shared/sim/collision.js";
 import { CLIENT, exitWith, f2, launch, LOAD_TIMEOUT, makeOutDir, openHarness, plan, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 
 const PORT = Number(process.env.VERIFY_PORT ?? 5199); // 편 마무리가 묶음을 나눠 동시에 돌릴 때 묶음마다 다른 포트

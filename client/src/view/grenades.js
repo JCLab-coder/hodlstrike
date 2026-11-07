@@ -6,7 +6,7 @@
 
 import * as THREE from "three";
 import { BLAST } from "../config.js";
-import { smokeState } from "../sim/grenade.js";
+import { smokeState } from "../../../shared/sim/grenade.js";
 import { firePieces, nearFade, smokePuffs } from "./blastfx.js";
 import { createPuffBatch } from "./puffbatch.js";
 

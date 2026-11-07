@@ -1,0 +1,7 @@
+{
+  "name": "hodlstrike-shared",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "클라이언트와 서버가 함께 부르는 게임 규칙 (sim, 수치표, 게임 시계, 전선 모양). 의존 패키지 없음"
+}

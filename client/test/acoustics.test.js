@@ -3,8 +3,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { buildColliders } from "../src/sim/collision.js";
-import { rayBox } from "../src/sim/raycast.js";
+import { buildColliders } from "../../shared/sim/collision.js";
+import { rayBox } from "../../shared/sim/raycast.js";
 import { SLAP, SPACE, createMixer, farMix, measureSpace, slapTaps, stepMixer } from "../src/view/acoustics.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

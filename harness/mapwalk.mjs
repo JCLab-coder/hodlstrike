@@ -18,8 +18,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
-import { PLAYER, TICK_RATE } from "../client/src/config.js";
-import { buildColliders } from "../client/src/sim/collision.js";
+import { PLAYER, TICK_RATE } from "../shared/config.js";
+import { buildColliders } from "../shared/sim/collision.js";
 import { NAV, createNav, isFree, markReach } from "../client/src/bot/nav.js";
 import { exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, serveStatic } from "./playlive.mjs";

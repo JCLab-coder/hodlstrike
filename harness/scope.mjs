@@ -20,9 +20,9 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import * as CONFIG from "../client/src/config.js";
+import * as CONFIG from "../shared/config.js";
 import { readScope } from "./crosshairtargets.mjs";
-import { aimDirection } from "../client/src/sim/game.js";
+import { aimDirection } from "../shared/sim/game.js";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 

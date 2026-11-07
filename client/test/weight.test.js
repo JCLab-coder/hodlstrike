@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 
 import { MOVE, TICK_RATE } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { createGame, stepGame } from "../src/sim/game.js";
+import { createGame, stepGame } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const EAST = { yaw: (270 * Math.PI) / 180, pitch: 0 };

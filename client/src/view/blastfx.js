@@ -9,9 +9,9 @@
 import { BLAST, TICK_SECONDS } from "../config.js";
 import { hashAt } from "./impacts.js";
 import { SPACE } from "./acoustics.js";
-import { clearLine } from "../sim/grenade.js";
-import { rayBoxes } from "../sim/collision.js";
-import { rayBox } from "../sim/raycast.js";
+import { clearLine } from "../../../shared/sim/grenade.js";
+import { rayBoxes } from "../../../shared/sim/collision.js";
+import { rayBox } from "../../../shared/sim/raycast.js";
 
 const F = BLAST.fire;
 const S = BLAST.smoke;

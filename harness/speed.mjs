@@ -9,7 +9,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import * as CONFIG from "../client/src/config.js";
+import * as CONFIG from "../shared/config.js";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { place, SPOTS } from "./spots.mjs";
 

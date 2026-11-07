@@ -5,9 +5,9 @@ import { readFileSync } from "node:fs";
 
 import { MOVE, PLAYER, POSTURE, TICK_RATE } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { bodyHeight, createPlayer, eyeHeight, isCrouched, posture, stepPlayer } from "../src/sim/player.js";
-import { shotSpread } from "../src/sim/weapon.js";
-import { aimDirection, createGame, eyePosition, stepGame } from "../src/sim/game.js";
+import { bodyHeight, createPlayer, eyeHeight, isCrouched, posture, stepPlayer } from "../../shared/sim/player.js";
+import { shotSpread } from "../../shared/sim/weapon.js";
+import { aimDirection, createGame, eyePosition, stepGame } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 const near = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;

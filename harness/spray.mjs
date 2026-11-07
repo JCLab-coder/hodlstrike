@@ -9,7 +9,7 @@
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { WEAPONS } from "../client/src/weapons.js";
+import { WEAPONS } from "../shared/weapons.js";
 import { place, SPOTS } from "./spots.mjs";
 import { exitWith, f2, launch, makeOutDir, openHarness, ROOT, startServer, table } from "./lib.mjs";
 

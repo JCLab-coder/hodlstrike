@@ -18,12 +18,12 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { HEALTH, MOVE, PLAYER, TARGET, TICK_SECONDS } from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
-import { buildColliders, pushOutXY } from "../client/src/sim/collision.js";
-import { createGame, stepGame, traceShot } from "../client/src/sim/game.js";
-import { canSee } from "../client/src/sim/shooter.js";
-import { createTargets, targetColliders } from "../client/src/sim/targets.js";
+import { HEALTH, MOVE, PLAYER, TARGET, TICK_SECONDS } from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
+import { buildColliders, pushOutXY } from "../shared/sim/collision.js";
+import { createGame, stepGame, traceShot } from "../shared/sim/game.js";
+import { canSee } from "../shared/sim/shooter.js";
+import { createTargets, targetColliders } from "../shared/sim/targets.js";
 import { exitWith, f2, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 
 const PORT = 5198;

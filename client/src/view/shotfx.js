@@ -10,7 +10,7 @@
 
 import { SHOTFX, TICK_SECONDS } from "../config.js";
 import { weaponDef } from "../weapons.js";
-import { stepBall } from "../sim/grenade.js";
+import { stepBall } from "../../../shared/sim/grenade.js";
 
 const F = SHOTFX;
 

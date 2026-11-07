@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { VIEWMODEL } from "../src/config.js";
-import { createGame, stepGame } from "../src/sim/game.js";
+import { createGame, stepGame } from "../../shared/sim/game.js";
 import { createSway, stepSway, swayAt } from "../src/view/sway.js";
 
 const mapPlan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

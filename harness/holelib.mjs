@@ -10,7 +10,7 @@
 // 를 세고, 같은 넓이의 원 지름(px)으로 적는다. 조준점 그림, 손과 총은 숨기고, 튀는 것이 다 사라진 뒤 찍는다.
 // 1280x720 화면, 세상 시야각 세로 75도.
 
-import { VIEW } from "../client/src/config.js";
+import { VIEW } from "../shared/config.js";
 import { VIEWPORT } from "./lib.mjs";
 
 export const DISTANCES = [3, 6, 10];

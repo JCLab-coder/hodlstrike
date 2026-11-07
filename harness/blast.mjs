@@ -18,7 +18,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } fro
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import * as CONFIG from "../client/src/config.js";
+import * as CONFIG from "../shared/config.js";
 import { build, makeVideo, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, ffmpegSync, launch, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 

@@ -3,7 +3,7 @@
 // 재는 것은 하네스의 soldierFit (view/targets.js 의 measureFit). harness/soldiermotion.mjs 가 표와 사진을,
 // harness/verify.mjs 의 '군인 동작' 단계가 상한 검사를 한다.
 
-import { SOLDIER, TICK_RATE } from "../client/src/config.js";
+import { SOLDIER, TICK_RATE } from "../shared/config.js";
 
 export const PARTS = ["head", "body", "arm_l", "arm_r", "legs"];
 export const PART_NAMES = { head: "머리", body: "몸통", arm_l: "왼팔", arm_r: "오른팔", legs: "다리" };

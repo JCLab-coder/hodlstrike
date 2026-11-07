@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { SOLDIER, TARGET, TICK_SECONDS } from "../src/config.js";
-import { createTargets, damageTarget, stepTargets } from "../src/sim/targets.js";
+import { createTargets, damageTarget, stepTargets } from "../../shared/sim/targets.js";
 import { fallTurn, hitSide, idlePhase, soldierPose } from "../src/view/soldierpose.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

@@ -28,6 +28,8 @@ const JOBS = [
   ["빛 굽기 검사", "node", ["maplight.mjs"]],
   ["굽기 정답 검사", "node", ["maptruth.mjs"]],
   ["충돌 검사", "node", ["mapsolid.mjs"]],
+  // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
+  ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],

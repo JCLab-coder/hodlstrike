@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { IMPACT, TICK_RATE } from "../src/config.js";
-import { buildColliders, floorMaterialAt, groundMaterialAt } from "../src/sim/collision.js";
-import { createGame, stepGame, traceShot } from "../src/sim/game.js";
+import { buildColliders, floorMaterialAt, groundMaterialAt } from "../../shared/sim/collision.js";
+import { createGame, stepGame, traceShot } from "../../shared/sim/game.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/byeotgol.json", import.meta.url), "utf8"));
 const boxes = buildColliders(plan);

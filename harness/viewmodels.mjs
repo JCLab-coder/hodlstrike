@@ -10,8 +10,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { VIEW } from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
+import { VIEW } from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
 import { exitWith, launch, makeOutDir, openHarness, plan, startServer, table } from "./lib.mjs";
 import { yard } from "./spots.mjs";
 

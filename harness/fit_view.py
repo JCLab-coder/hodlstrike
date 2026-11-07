@@ -18,7 +18,7 @@ import sys
 
 import numpy as np
 
-VIEWMODEL_FOV = 40  # client/src/config.js 의 VIEW.viewmodelFov (세상은 75도)
+VIEWMODEL_FOV = 40  # shared/config.js 의 VIEW.viewmodelFov (세상은 75도)
 TV = math.tan(math.radians(VIEWMODEL_FOV / 2))
 TH = TV * 16 / 9
 

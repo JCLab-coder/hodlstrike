@@ -18,7 +18,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { buildColliders } from "../client/src/sim/collision.js";
+import { buildColliders } from "../shared/sim/collision.js";
 import { SPACE_NAME, measureSpace, slapTaps } from "../client/src/view/acoustics.js";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { readReverbTargets } from "./soundlimits.mjs";

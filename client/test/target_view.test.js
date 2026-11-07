@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import * as THREE from "three";
 
 import { TARGET } from "../src/config.js";
-import { createTargets } from "../src/sim/targets.js";
+import { createTargets } from "../../shared/sim/targets.js";
 import { createTargetViews } from "../src/view/targets.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

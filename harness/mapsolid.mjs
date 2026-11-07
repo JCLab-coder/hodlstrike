@@ -4,7 +4,7 @@
 //
 // 재는 법 (harness/solidlib.mjs):
 //  - 그림 쪽: glb 의 면을 0.1m 칸에 찍는다 (칸 반쪽 간격으로 점을 흩어).
-//  - 충돌 쪽: 평면도로 만든 충돌 상자(client/src/sim/collision.js 의 buildColliders)의 겉면에 점을 흩는다.
+//  - 충돌 쪽: 평면도로 만든 충돌 상자(shared/sim/collision.js 의 buildColliders)의 겉면에 점을 흩는다.
 //  - 보이는데 지나가는 칸 = 그림 면의 칸 가운데, 어느 충돌 상자에도 걸치지 않는 칸 (상자를 봐 주는 틈만큼,
 //    그리고 칸이 상자에 닿기만 해도 되게 칸 반쪽만큼 더 키워서 본다).
 //  - 안 보이는데 막히는 칸 = 충돌 겉면의 점 가운데, 봐 주는 틈 안에 그림 면이 없는 칸. 바로 바깥이 다른
@@ -20,7 +20,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { buildColliders } from "../client/src/sim/collision.js";
+import { buildColliders } from "../shared/sim/collision.js";
 import { exitWith, makeOutDir, ROOT, table } from "./lib.mjs";
 import { boxAt, boxSurface, makeBoxIndex, trianglesOf, voxCenter, voxelize, voxNear } from "./solidlib.mjs";
 

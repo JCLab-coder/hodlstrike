@@ -12,8 +12,8 @@
 // 좌표: 평면도 (x 동쪽, y 북쪽, z 위, m).
 
 import { BLAST, IMPACT, TICK_SECONDS } from "../config.js";
-import { nearBoxes, segmentBoxes } from "../sim/collision.js";
-import { pointAt, rayBox, rayFloor } from "../sim/raycast.js";
+import { nearBoxes, segmentBoxes } from "../../../shared/sim/collision.js";
+import { pointAt, rayBox, rayFloor } from "../../../shared/sim/raycast.js";
 
 const I = IMPACT;
 const EPS = 0.003;

@@ -6,8 +6,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { VIEWMODEL } from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
+import { VIEWMODEL } from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
 import { exitWith, launch, makeOutDir, openHarness, plan, ROOT, startServer, table } from "./lib.mjs";
 
 const glb = readFileSync(join(ROOT, "assets", "arms_v1.glb"));

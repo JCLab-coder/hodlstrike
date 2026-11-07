@@ -5,8 +5,8 @@ import { readFileSync } from "node:fs";
 
 import { GRENADE, TARGET, TICK_RATE, TICK_SECONDS } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
-import { clearLine, createGrenade, flashStrength, flashWhite, smokeBlocks, smokeState, stepGrenade } from "../src/sim/grenade.js";
-import { burst, createGame, eyePosition, stepGame } from "../src/sim/game.js";
+import { clearLine, createGrenade, flashStrength, flashWhite, smokeBlocks, smokeState, stepGrenade } from "../../shared/sim/grenade.js";
+import { burst, createGame, eyePosition, stepGame } from "../../shared/sim/game.js";
 import { expectedBlast, expectedThroughArmor } from "./oracle.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));

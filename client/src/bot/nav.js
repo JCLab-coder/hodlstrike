@@ -3,8 +3,8 @@
 // docs/기획서.md '2-1 더함. 클로드 한 판'.
 
 import { PLAYER } from "../config.js";
-import { buildColliders, indexBoxes, nearBoxes, pushOutXY } from "../sim/collision.js";
-import { createTargets, targetColliders } from "../sim/targets.js";
+import { buildColliders, indexBoxes, nearBoxes, pushOutXY } from "../../../shared/sim/collision.js";
+import { createTargets, targetColliders } from "../../../shared/sim/targets.js";
 
 export const NAV = { cell: 0.25, margin: 0.02, bodyTop: 1.7, stepUnder: 0.35 }; // margin: 몸 둘레 여유. 0.06 이면 폭 0.9m 샛골목 문의 칸 가운데(문 기둥에서 0.325m)가 막혀 문을 못 썼다 (29장)
 

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import * as CONFIG from "../client/src/config.js";
+import * as CONFIG from "../shared/config.js";
 import { readRecoil } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, startServer, table, VIEWPORT } from "./lib.mjs";

@@ -4,7 +4,7 @@
 // 배포 빌드 (--part live, 기본): `vite build` 로 만든 배포 빌드를 실제 크롬(화면 없음, 그래픽 카드)과 실제 시계로 띄우고, 무기마다
 //   새 페이지에서 사람처럼 서고, 앉고(C), 걷고(Shift + W), 뛰고(D), 멈추고, 점프하고(Space), 연사하고(마우스를 누른 채), 손을 뗀다.
 //   크롬이 그린 화면을 장마다 받아(DevTools 화면 전송) 가운데 줄의 픽셀에서 조준선 틈을 잰다. 배포 빌드에는 게임 속을 읽는 통로가
-//   없으므로 화면 픽셀과 HUD 글자만 본다. 표의 각도는 화면 세로 시야각으로 픽셀로 옮긴다 (가장 작은 틈은 client/src/config.js 의
+//   없으므로 화면 픽셀과 HUD 글자만 본다. 표의 각도는 화면 세로 시야각으로 픽셀로 옮긴다 (가장 작은 틈은 shared/config.js 의
 //   CROSSHAIR.minGapPx).
 // 개발 빌드 (--part dev): 하네스로 게임 시계를 멈추고 자세와 연사를 만든 뒤, sim 의 퍼짐(shotSpread)을 픽셀로 옮긴 값과 화면에
 //   그려진 틈이 1px 안인지, 그리고 벽에 연사해 남은 구멍이 그 발을 쏜 순간의 조준선 안에 드는지 본다.
@@ -18,10 +18,10 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import * as CONFIG from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
-import { aimDirection } from "../client/src/sim/game.js";
-import { shotSpread } from "../client/src/sim/weapon.js";
+import * as CONFIG from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
+import { aimDirection } from "../shared/sim/game.js";
+import { shotSpread } from "../shared/sim/weapon.js";
 import { readLook, readTargets } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";

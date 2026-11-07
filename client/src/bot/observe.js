@@ -1,11 +1,11 @@
 // 플레이 프로그램이 매 틱 보는 것: 사람이 화면에서 보는 것만. 내 상태(자리, 보는 방향과 조준점, 체력, 무기와 탄), 그리고 보는
 // 방향 좌우 SIGHT.halfDeg 안에서 벽, 상자, 짙은 연기에 가리지 않은 적. 벽 너머의 적, 등 뒤의 적은 보지 않는다.
 
-import { segmentBoxes } from "../sim/collision.js";
-import { eyePosition, aimAngles } from "../sim/game.js";
-import { smokeBlocks } from "../sim/grenade.js";
-import { rayBox } from "../sim/raycast.js";
-import { aimPoint } from "../sim/targets.js";
+import { segmentBoxes } from "../../../shared/sim/collision.js";
+import { eyePosition, aimAngles } from "../../../shared/sim/game.js";
+import { smokeBlocks } from "../../../shared/sim/grenade.js";
+import { rayBox } from "../../../shared/sim/raycast.js";
+import { aimPoint } from "../../../shared/sim/targets.js";
 import { weaponDef } from "../weapons.js";
 
 export const SIGHT = { halfDeg: 50, range: 40 };

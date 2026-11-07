@@ -3,7 +3,7 @@
 
 import { readFileSync } from "node:fs";
 
-import { WEAPONS } from "../client/src/weapons.js";
+import { WEAPONS } from "../shared/weapons.js";
 
 const PLAN = new URL("../docs/기획서.md", import.meta.url);
 

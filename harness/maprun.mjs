@@ -15,8 +15,8 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { MOVE } from "../client/src/config.js";
-import { WEAPONS } from "../client/src/weapons.js";
+import { MOVE } from "../shared/config.js";
+import { WEAPONS } from "../shared/weapons.js";
 import { createNav, isFree, markReach } from "../client/src/bot/nav.js";
 import { runHeadless } from "../client/src/bot/headless.js";
 import { build, serveStatic } from "./playlive.mjs";
