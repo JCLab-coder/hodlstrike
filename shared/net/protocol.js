@@ -1,18 +1,26 @@
 // 서버와 클라이언트가 주고받는 메시지의 모양 (기획서 3-1, 3-3). 서버(server/src/room.js)와 클라이언트가 이 파일 하나를 함께 부른다.
 //
 // 클라이언트 → 서버
-//   { t: "hello", protocol, spawn? }          들어오기. spawn 은 바라는 시작 자리 (평면도의 spawns 의 id, 서버가 고른다)
-//   { t: "input", seq, input }                한 틱의 입력. seq 는 0 부터 하나씩 는다. input 은 wireInput 의 모양
+//   { t: "hello", protocol, spawn?, resume? }  들어오기. spawn 은 바라는 시작 자리 (평면도의 spawns 의 id, 서버가 고른다).
+//                                             resume 은 지난 welcome 의 token: 끊겼다 다시 붙으면 그 자리로 돌아간다 (3-3)
+//   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
+//   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)
 // 서버 → 클라이언트
-//   { t: "welcome", protocol, id, map, seed, spawn, tickRate }   이 판의 시드와 시작 자리 (같은 sim 을 돌리려면 필요하다)
+//   { t: "welcome", protocol, id, token, resumed, map, seed, spawn, tickRate, tick, ack, digest }
+//                                             이 판의 시드와 시작 자리 (같은 sim 을 돌리려면 필요하다). token 은 다시 붙을 때 쓰는 비밀.
+//                                             resumed 면 끊기 전 자리로 돌아온 것: tick 은 다음에 돌 틱, ack 는 서버가 마지막으로 쓴 입력 번호,
+//                                             digest 는 끊기 전 마지막 틱 보고의 지문 (끊긴 동안 그 판은 멈춰 있다)
 //   { t: "tick", tick, seq, digest }          서버가 tick 을 돌렸다. seq 는 그 틱에 쓴 입력 번호(들고 간 틱은 null),
 //                                             digest 는 돈 뒤의 상태와 그 틱의 일의 지문 (shared/sim/digest.js)
 //   { t: "error", reason }
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 1;
-export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않는다 (기획서 3-3)
+export const PROTOCOL = 2; // 2: 다시 붙기 (token, resume, bye)
+export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
+export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
+export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)
+export const RETRY_MS = [500, 1000, 2000, 4000]; // 끊기면 다시 붙는 간격. 넷째부터는 4초마다 (재접속은 규칙 시간이 아니라 실제 시간)
 
 // sim 이 읽는 입력 칸 (sim/game.js 의 stepGame, sim/player.js 의 stepPlayer, sim/weapon.js 의 stepWeapon)
 const HELD = ["forward", "back", "left", "right", "walk", "jump", "crouch", "reload", "fire"]; // 누르고 있는 동안 참

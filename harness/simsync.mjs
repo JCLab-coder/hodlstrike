@@ -187,8 +187,8 @@ function runVirtual(mods, seed) {
   const room = R.createRoom({ plan: PLAN, map: "byeotgol", seed: 1000 + seed });
   const inbox = [];
   // 전선과 같게: 서버가 보내는 것은 JSON 글자를 거쳐 받는다
-  const id = R.join(room, (msg) => inbox.push(JSON.parse(JSON.stringify(msg))));
-  R.receive(room, id, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, spawn: SPAWN }));
+  const conn = R.connect(room, (msg) => inbox.push(JSON.parse(JSON.stringify(msg))));
+  R.receive(room, conn, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, spawn: SPAWN }));
   const welcome = inbox.find((m) => m.t === "welcome");
   if (!welcome) throw new Error("서버가 welcome 을 보내지 않았다");
   const yaw = mods.sim.createGame(PLAN, welcome.seed, welcome.spawn).player.yaw;
@@ -204,12 +204,12 @@ function runVirtual(mods, seed) {
       lastAt = Math.max(lastAt, t + Math.floor(rand() * (DELAY + 1)));
       wire.push({ at: lastAt, text: JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }) });
     }
-    while (wire.length && wire[0].at <= t) R.receive(room, id, wire.shift().text);
+    while (wire.length && wire[0].at <= t) R.receive(room, conn, wire.shift().text);
     R.stepRoom(room);
     for (const msg of inbox.splice(0)) {
       if (msg.t !== "tick") continue;
       const same = replay.step(msg);
-      if (!same && !diff) diff = diffKeys(mods.digest, replay.game, room.players.get(id).game);
+      if (!same && !diff) diff = diffKeys(mods.digest, replay.game, conn.seat.game);
     }
   }
   return { ...replay.res, diff };

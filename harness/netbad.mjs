@@ -1,6 +1,8 @@
 // 일부러 나쁜 망 (docs/하네스.md 49.3, 50장): 클라이언트와 서버 사이에 서는 TCP 중계. 오가는 바이트 덩어리를 방향마다 정한 만큼
 // 붙잡았다가 차례대로 넘긴다. 바이트 단위라 페이지 받기(HTTP)와 웹소켓에 똑같이 걸린다.
 //  - delay: 한 방향 지연 (ms). 왕복에는 두 배가 더해진다.
+//  - cut(): 지금 오가는 연결을 모두 실제로 끊는다 (두 쪽 소켓을 닫는다. 클라이언트와 서버 모두 연결이 닫힌 것을 본다).
+//  - refuse(ms): 지금부터 ms 동안 새 연결을 받자마자 닫는다 (끊긴 뒤 망이 바로 돌아오지 않는 때. 다시 붙기가 한 번에 안 된다).
 //  - stall(ms): 지금부터 ms 동안 두 방향 모두 아무것도 넘기지 않다가 몰아서 넘긴다 (TCP 위의 끊김은 이렇게 보인다: 잃은 패킷을
 //    다시 보내느라 늦게, 몰려서 온다).
 // 넘긴 덩어리마다 실제로 붙잡은 시간을 재어 둔다 (Node 타이머는 정한 것보다 조금 늦게 깬다. 페이지가 읽어야 하는 것은 실제로 넣은 값이다).
@@ -13,6 +15,10 @@ import { connect, createServer } from "node:net";
 export async function createRelay({ target, host = "127.0.0.1" }) {
   const cfg = { delay: 0 };
   let stalledUntil = 0;
+  let refuseUntil = 0;
+  let accepted = 0;
+  let refused = 0;
+  const pairs = new Set(); // 지금 이어진 [클라이언트, 서버] 소켓
   const lanes = new Set();
   const sockets = new Set();
   const held = { up: [], down: [] }; // 실제로 붙잡은 시간 (ms)
@@ -52,7 +58,15 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
   }
 
   const server = createServer((client) => {
+    if (performance.now() < refuseUntil) {
+      refused += 1;
+      client.destroy();
+      return;
+    }
+    accepted += 1;
     const upstream = connect(target);
+    const pair = [client, upstream];
+    pairs.add(pair);
     client.setNoDelay(true);
     upstream.setNoDelay(true);
     sockets.add(client).add(upstream);
@@ -61,6 +75,7 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
     client.on("data", (c) => up.push(c));
     upstream.on("data", (c) => down.push(c));
     const end = () => {
+      pairs.delete(pair);
       client.destroy();
       upstream.destroy();
       sockets.delete(client);
@@ -77,6 +92,20 @@ export async function createRelay({ target, host = "127.0.0.1" }) {
     port: server.address().port,
     set(next) {
       Object.assign(cfg, next);
+    },
+    cut() {
+      const n = pairs.size;
+      for (const [c, u] of [...pairs]) {
+        c.destroy();
+        u.destroy();
+      }
+      return n;
+    },
+    refuse(ms) {
+      refuseUntil = Math.max(refuseUntil, performance.now() + ms);
+    },
+    counts() {
+      return { open: pairs.size, accepted, refused };
     },
     stall(ms) {
       const now = performance.now();
