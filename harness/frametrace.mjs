@@ -11,6 +11,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, ROOT, table, VIEWPORT } from "./lib.mjs";
@@ -43,80 +44,83 @@ export function framesFromTrace(buf) {
   return { dt, spanS: ts.length ? (ts.at(-1) - ts[0]) / 1e6 : 0, events: events.length };
 }
 
-const args = process.argv.slice(2);
-const out = makeOutDir("frametrace");
-const rows = [];
-const row = (name, value, gold, ok) => rows.push({ name, value: String(value), gold: String(gold), ok });
-const fmt = (r) => `평균 ${r.fps.toFixed(1)}fps, 느린 1% ${r.low1.toFixed(1)}fps, 가장 긴 장 ${r.worstMs.toFixed(1)}ms, 20ms 넘은 장 ${r.over20ms}/${r.frames}`;
+// 직접 돌릴 때만 (seoulplay.mjs 가 frameStats 만 가져다 쓴다)
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const args = process.argv.slice(2);
+  const out = makeOutDir("frametrace");
+  const rows = [];
+  const row = (name, value, gold, ok) => rows.push({ name, value: String(value), gold: String(gold), ok });
+  const fmt = (r) => `평균 ${r.fps.toFixed(1)}fps, 느린 1% ${r.low1.toFixed(1)}fps, 가장 긴 장 ${r.worstMs.toFixed(1)}ms, 20ms 넘은 장 ${r.over20ms}/${r.frames}`;
 
-if (args.includes("--self-check")) {
-  const dist = mkdtempSync(join(tmpdir(), "hodlstrike-frametrace-"));
-  await build(CLIENT, dist);
-  const { spawn } = await import("node:child_process");
-  const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
-  const port = await new Promise((res) => {
-    let b = "";
-    server.stdout.on("data", (d) => {
-      const m = (b += d).match(/"listening":(\d+)/);
-      if (m) res(Number(m[1]));
+  if (args.includes("--self-check")) {
+    const dist = mkdtempSync(join(tmpdir(), "hodlstrike-frametrace-"));
+    await build(CLIENT, dist);
+    const { spawn } = await import("node:child_process");
+    const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--static", dist], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+    const port = await new Promise((res) => {
+      let b = "";
+      server.stdout.on("data", (d) => {
+        const m = (b += d).match(/"listening":(\d+)/);
+        if (m) res(Number(m[1]));
+      });
     });
-  });
-  const browser = await launchLive();
-  try {
-    const page = await browser.newPage({ viewport: VIEWPORT });
-    await page.goto(`http://127.0.0.1:${port}/`);
-    await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
-    const gpu = await liveGpu(page);
-    await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
-    await page.waitForTimeout(1000);
-    const file = join(out, "기록.json");
-    await browser.startTracing(page, { path: file, categories: CATEGORIES });
-    const raf = await page.evaluate(
-      (ms) =>
-        new Promise((res) => {
-          const at = [];
-          const end = performance.now() + ms;
-          const f = (t) => {
-            at.push(t);
-            if (t < end) requestAnimationFrame(f);
-            else res(at);
-          };
-          requestAnimationFrame(f);
-        }),
-      10_000,
-    );
-    await browser.stopTracing();
-    const rafDt = raf.slice(1).map((t, i) => t - raf[i]);
-    const a = frameStats(rafDt);
-    const { dt, spanS } = framesFromTrace(readFileSync(file));
-    const b = dt.length ? frameStats(dt) : null;
-    row("그리는 기계", gpu?.renderer ?? gpu ?? "모름", "참고", true);
-    row("페이지 안 rAF (10초)", fmt(a), "참고", true);
-    row(`기록 파일의 DrawFrame (${spanS.toFixed(1)}초)`, b ? fmt(b) : "장이 없다", "장이 있다", !!b);
-    if (b) {
-      const meanPct = (Math.abs(a.fps - b.fps) / a.fps) * 100;
-      row("두 셈의 평균 fps 차이", `${meanPct.toFixed(2)}%`, `${GOLD.selfMeanPct}% 이하`, meanPct <= GOLD.selfMeanPct);
-      row("두 셈의 느린 1% 차이", `${Math.abs(a.low1 - b.low1).toFixed(1)}fps`, `${GOLD.selfLow1}fps 이하`, Math.abs(a.low1 - b.low1) <= GOLD.selfLow1);
+    const browser = await launchLive();
+    try {
+      const page = await browser.newPage({ viewport: VIEWPORT });
+      await page.goto(`http://127.0.0.1:${port}/`);
+      await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
+      const gpu = await liveGpu(page);
+      await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+      await page.waitForTimeout(1000);
+      const file = join(out, "기록.json");
+      await browser.startTracing(page, { path: file, categories: CATEGORIES });
+      const raf = await page.evaluate(
+        (ms) =>
+          new Promise((res) => {
+            const at = [];
+            const end = performance.now() + ms;
+            const f = (t) => {
+              at.push(t);
+              if (t < end) requestAnimationFrame(f);
+              else res(at);
+            };
+            requestAnimationFrame(f);
+          }),
+        10_000,
+      );
+      await browser.stopTracing();
+      const rafDt = raf.slice(1).map((t, i) => t - raf[i]);
+      const a = frameStats(rafDt);
+      const { dt, spanS } = framesFromTrace(readFileSync(file));
+      const b = dt.length ? frameStats(dt) : null;
+      row("그리는 기계", gpu?.renderer ?? gpu ?? "모름", "참고", true);
+      row("페이지 안 rAF (10초)", fmt(a), "참고", true);
+      row(`기록 파일의 DrawFrame (${spanS.toFixed(1)}초)`, b ? fmt(b) : "장이 없다", "장이 있다", !!b);
+      if (b) {
+        const meanPct = (Math.abs(a.fps - b.fps) / a.fps) * 100;
+        row("두 셈의 평균 fps 차이", `${meanPct.toFixed(2)}%`, `${GOLD.selfMeanPct}% 이하`, meanPct <= GOLD.selfMeanPct);
+        row("두 셈의 느린 1% 차이", `${Math.abs(a.low1 - b.low1).toFixed(1)}fps`, `${GOLD.selfLow1}fps 이하`, Math.abs(a.low1 - b.low1) <= GOLD.selfLow1);
+      }
+    } finally {
+      await browser.close();
+      server.kill("SIGTERM");
     }
-  } finally {
-    await browser.close();
-    server.kill("SIGTERM");
+  } else {
+    const file = args.find((a) => !a.startsWith("--"));
+    if (!file) {
+      console.error("저장한 성능 기록 파일을 주어야 한다: npm run frametrace -- <파일>");
+      exitWith(1);
+    }
+    const { dt, spanS, events } = framesFromTrace(readFileSync(file));
+    if (!dt.length) row("그린 장", `없음 (일 ${events}개 가운데 DrawFrame 0)`, "있다", false);
+    else {
+      const r = frameStats(dt);
+      row(`기록 ${spanS.toFixed(1)}초`, fmt(r), "참고", spanS >= 30);
+      row("느린 1% (다른 노트북의 실제 크롬, 기획서 3-9)", `${r.low1.toFixed(1)}fps`, `${GOLD.low1}fps 이상`, r.low1 >= GOLD.low1);
+    }
   }
-} else {
-  const file = args.find((a) => !a.startsWith("--"));
-  if (!file) {
-    console.error("저장한 성능 기록 파일을 주어야 한다: npm run frametrace -- <파일>");
-    exitWith(1);
-  }
-  const { dt, spanS, events } = framesFromTrace(readFileSync(file));
-  if (!dt.length) row("그린 장", `없음 (일 ${events}개 가운데 DrawFrame 0)`, "있다", false);
-  else {
-    const r = frameStats(dt);
-    row(`기록 ${spanS.toFixed(1)}초`, fmt(r), "참고", spanS >= 30);
-    row("느린 1% (다른 노트북의 실제 크롬, 기획서 3-9)", `${r.low1.toFixed(1)}fps`, `${GOLD.low1}fps 이상`, r.low1 >= GOLD.low1);
-  }
+  console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ok ? "○" : "×"])));
+  writeFileSync(join(out, "결과.json"), JSON.stringify({ rows }, null, 1));
+  console.log(`기록: ${relative(ROOT, out)}/`);
+  exitWith(rows.every((r) => r.ok) ? 0 : 1);
 }
-console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ok ? "○" : "×"])));
-writeFileSync(join(out, "결과.json"), JSON.stringify({ rows }, null, 1));
-console.log(`기록: ${relative(ROOT, out)}/`);
-exitWith(rows.every((r) => r.ok) ? 0 : 1);

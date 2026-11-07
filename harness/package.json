@@ -76,7 +76,9 @@
     "lanplay": "node lanplay.mjs",
     "frametrace": "node frametrace.mjs",
     "awsperm": "node awsperm.mjs",
-    "secretscan": "node secretscan.mjs"
+    "secretscan": "node secretscan.mjs",
+    "screentext": "node screentext.mjs",
+    "seoulplay": "node seoulplay.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"
