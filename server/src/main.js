@@ -9,7 +9,7 @@
 // 한 연결의 장난은 그 연결만 끊는다 (기획서 3-3): 읽지 못하는 메시지, MAX_MESSAGE 넘는 메시지, 1초에 MAX_PER_SECOND 넘는 메시지.
 // 비밀값(키, 계정 정보)은 읽지도 출력하지도 않는다 (CLAUDE.md 9번). 기록에 IP 주소, token, 닉네임을 남기지 않는다.
 
-import { appendFile, createReadStream, readFileSync, statSync } from "node:fs";
+import { appendFile, createReadStream, readFileSync, renameSync, statSync } from "node:fs";
 import { createServer } from "node:http";
 import { loadavg } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -148,7 +148,19 @@ function loop() {
 loop();
 
 // 하네스가 읽는 기록 (docs/하네스.md 49.2). at 은 하네스와 맞추는 벽시계일 뿐 규칙 시간이 아니다
-const writeStat = (line) => STATS && appendFile(STATS, `${JSON.stringify({ at: Date.now(), ...line })}\n`, () => {});
+// 늘 켜 둔 서비스에서도 쓰므로(기획서 3-11, 서울 서버의 30분 판을 이 기록으로 잰다) 파일이 STATS_MAX 를 넘으면 '.1' 로 밀어 두고
+// 새로 쓴다 (1초에 한 줄 300바이트 남짓, 8MB 면 7시간쯤. 바로 전 것 하나만 남긴다)
+const STATS_MAX = 8 * 1024 * 1024;
+let statsLines = 0;
+const writeStat = (line) => {
+  if (!STATS) return;
+  if (++statsLines % 600 === 0) {
+    try {
+      if (statSync(STATS).size > STATS_MAX) renameSync(STATS, `${STATS}.1`);
+    } catch {}
+  }
+  appendFile(STATS, `${JSON.stringify({ at: Date.now(), ...line })}\n`, () => {});
+};
 // 틱이 밀린 까닭을 가르려고 그 1초 동안의 GC 멈춤(가장 긴 것, 합)과 가장 긴 틱 사이가 언제였는지도 적는다
 const gcs = { n: 0, sum: 0, max: 0 };
 if (STATS) new PerformanceObserver((list) => {

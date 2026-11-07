@@ -7,6 +7,7 @@
 import { createGame, hurtByOther, stepGame } from "../sim/game.js";
 import { tickDigest } from "../sim/digest.js";
 import { foldDropped, heldInput, neutralInput, wireInput } from "./protocol.js";
+import * as dm from "../sim/dmath.js";
 
 const MOVED_M = 0.01;
 // 맞춤을 몇 장에 나눠 보이기 (기획서 3-6 '시점 튐'): 맞춰 옮겨진 만큼을 '보이는 자리 덧값' 으로 거꾸로 더해 두고 틱마다 줄인다.
@@ -46,7 +47,9 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
   // corrections: 내 몸을 옮긴 일. 그 가운데 heldFixes 는 서버가 들고 간 틱이 낀 snap 의 것.
   // simDiverged: 서버가 실제로 받은 입력으로만 돈 snap 인데 내 판의 지문과 다른 일 (sim 어긋남, 옮긴 거리와 상관없이 센다)
   // contactFixes: 몸이 닿아(내 판이나 서버가 다른 사람의 몸에 막힌 틱이 낀) 어긋난 snap 의 맞춤 (기획서 3-7)
-  const stats = { corrections: 0, heldFixes: 0, contactFixes: 0, simDiverged: 0, rebuilds: 0, serverMismatch: 0 };
+  // digestChecked: 서버의 상태 지문과 확인된 판을 견준 snap 수 (serverMismatch 는 그 가운데 다른 것. JS 엔진마다 다른 수학 함수를 sim 이
+  // 쓰면 여기서 드러난다, 기획서 3-11)
+  const stats = { corrections: 0, heldFixes: 0, contactFixes: 0, simDiverged: 0, rebuilds: 0, serverMismatch: 0, digestChecked: 0 };
 
   // 다시 세우고 내 몸이 옮겨진 양 [x, y, z] 를 돌려준다
   function rebuild() {
@@ -73,7 +76,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
     local(seq, input, bodies = []) {
       predicted.bodies = bodies;
       const events = stepGame(predicted, input);
-      const len = Math.hypot(...offset);
+      const len = dm.hypot(...offset);
       if (len > 0) {
         const k = (len - Math.min(len, Math.max(len * SMOOTH_RATE, SMOOTH_MIN), SMOOTH_MAX)) / len;
         for (let i = 0; i < 3; i++) offset[i] *= k;
@@ -141,13 +144,16 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
         const p = confirmed.player;
         truth.push([snap.rt - (n - 1 - k), { x: p.x, y: p.y, z: p.z, dead: confirmed.health.dead }]);
       });
-      if (n && snap.digest && d !== snap.digest) stats.serverMismatch += 1;
+      if (n && snap.digest) {
+        stats.digestChecked += 1;
+        if (d !== snap.digest) stats.serverMismatch += 1;
+      }
       const cause = dirty ? (held ? "held" : hurt ? "hurt" : contact ? "contact" : "sim") : null;
       if (cause === "sim") stats.simDiverged += 1;
       const delta = dirty ? rebuild() : [0, 0, 0];
       for (let i = 0; i < 3; i++) offset[i] -= delta[i];
-      if (!smooth || predicted.health.dead || Math.hypot(...offset) > SMOOTH_SNAP) offset.fill(0);
-      const corrected = Math.hypot(...delta) > MOVED_M;
+      if (!smooth || predicted.health.dead || dm.hypot(...offset) > SMOOTH_SNAP) offset.fill(0);
+      const corrected = dm.hypot(...delta) > MOVED_M;
       if (corrected) (stats.corrections += 1), held && (stats.heldFixes += 1), cause === "contact" && (stats.contactFixes += 1);
       return { corrected, cause, delta, truth, external, attacks };
     },

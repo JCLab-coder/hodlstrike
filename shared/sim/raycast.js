@@ -1,10 +1,12 @@
 // 반직선과 상자의 교차. 상자는 collision.js 와 같은 모양 { cx, cy, hx, hy, yaw, zMin, zMax } 이다.
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위.
 
+import * as dm from "./dmath.js";
+
 // origin 에서 dir(단위 벡터) 방향으로 maxDist 안에서 상자에 처음 닿는 거리와 면의 법선. 안 닿으면 null.
 export function rayBox(origin, dir, box, maxDist) {
-  const c = Math.cos(box.yaw);
-  const s = Math.sin(box.yaw);
+  const c = dm.cos(box.yaw);
+  const s = dm.sin(box.yaw);
   const ox = origin[0] - box.cx;
   const oy = origin[1] - box.cy;
   // 상자 기준 좌표로 옮긴다

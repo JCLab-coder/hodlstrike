@@ -16,6 +16,8 @@
 // (boxes.grid), 몸이나 광선 가까이의 상자만 골라 쓴다 (nearBoxes, rayBoxList). 고르는 것은 '걸릴 수 있는 것' 보다
 // 늘 넉넉하고 번호 차례도 그대로라, 모두 훑던 때와 결과가 똑같다.
 
+import * as dm from "./dmath.js";
+
 // 평면도의 재질 기본값 (materials 표가 없는 평면도는 모두 돌)
 export function materialDefaults(plan) {
   return { wall: "stone", floor: "stone", crate: "wood", door: "metal", ...(plan.materials?.default ?? {}) };
@@ -68,7 +70,7 @@ export function buildColliders(plan) {
   for (const wall of plan.walls) {
     const [ax, ay] = wall.from;
     const [bx, by] = wall.to;
-    const length = Math.hypot(bx - ax, by - ay);
+    const length = dm.hypot(bx - ax, by - ay);
     const dx = (bx - ax) / length;
     const dy = (by - ay) / length;
     const alongX = Math.abs(dx) > 0.5;
@@ -223,7 +225,7 @@ export function buildColliders(plan) {
     for (const wall of plan.walls) {
       const [ax, ay] = wall.from;
       const [bx, by] = wall.to;
-      const length = Math.hypot(bx - ax, by - ay);
+      const length = dm.hypot(bx - ax, by - ay);
       const dx = (bx - ax) / length;
       const dy = (by - ay) / length;
       for (let i = 0; i < Math.round(length / S); i += wr.every) {
@@ -273,7 +275,7 @@ export function buildColliders(plan) {
     for (const ch of plan.chokepoints ?? []) {
       const [ax, ay] = ch.from;
       const [bx, by] = ch.to;
-      const width = Math.hypot(bx - ax, by - ay);
+      const width = dm.hypot(bx - ax, by - ay);
       if (width > 2 * S + 1e-6) continue;
       archBoxes(add, C.arch, (ax + bx) / 2, (ay + by) / 2, Math.abs(bx - ax) > Math.abs(by - ay));
     }
@@ -291,8 +293,8 @@ export function buildColliders(plan) {
     const spec = C.props?.[pr.kind];
     if (!spec?.boxes) continue;
     const yaw = ((pr.yaw ?? 0) * Math.PI) / 180;
-    const cos = Math.cos(yaw);
-    const sin = Math.sin(yaw);
+    const cos = dm.cos(yaw);
+    const sin = dm.sin(yaw);
     for (const [dx, dy, sx, sy, z0, z1] of spec.boxes) {
       add("소품", pr.at[0] + dx * cos - dy * sin, pr.at[1] + dx * sin + dy * cos, sx / 2, sy / 2, z0, z1, spec.material ?? mat.crate, yaw);
     }
@@ -302,7 +304,7 @@ export function buildColliders(plan) {
   for (const lw of plan.lowWalls ?? []) {
     const [ax, ay] = lw.from;
     const [bx, by] = lw.to;
-    const length = Math.hypot(bx - ax, by - ay);
+    const length = dm.hypot(bx - ax, by - ay);
     const dx = (bx - ax) / length;
     const dy = (by - ay) / length;
     const alongX = Math.abs(dx) > 0.5;
@@ -357,9 +359,9 @@ function clothBoxes(add, P, cx, cy, S) {
   if (!P) return;
   const zAt = (lx, ly) => {
     const t = (lx + 1) / 2;
-    const span = P.high - (P.high - P.low) * t - P.dip * Math.sin(Math.PI * t);
-    const hang = lx <= -1 + 1e-9 || lx >= 1 - 1e-9 ? 0 : P.sag * Math.sqrt(Math.sin(Math.PI * t));
-    return span - (hang * (1 - Math.cos(2 * Math.PI * P.scallops * (ly + 1) / 2))) / 2;
+    const span = P.high - (P.high - P.low) * t - P.dip * dm.sin(Math.PI * t);
+    const hang = lx <= -1 + 1e-9 || lx >= 1 - 1e-9 ? 0 : P.sag * Math.sqrt(dm.sin(Math.PI * t));
+    return span - (hang * (1 - dm.cos(2 * Math.PI * P.scallops * (ly + 1) / 2))) / 2;
   };
   sheetBoxes(zAt, -1, 1, -1, 1, P.tol, P.minSize, (u0, u1, v0, v1, lo, hi) => {
     add("천막", cx + (u0 + u1) / 2, cy + (v0 + v1) / 2, (u1 - u0) / 2, (v1 - v0) / 2, lo - P.thick / 2, hi + P.thick / 2);
@@ -386,8 +388,8 @@ function archBoxes(add, P, cx, cy, alongX) {
   const prof = (u) => {
     const t = (u + half) / P.span;
     const i = Math.min(P.segments - 1, Math.max(0, Math.floor(t * P.segments)));
-    const z0 = P.z + P.rise * Math.sin((Math.PI * i) / P.segments);
-    const z1 = P.z + P.rise * Math.sin((Math.PI * (i + 1)) / P.segments);
+    const z0 = P.z + P.rise * dm.sin((Math.PI * i) / P.segments);
+    const z1 = P.z + P.rise * dm.sin((Math.PI * (i + 1)) / P.segments);
     const f = t * P.segments - i;
     return z0 + (z1 - z0) * f;
   };
@@ -444,7 +446,7 @@ export function indexBoxes(boxes) {
 function putInGrid(boxes, n) {
   const g = GRIDS.get(boxes);
   const b = boxes[n];
-  const reach = Math.hypot(b.hx, b.hy);
+  const reach = dm.hypot(b.hx, b.hy);
   for (let i = Math.floor((b.cx - reach) / GRID); i <= Math.floor((b.cx + reach) / GRID); i++) {
     for (let j = Math.floor((b.cy - reach) / GRID); j <= Math.floor((b.cy + reach) / GRID); j++) {
       const k = gkey(i, j);
@@ -524,7 +526,7 @@ export function segmentBoxes(boxes, a, b) {
   const dx = b[0] - a[0];
   const dy = b[1] - a[1];
   const dz = (b[2] ?? 0) - (a[2] ?? 0);
-  const len = Math.hypot(dx, dy, dz);
+  const len = dm.hypot(dx, dy, dz);
   if (len < 1e-9) return nearBoxes(boxes, a[0], a[1], GRID);
   return rayBoxes(boxes, a, [dx / len, dy / len, dz / len], len);
 }
@@ -533,8 +535,8 @@ export function segmentBoxes(boxes, a, b) {
 // box.round: 상자 둘레를 이만큼 둥글게 (다른 사람의 몸은 크기 0 인 상자에 round 를 둔 원기둥, 기획서 3-7)
 export function pushOutXY(px, py, r, box) {
   if (box.round) r += box.round;
-  const c = Math.cos(box.yaw);
-  const s = Math.sin(box.yaw);
+  const c = dm.cos(box.yaw);
+  const s = dm.sin(box.yaw);
   // 상자 기준 좌표로 옮긴다
   const lx = c * (px - box.cx) + s * (py - box.cy);
   const ly = -s * (px - box.cx) + c * (py - box.cy);
@@ -542,7 +544,7 @@ export function pushOutXY(px, py, r, box) {
   const qy = Math.max(-box.hy, Math.min(box.hy, ly));
   let nx = lx - qx;
   let ny = ly - qy;
-  const dist = Math.hypot(nx, ny);
+  const dist = dm.hypot(nx, ny);
   if (dist >= r) return null;
 
   let ox;

@@ -5,6 +5,7 @@ import { FOOTSTEP, HEALTH, TARGET } from "../config.js";
 import { armorBlock } from "./damage.js";
 import { bodyHeight, posture } from "./player.js";
 import { bodyHitboxes } from "./targets.js";
+import * as dm from "./dmath.js";
 
 // 사람 모양 판정 상자의 키 (과녁 머리 꼭대기)
 const TARGET_TOP = Math.max(...Object.values(TARGET.parts).map((p) => p.z[1]));
@@ -31,7 +32,7 @@ export function playerHitboxes(p, health) {
 // 맞은 방향: 플레이어가 보는 쪽에서 쏜 자리까지 위에서 보아 몇 도 돌아 있는지 (높이는 무시).
 // 0 앞, 90 오른쪽, -90 왼쪽, 180 뒤. (-180, 180]
 export function hitDirection(p, from) {
-  const toward = Math.atan2(-(from[0] - p.x), from[1] - p.y); // 그쪽을 보려면 필요한 yaw
+  const toward = dm.atan2(-(from[0] - p.x), from[1] - p.y); // 그쪽을 보려면 필요한 yaw
   const left = (((((toward - p.yaw) * 180) / Math.PI + 180) % 360) + 360) % 360 - 180; // [-180, 180), 왼쪽이 +
   return 0 - left || 0; // 화면에서는 오른쪽을 + 로 (-0 은 0 으로)
 }

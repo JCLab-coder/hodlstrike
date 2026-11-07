@@ -7,6 +7,7 @@
 import { GRENADE, TARGET, TICK_SECONDS } from "../config.js";
 import { nearBoxes, segmentBoxes } from "./collision.js";
 import { pointAt, rayBox } from "./raycast.js";
+import * as dm from "./dmath.js";
 
 // ------------------------------------------------------------ 날아가기
 
@@ -16,8 +17,8 @@ export function createGrenade(id, type, pos, vel, tick, fuseTicks) {
 
 // 공(가운데 p, 반지름 r)이 상자와 겹치면 밀어낼 바깥 방향(단위 벡터)과 깊이. 안 겹치면 null.
 function sphereBox(p, r, b) {
-  const c = Math.cos(b.yaw);
-  const s = Math.sin(b.yaw);
+  const c = dm.cos(b.yaw);
+  const s = dm.sin(b.yaw);
   const lx = c * (p[0] - b.cx) + s * (p[1] - b.cy);
   const ly = -s * (p[0] - b.cx) + c * (p[1] - b.cy);
   const lz = p[2] - (b.zMin + b.zMax) / 2;
@@ -25,7 +26,7 @@ function sphereBox(p, r, b) {
   const l = [lx, ly, lz];
   const q = l.map((v, i) => Math.max(-h[i], Math.min(h[i], v)));
   const d = l.map((v, i) => v - q[i]);
-  const dist = Math.hypot(...d);
+  const dist = dm.hypot(...d);
   if (dist >= r) return null;
   let n;
   let depth;
@@ -70,7 +71,7 @@ export function stepGrenade(gr, boxes) {
 export function stepBall(gr, boxes, P) {
   if (gr.resting) return [];
   const bounces = [];
-  const speed = Math.hypot(gr.vx, gr.vy, gr.vz) + P.gravity * TICK_SECONDS;
+  const speed = dm.hypot(gr.vx, gr.vy, gr.vz) + P.gravity * TICK_SECONDS;
   const n = Math.max(1, Math.ceil((speed * TICK_SECONDS) / P.maxStep));
   const dt = TICK_SECONDS / n;
   const r = P.radius;
@@ -94,7 +95,7 @@ export function stepBall(gr, boxes, P) {
   }
   // 바닥(또는 상자 윗면)에 붙어 느려지면 멈춘다
   const onGround = gr.z <= r + 1e-6 || near.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * P.maxStep], r, b));
-  if (onGround && Math.hypot(gr.vx, gr.vy, gr.vz) < P.restSpeed) {
+  if (onGround && dm.hypot(gr.vx, gr.vy, gr.vz) < P.restSpeed) {
     gr.vx = gr.vy = gr.vz = 0;
     gr.resting = true;
   }
@@ -106,7 +107,7 @@ export function stepBall(gr, boxes, P) {
 // a 에서 b 까지 벽이나 상자에 막히지 않는지 (과녁은 막지 않는다)
 export function clearLine(boxes, a, b) {
   const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const len = Math.hypot(...d);
+  const len = dm.hypot(...d);
   if (len < 1e-9) return true;
   const dir = d.map((v) => v / len);
   return !segmentBoxes(boxes, a, b).some((box) => {
@@ -141,7 +142,7 @@ export function blastOn(boxes, points, at, blast) {
   const eye = burstEye(at);
   const seen = points.filter((p) => clearLine(boxes, eye, p));
   if (seen.length === 0) return null;
-  const dist = Math.min(...seen.map((p) => Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2])));
+  const dist = Math.min(...seen.map((p) => dm.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2])));
   const raw = blastDamage(blast, dist);
   return raw > 0 ? { dist, raw } : null;
 }
@@ -164,11 +165,11 @@ export function blastHits(boxes, targets, at, blast) {
 // 거리는 반지름의 반까지 1, 그 너머 반지름에서 0 이 되도록 고르게. 벽에 막히면 0.
 export function flashStrength(boxes, eye, view, at, flash) {
   const d = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]];
-  const dist = Math.hypot(...d);
+  const dist = dm.hypot(...d);
   if (dist >= flash.radius) return 0;
   if (!clearLine(boxes, eye, burstEye(at))) return 0;
   const cos = dist < 1e-9 ? 1 : (d[0] * view[0] + d[1] * view[1] + d[2] * view[2]) / dist;
-  const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
+  const angle = (dm.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
   const facing = angle <= 60 ? 1 : angle >= 120 ? 0.2 : 1 - ((angle - 60) / 60) * 0.8;
   const near = dist <= flash.radius / 2 ? 1 : 1 - (dist - flash.radius / 2) / (flash.radius / 2);
   return facing * near;
@@ -208,7 +209,7 @@ export function smokeBlocks(smokes, tick, a, b) {
     const w = [sm.at[0] - a[0], sm.at[1] - a[1], sm.at[2] - a[2]];
     const t = len2 > 0 ? Math.max(0, Math.min(1, (w[0] * d[0] + w[1] * d[1] + w[2] * d[2]) / len2)) : 0;
     const p = pointAt(a, d, t);
-    if (Math.hypot(p[0] - sm.at[0], p[1] - sm.at[1], p[2] - sm.at[2]) < radius) return true;
+    if (dm.hypot(p[0] - sm.at[0], p[1] - sm.at[1], p[2] - sm.at[2]) < radius) return true;
   }
   return false;
 }

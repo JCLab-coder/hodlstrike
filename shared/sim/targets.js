@@ -4,6 +4,7 @@
 import { TARGET } from "../config.js";
 import { armorBlock } from "./damage.js";
 import { rayBox } from "./raycast.js";
+import * as dm from "./dmath.js";
 
 export function createTargets(plan) {
   return plan.targets.map((t) => ({
@@ -56,8 +57,8 @@ export function localHitboxes(posture = null) {
 // 플레이어의 몸도 이것을 쓴다 (sim/health.js, 자세 없이).
 export function bodyHitboxes(x, y, z, yaw, zScale, posture = null) {
   // yaw 0 은 북쪽을 본다. 폭은 몸 기준 좌우(yaw 0 이면 x 방향), 두께는 앞뒤.
-  const c = Math.cos(yaw);
-  const s = Math.sin(yaw);
+  const c = dm.cos(yaw);
+  const s = dm.sin(yaw);
   return localHitboxes(posture).map((b) => ({
     part: b.part,
     side: b.side,
@@ -78,7 +79,7 @@ export function bodyHitboxes(x, y, z, yaw, zScale, posture = null) {
 // from 이 없으면 과녁 정면 3m, 같은 높이에서. 찾지 못하면 null. 시험과 하네스가 '보이는 그 부위를 쏜다' 에 쓴다.
 export function aimPoint(target, part, side = 0, from = null) {
   const boxes = bodyHitboxes(target.x, target.y, 0, target.yaw, 1, targetPosture(target));
-  const c = Math.cos(target.yaw), s = Math.sin(target.yaw);
+  const c = dm.cos(target.yaw), s = dm.sin(target.yaw);
   const toWorld = (lx, ly, z) => [target.x + lx * c - ly * s, target.y + lx * s + ly * c, z];
   const mine = localHitboxes(targetPosture(target)).filter((b) => b.part === part && (!side || b.side === side));
   // 고를 점: 그 부위 상자마다 가운데부터 바깥쪽으로 (가로 5칸, 세로 5칸)
@@ -86,8 +87,8 @@ export function aimPoint(target, part, side = 0, from = null) {
   for (const b of mine) {
     for (const v of [0, 0.3, -0.3, 0.6, -0.6]) {
       for (const u of [0, 0.3, -0.3, 0.6, -0.6]) {
-        const lx = b.x + Math.cos(b.turn) * u * (b.width / 2) - Math.sin(b.turn) * 0;
-        const ly = b.y + Math.sin(b.turn) * u * (b.width / 2);
+        const lx = b.x + dm.cos(b.turn) * u * (b.width / 2) - dm.sin(b.turn) * 0;
+        const ly = b.y + dm.sin(b.turn) * u * (b.width / 2);
         cands.push(toWorld(lx, ly, (b.z[0] + b.z[1]) / 2 + v * ((b.z[1] - b.z[0]) / 2)));
       }
     }
@@ -95,7 +96,7 @@ export function aimPoint(target, part, side = 0, from = null) {
   for (const p of cands) {
     const eye = from ?? [target.x - s * 3, target.y + c * 3, p[2]];
     const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
-    const len = Math.hypot(...d);
+    const len = dm.hypot(...d);
     const dir = d.map((x) => x / len);
     let best = null;
     for (const h of boxes) {

@@ -50,6 +50,8 @@ const JOBS = [
   ["150ms 에서 내 손 (배포 빌드, 입력에서 화면까지)", "node", ["inputlag.mjs"], ".", "live"],
   ["두 창 영상, 지연 100ms (배포 빌드, 사람이 연다)", "node", ["synclive.mjs", "--delay", "100", "--label", "지연100"], ".", "live"],
   ["지연 시험 페이지 (넣은 지연과 끊김을 읽는가)", "node", ["latencypage.mjs"]],
+  ["실제 크롬과 서버의 같은 상태 (배포 빌드 1분, 이 맥의 서버)", "node", ["enginesync.mjs"], ".", "live"],
+  ["수학 함수가 엔진마다 같은가 (이 맥의 Node 와 크롬, 서울은 따로)", "node", ["mathcheck.mjs", "--no-seoul"], ".", "live"],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],

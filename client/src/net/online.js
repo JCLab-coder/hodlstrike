@@ -36,6 +36,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
   const testSeat = q.get("spawn") ? { spawn: q.get("spawn") } : {};
   let hurtCount = 0;
+  let simShown = 0;
   let hitCount = 0;
   const chat = createChat({ input, active: () => st.welcomed, send: (text, team) => st.conn?.send({ t: "chat", text, team }) });
 
@@ -127,6 +128,11 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     } else if (msg.t === "snap") {
       const r = st.pred?.onSnap(msg);
       st.view.push(msg, performance.now());
+      // 배포 빌드의 하네스가 읽는 기록: 서버의 상태 지문과 내 확인된 판을 견준 수와 다른 수 (harness/enginesync.mjs, 사람에게는 보이지 않는다)
+      if (st.pred && (st.pred.stats.digestChecked % 30 === 0 || st.pred.stats.serverMismatch !== simShown)) {
+        simShown = st.pred.stats.serverMismatch;
+        document.body.dataset.simCheck = `${st.pred.stats.digestChecked}:${simShown}`;
+      }
       // 내 판을 막을 다른 사람의 몸은 받은 가장 새 자리로 (이어 그린 자리는 늦춤만큼 옛 자리다, 기획서 3-7)
       st.latest = (msg.others ?? []).map(decodeOther);
       st.steps.push(...(msg.steps ?? []));

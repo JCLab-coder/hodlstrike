@@ -14,6 +14,7 @@ import { rawDamage } from "../../shared/sim/damage.js";
 import { blastOn } from "../../shared/sim/grenade.js";
 import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
+import * as dm from "../../shared/sim/dmath.js";
 import { weaponDef } from "../../shared/weapons.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
@@ -107,7 +108,7 @@ function gaitOf(seat) {
   const p = g.player;
   if (g.health.dead) return "idle";
   if (!p.grounded) return "air";
-  const moving = Math.hypot(p.vx, p.vy) > MOVING;
+  const moving = dm.hypot(p.vx, p.vy) > MOVING;
   if (p.crouch > 0.5) return moving ? "crouch_walk" : "crouch_idle";
   if (!moving) return "idle";
   return seat.last?.walk ? "walk" : "run";
@@ -155,7 +156,7 @@ function judge(room, seat, ev, seq, rt) {
       if (!r) continue;
       const p = v.seat.game.player;
       const away = [p.x - ev.at[0], p.y - ev.at[1], 0];
-      const len = Math.hypot(...away) || 1;
+      const len = dm.hypot(...away) || 1;
       // 방탄복은 폭발을 몸통 피해로 막는다 (혼자 하는 판과 같다)
       hurtSeat(room, seat, seq, v.seat, "body", r.raw, armorPenetration, ev.at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt);
     }

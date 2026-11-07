@@ -2,10 +2,11 @@
 // 화면과 상관없는 순수한 계산이다.
 
 import { TARGET } from "../config.js";
+import * as dm from "./dmath.js";
 
 // 거리 감소 배율. falloff 는 10m 갈 때마다 피해가 남는 비율이다 (1 이면 줄지 않는다).
 export function falloffMultiplier(falloff, dist) {
-  return falloff ** (dist / 10);
+  return dm.pow(falloff, dist / 10);
 }
 
 // 방어구를 맞기 전의 피해: 몸통 한 발 피해 × 부위 배율 × 거리 감소

@@ -15,6 +15,7 @@ import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon, wouldShoot } from "./weapon.js";
 import { bodyColliders } from "./versus.js";
+import * as dm from "./dmath.js";
 
 // spawnId: 시작 자리를 고른다 (없으면 첫 자리). 달린 시간을 재는 검사(harness/maprun.mjs)가 팀마다 자리를 골라 쓴다
 // boxes: 같은 평면도로 미리 만든 충돌 상자 (서버가 자리마다 새로 만들지 않고 나눠 쓴다. 판은 상자를 바꾸지 않는다). 없으면 만든다
@@ -69,7 +70,7 @@ export function stepGame(g, input) {
   const weight = g.weapon.scoped && held.scopedMoveSpeedMultiplier ? held.scopedMoveSpeedMultiplier : held.moveSpeedMultiplier;
   stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes, [...targetColliders(g.targets), ...bodyColliders(g.bodies)]);
   // 발소리는 밟고 있는 재질을 싣는다 (바닥 구역, 또는 올라선 상자와 지붕)
-  if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z], material: groundMaterialAt(g.boxes, p.x, p.y, p.z, PLAYER.radius) });
+  if (!h.dead && footstep(h, p, dm.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z], material: groundMaterialAt(g.boxes, p.x, p.y, p.z, PLAYER.radius) });
 
   for (const id of stepTargets(g.targets, tick)) {
     events.push({ type: "targetUp", targetId: id });
@@ -162,8 +163,8 @@ export function eyePosition(player) {
 }
 
 export function aimDirection(yaw, pitch) {
-  const cp = Math.cos(pitch);
-  return [-Math.sin(yaw) * cp, Math.cos(yaw) * cp, Math.sin(pitch)];
+  const cp = dm.cos(pitch);
+  return [-dm.sin(yaw) * cp, dm.cos(yaw) * cp, dm.sin(pitch)];
 }
 
 // ------------------------------------------------------------ 수류탄
@@ -210,7 +211,7 @@ export function burst(g, gr, tick, events) {
       // 방탄복은 폭발을 몸통 피해로 막는다
       // 폭발이 민 방향: 터진 자리에서 과녁 쪽 (수평)
       const away = [target.x - at[0], target.y - at[1]];
-      const len = Math.hypot(away[0], away[1]) || 1;
+      const len = dm.hypot(away[0], away[1]) || 1;
       const from = { dir: [away[0] / len, away[1] / len, 0], point: [target.x, target.y, TARGET.parts.body.z[0]] };
       const { damage, absorbed, armor, killed } = damageTarget(target, "body", raw, def.armorPenetration, tick, from);
       g.stats.hits += 1;
@@ -301,10 +302,10 @@ export function traceShot(g, origin, dir, range = weaponDef(g.weapon.id).range) 
 function spreadDirection(dir, yaw, spread, g) {
   const a = random(g) * Math.PI * 2;
   const r = spread * Math.sqrt(random(g));
-  const right = [Math.cos(yaw), Math.sin(yaw), 0];
+  const right = [dm.cos(yaw), dm.sin(yaw), 0];
   const up = cross(right, dir);
-  const out = [0, 1, 2].map((i) => dir[i] + Math.tan(r) * (Math.cos(a) * right[i] + Math.sin(a) * up[i]));
-  const len = Math.hypot(...out);
+  const out = [0, 1, 2].map((i) => dir[i] + dm.tan(r) * (dm.cos(a) * right[i] + dm.sin(a) * up[i]));
+  const len = dm.hypot(...out);
   return out.map((v) => v / len);
 }
 

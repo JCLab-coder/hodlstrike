@@ -15,7 +15,7 @@
 //   cd harness && npm run simsync -- --part virtual   # structure, virtual, live 가운데 하나
 
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -78,6 +78,23 @@ if (PART === "all" || PART === "structure") {
   const left = existsSync(join(ROOT, "client", "src", "sim"));
   row("클라이언트의 sim 이 shared 에", `${rel(clientGame)}${left ? ", client/src/sim/ 남음" : ""}`, "shared/sim/game.js, client/src/sim/ 없음", clientGame === SHARED_GAME && !left);
   row("서버의 sim 이 같은 파일", rel(serverGame), "shared/sim/game.js", serverGame === SHARED_GAME && existsSync(SHARED_GAME));
+  // 엔진마다 끝자리가 다를 수 있는 수학 함수 (ECMAScript 가 근삿값으로 둔 것). 이 판은 두 쪽이 같은 Node 라 sim 을 돌려서는
+  // 못 잡는다 (기획서 3-11, docs/하네스.md 49.11). shared/ 와 server/src/ 는 shared/sim/dmath.js 를 써야 한다
+  const ENGINE_MATH = /\bMath\.(sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|expm1|log|log1p|log2|log10|pow|hypot|cbrt)\b|\*\*/;
+  const found = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.m?js$/.test(e.name) && e.name !== "dmath.js") {
+        const code = readFileSync(p, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+        code.split("\n").forEach((l, i) => ENGINE_MATH.test(l) && found.push(`${rel(p)}:${i + 1}`));
+      }
+    }
+  };
+  walk(join(ROOT, "shared"));
+  walk(join(ROOT, "server", "src"));
+  row("shared/ 와 server/src/ 의 엔진마다 다를 수 있는 수학 함수 (dmath.js 밖)", found.length ? `${found.length}곳 (${found.slice(0, 3).join(", ")})` : "0곳", "0곳", found.length === 0);
 }
 
 // ------------------------------------------------------------ 모듈 불러오기 (없으면 못 잼)

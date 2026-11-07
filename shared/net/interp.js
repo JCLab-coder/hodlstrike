@@ -6,13 +6,14 @@
 
 import { TICK_SECONDS } from "../config.js";
 import { INTERP_DELAY_TICKS, decodeOther } from "./protocol.js";
+import * as dm from "../sim/dmath.js";
 
 const TICK_MS = TICK_SECONDS * 1000;
 const KEEP_TICKS = 120; // 2초 치만 남긴다
 const DRIFT_MS = 0.02; // 받을 때마다 기준을 이만큼 늦춰, 시계가 조금씩 어긋나도 따라간다
 
 const lerp = (a, b, w) => a + (b - a) * w;
-const lerpAngle = (a, b, w) => a + Math.atan2(Math.sin(b - a), Math.cos(b - a)) * w;
+const lerpAngle = (a, b, w) => a + dm.atan2(dm.sin(b - a), dm.cos(b - a)) * w;
 
 export function createInterp({ delayTicks = INTERP_DELAY_TICKS } = {}) {
   const buf = []; // { rt, others: Map }

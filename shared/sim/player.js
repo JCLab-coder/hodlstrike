@@ -4,6 +4,7 @@
 
 import { MOVE, PLAYER, POSTURE, TICK_SECONDS } from "../config.js";
 import { nearBoxes, pushOutXY } from "./collision.js";
+import * as dm from "./dmath.js";
 
 const JUMP_SPEED = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);
 const SKIN = 1e-3; // 면에 딱 붙었을 때 겹침으로 치지 않는 여유
@@ -31,7 +32,7 @@ export function isCrouched(p) {
 export function posture(p) {
   if (!p.grounded) return "jump";
   if (isCrouched(p)) return "crouch";
-  const speed = Math.hypot(p.vx, p.vy);
+  const speed = dm.hypot(p.vx, p.vy);
   if (speed < POSTURE.standMaxSpeed) return "stand";
   return speed < POSTURE.walkMaxSpeed ? "walk" : "run";
 }
@@ -61,15 +62,15 @@ export function stepPlayer(p, input, boxes, extra = []) {
   const height = bodyHeight(p);
 
   // 원하는 방향과 속도
-  const fx = -Math.sin(p.yaw);
-  const fy = Math.cos(p.yaw);
-  const rx = Math.cos(p.yaw);
-  const ry = Math.sin(p.yaw);
+  const fx = -dm.sin(p.yaw);
+  const fy = dm.cos(p.yaw);
+  const rx = dm.cos(p.yaw);
+  const ry = dm.sin(p.yaw);
   const f = (input.forward ? 1 : 0) - (input.back ? 1 : 0);
   const r = (input.right ? 1 : 0) - (input.left ? 1 : 0);
   let wx = fx * f + rx * r;
   let wy = fy * f + ry * r;
-  const len = Math.hypot(wx, wy);
+  const len = dm.hypot(wx, wy);
   let speed = input.walk ? MOVE.walkSpeed : MOVE.runSpeed;
   if (isCrouched(p)) speed = Math.min(speed, MOVE.crouchSpeed);
   speed *= input.speedScale ?? 1; // 맞은 뒤 잠깐 느려질 때 (sim/game.js)
@@ -82,7 +83,7 @@ export function stepPlayer(p, input, boxes, extra = []) {
   const accel = (p.grounded ? MOVE.groundAccel : MOVE.airAccel) * TICK_SECONDS;
   const ax = wx - p.vx;
   const ay = wy - p.vy;
-  const alen = Math.hypot(ax, ay);
+  const alen = dm.hypot(ax, ay);
   if (alen <= accel) {
     p.vx = wx;
     p.vy = wy;
@@ -111,7 +112,7 @@ export function stepPlayer(p, input, boxes, extra = []) {
       p.x += push[0];
       p.y += push[1];
       // 벽 쪽으로 향하던 속도는 없앤다
-      const plen = Math.hypot(push[0], push[1]);
+      const plen = dm.hypot(push[0], push[1]);
       const nx = push[0] / plen;
       const ny = push[1] / plen;
       const into = p.vx * nx + p.vy * ny;

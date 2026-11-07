@@ -9,6 +9,7 @@ import { floorMaterialAt, rayBoxes } from "./collision.js";
 import { clearLine } from "./grenade.js";
 import { bodyHeight } from "./player.js";
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
+import * as dm from "./dmath.js";
 
 const HEAD_Z = (TARGET.parts.head.z[0] + TARGET.parts.head.z[1]) / 2;
 // 부위 배율은 소총과 같다
@@ -31,12 +32,12 @@ export function canSee(boxes, t, p) {
   const aim = chest(p);
   const dx = aim[0] - eye[0];
   const dy = aim[1] - eye[1];
-  if (Math.hypot(dx, dy) > SHOOTER.range) return false;
+  if (dm.hypot(dx, dy) > SHOOTER.range) return false;
   // 과녁이 보는 쪽 (yaw 0 은 북쪽)과의 각도
-  const fx = -Math.sin(t.yaw);
-  const fy = Math.cos(t.yaw);
-  const cos = (dx * fx + dy * fy) / Math.hypot(dx, dy);
-  if (cos < Math.cos(((SHOOTER.fovDeg / 2) * Math.PI) / 180)) return false;
+  const fx = -dm.sin(t.yaw);
+  const fy = dm.cos(t.yaw);
+  const cos = (dx * fx + dy * fy) / dm.hypot(dx, dy);
+  if (cos < dm.cos(((SHOOTER.fovDeg / 2) * Math.PI) / 180)) return false;
   return clearLine(boxes, eye, aim);
 }
 
@@ -59,7 +60,7 @@ export function stepShooters(g, tick, random) {
     const origin = shooterEye(t);
     const aim = chest(g.player);
     const d = aim.map((v, i) => v - origin[i]);
-    const len = Math.hypot(...d);
+    const len = dm.hypot(...d);
     shots.push({ target: t, origin, dir: spread(d.map((v) => v / len), random) });
   }
   return shots;
@@ -72,8 +73,8 @@ function spread(dir, random) {
   const up = Math.abs(dir[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0];
   const u = norm(cross(dir, up));
   const v = cross(u, dir);
-  const t = Math.tan(r);
-  return norm([0, 1, 2].map((i) => dir[i] + t * (Math.cos(a) * u[i] + Math.sin(a) * v[i])));
+  const t = dm.tan(r);
+  return norm([0, 1, 2].map((i) => dir[i] + t * (dm.cos(a) * u[i] + dm.sin(a) * v[i])));
 }
 
 // 과녁이 쏜 탄이 처음 닿는 것: 벽, 바닥, 플레이어 판정 상자 가운데 가장 가까운 것 (다른 과녁은 지나간다)
@@ -102,6 +103,6 @@ function cross(a, b) {
 }
 
 function norm(v) {
-  const l = Math.hypot(...v);
+  const l = dm.hypot(...v);
   return v.map((x) => x / l);
 }

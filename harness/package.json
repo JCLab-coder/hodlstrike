@@ -65,7 +65,11 @@
     "bloodlive": "node bloodlive.mjs",
     "seatgate": "node seatgate.mjs",
     "badnet": "node badnet.mjs",
-    "inputlag": "node inputlag.mjs"
+    "inputlag": "node inputlag.mjs",
+    "enginesync": "node enginesync.mjs",
+    "mathcheck": "node mathcheck.mjs",
+    "samefeel": "node samefeel.mjs",
+    "seoul": "node seoul.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

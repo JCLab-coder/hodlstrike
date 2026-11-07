@@ -3,6 +3,8 @@
 // 그래서 마우스를 패턴만큼 반대로 끌면 어긋남이 상쇄되어 시점과 탄이 제자리에 머문다.
 // 각도는 라디안. yaw 는 위에서 보아 시계 반대 방향(왼쪽)이 +, pitch 는 위가 +.
 
+import * as dm from "./dmath.js";
+
 export function createRecoil() {
   return {
     yaw: 0,
@@ -22,7 +24,7 @@ export function kick(r, pattern) {
 
 // 쏘지 않는 틱마다 원래 자리 쪽으로 perTick 만큼 (어긋남의 크기를 줄여) 돌아온다. 다 돌아오면 패턴을 처음부터.
 export function recover(r, perTick) {
-  const len = Math.hypot(r.yaw, r.pitch);
+  const len = dm.hypot(r.yaw, r.pitch);
   if (len <= perTick) {
     r.yaw = 0;
     r.pitch = 0;

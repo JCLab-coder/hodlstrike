@@ -7,6 +7,7 @@ import { weaponDef } from "../weapons.js";
 import { rayBoxes } from "./collision.js";
 import { rayBox, rayFloor } from "./raycast.js";
 import { bodyHitboxes } from "./targets.js";
+import * as dm from "./dmath.js";
 
 const TOP = Math.max(...Object.values(TARGET.parts).map((q) => q.z[1]));
 
@@ -37,7 +38,7 @@ function worldDist(boxes, origin, dir, range) {
   return f ? Math.min(d, f.dist) : d;
 }
 
-const aimDirection = (yaw, pitch) => [-Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+const aimDirection = (yaw, pitch) => [-dm.sin(yaw) * dm.cos(pitch), dm.cos(yaw) * dm.cos(pitch), dm.sin(pitch)];
 
 // 공격 ev(stepGame 의 shot, swing, stab 일)가 people 가운데 누구를 맞혔는지. 없으면 null.
 // 쏘기: 쏜 판이 정한 방향(퍼짐 포함)으로, 그 판에서 벽, 바닥, 연습 과녁에 닿은 거리(ev.hit) 안에서 가장 가까운 사람.
@@ -79,7 +80,7 @@ const r3 = (v) => Math.round(v * 1000) / 1000;
 export function nearBodies(me, others) {
   const out = [];
   for (const o of others) {
-    if (o.dead || Math.hypot(o.x - me.x, o.y - me.y) > NEAR_BODY) continue;
+    if (o.dead || dm.hypot(o.x - me.x, o.y - me.y) > NEAR_BODY) continue;
     out.push([r3(o.x), r3(o.y), r3(o.z), r3(o.h)]);
   }
   return out;

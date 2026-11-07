@@ -3,6 +3,7 @@
 
 import { SCOPE_SWAY, TICK_SECONDS } from "../config.js";
 import { DEFAULT_WEAPON, weaponDef } from "../weapons.js";
+import * as dm from "./dmath.js";
 
 export function createWeapon(id = DEFAULT_WEAPON) {
   const def = weaponDef(id);
@@ -70,8 +71,8 @@ export function settlePosture(w, stance, tick = 0) {
   if (w.scoped) {
     const t = (tick + 1) * TICK_SECONDS;
     const a = SCOPE_SWAY.share * w.postureAdd;
-    w.swayX = a * Math.sin((2 * Math.PI * t) / SCOPE_SWAY.periodX);
-    w.swayY = a * Math.sin((2 * Math.PI * t) / SCOPE_SWAY.periodY + 1);
+    w.swayX = a * dm.sin((2 * Math.PI * t) / SCOPE_SWAY.periodX);
+    w.swayY = a * dm.sin((2 * Math.PI * t) / SCOPE_SWAY.periodY + 1);
   } else {
     w.swayX = 0;
     w.swayY = 0;

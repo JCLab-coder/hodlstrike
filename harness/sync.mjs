@@ -42,6 +42,10 @@ const BOTS = 10;
 const STALL = process.argv.includes("--stall");
 // --no-smooth: 일부러 틀린 판. 맞춤을 한 장에 다 옮긴다 (나누기 전 판과 같다). '시점 튐' 이 떨어져야 한다
 const SMOOTH = !process.argv.includes("--no-smooth");
+// --remote: 서울 게임 서버로 (기획서 3-11 의 '멈춤 없는 판의 왕복 100ms 맞춤'). 로컬 서버를 띄우지 않고, 이 맥과 서울의 실제 왕복을 재어
+// 모자란 만큼을 중계로 더해 왕복 100ms, 흔들림 30ms 를 맞춘다. 가짜 플레이어 열 가운데 입력이 25ms 넘게 멈춘 사람이 없는 판이어야
+// 잰 것으로 치고, 그 판에서 맞춤을 가르지 않고 세어 한 사람 1분에 2번 이하. 주소는 server/deploy/remote.mjs 가 읽고 가린다
+const REMOTE = process.argv.includes("--remote");
 const flag = (name, dflt) => {
   const i = process.argv.indexOf(name);
   return i < 0 ? dflt : Number(process.argv[i + 1]);
@@ -74,17 +78,20 @@ const p = (arr, q) => (arr.length ? Float64Array.from(arr).sort()[Math.ceil(q * 
 
 // 서버의 1초 틱 기록 (--stats): 열이 같은 때 들고 간 틱이 서버가 밀린 탓인지 가른다
 const serverStats = join(out, "서버틱.jsonl");
-const server = spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--stats", serverStats], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
-onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
-const port = await new Promise((res, rej) => {
-  let buf = "";
-  const t = setTimeout(() => rej(new Error("서버가 10초 안에 듣기 시작하지 않았다")), 10_000);
-  server.stdout.on("data", (d) => {
-    const m = (buf += d).match(/"listening":(\d+)/);
-    if (m) clearTimeout(t), res(Number(m[1]));
-  });
-  server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
-});
+const server = REMOTE ? null : spawn(process.execPath, [join(ROOT, "server", "src", "main.js"), "--stats", serverStats], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "inherit"] });
+if (server) onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
+const port = REMOTE
+  ? null
+  : await new Promise((res, rej) => {
+      let buf = "";
+      const t = setTimeout(() => rej(new Error("서버가 10초 안에 듣기 시작하지 않았다")), 10_000);
+      server.stdout.on("data", (d) => {
+        const m = (buf += d).match(/"listening":(\d+)/);
+        if (m) clearTimeout(t), res(Number(m[1]));
+      });
+      server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
+    });
+const remote = REMOTE ? await import(new URL("../server/deploy/remote.mjs", import.meta.url).href) : null;
 
 // ------------------------------------------------------------ 가짜 플레이어 (워커 하나에 하나)
 
@@ -157,6 +164,36 @@ const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
 const record = { long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
 try {
   for (const f of ["shared/net/protocol.js", "shared/net/interp.js", "shared/net/predict.js"]) if (!existsSync(join(ROOT, f))) throw new Error(`${f} 이 없다`);
+  if (REMOTE) {
+    // 이 맥과 서울 게임 서버의 실제 왕복: TCP 연결을 20번 맺은 시간의 가운데값
+    const { connect } = await import("node:net");
+    const host = remote.target().host;
+    const rtts = [];
+    for (let k = 0; k < 20; k++) {
+      const t0 = performance.now();
+      await new Promise((res) => {
+        const so = connect(8080, host, () => (so.destroy(), res()));
+        so.on("error", () => res());
+      });
+      rtts.push(performance.now() - t0);
+    }
+    const rtt = p(rtts, 0.5);
+    const relay = await startRelayWorker({ host, port: 8080 });
+    relay.set({ delay: Math.max(0, (100 - rtt) / 2), jitter: 30 });
+    log(`서울: 실제 왕복 ${rtt.toFixed(1)}ms, 중계로 방향마다 ${Math.max(0, (100 - rtt) / 2).toFixed(1)}ms 와 흔들림 30ms 를 더해 ${BAD_S}초`);
+    const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, 0);
+    record.relay = await relay.stats();
+    await relay.close();
+    const joinedBad = bad.filter((b) => b.welcome && b.done).length;
+    record.remote = { rtt, bots: diag(bad) };
+    const stalled = bad.filter((b) => b.done?.stallCount > 0).length;
+    const fixesAll = bad.map((b) => b.done?.fixes ?? Infinity);
+    const simR = sum(bad, (d) => d?.simDiverged) + sum(bad, (d) => d?.serverMismatch);
+    row(`서울, 왕복 100ms 흔들림 30ms ${BAD_S}초: 입력이 25ms 넘게 멈춘 가짜 플레이어`, `${stalled}명 (중계가 정한 때보다 가장 늦게 넘긴 것 ${record.relay.up.lateMaxMs.toFixed(1)}ms)`, "0명 (멈춤 없는 판이어야 잰 것)", joinedBad === BOTS && stalled === 0);
+    row(`서울, 멈춤 없는 판: 내 몸 맞춤을 가르지 않고 (한 사람)`, `평균 ${(fixesAll.reduce((a, b) => a + b, 0) / fixesAll.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixesAll)}번 (멈춤 탓 ${sum(bad, (d) => d?.fixStall)}, 몸 닿음 탓 ${sum(bad, (d) => d?.fixContact)})`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && stalled === 0 && Math.max(...fixesAll) <= GOLD.fixBadPerMin * (BAD_S / 60));
+    row(`서울: sim 어긋남`, `${simR}번`, `${GOLD.simDiverged}번`, joinedBad === BOTS && simR === GOLD.simDiverged);
+    throw { remoteDone: true };
+  }
   // ---------------------------------------------------- 지연 없이
   log(`지연 없이 ${CLEAN_S}초 (가짜 플레이어 하나를 5초마다 ${PAUSE_MS}ms 멈춤)`);
   const clean = await play(0, `ws://127.0.0.1:${port}/ws`, CLEAN_S, PAUSE_MS);
@@ -206,9 +243,9 @@ try {
   const stalled = bad.filter((b) => b.done?.stallCount > 0).length;
   row(`내 몸 맞춤: 왕복 100ms 흔들림 30ms ${BAD_S}초, 멈춤 탓과 몸 닿음 탓을 뺀 것 (한 사람)${PAUSE_BAD ? " (하나를 멈춤)" : ""}`, `평균 ${(fixes.reduce((a, b) => a + b, 0) / fixes.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixes)}번 (모두 ${all}번 가운데 멈춤 탓 ${stall}, 몸 닿음 탓 ${contact}. 멈춘 적 있는 가짜 플레이어 ${stalled}명)`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && Math.max(...fixes) <= GOLD.fixBadPerMin * (BAD_S / 60));
 } catch (e) {
-  row("돌리기", `못 잼: ${e.message}`, "끝까지", false);
+  if (!e?.remoteDone) row("돌리기", `못 잼: ${remote ? remote.mask(e.message) : e.message}`, "끝까지", false);
 } finally {
-  if (server.exitCode == null) server.kill("SIGTERM");
+  if (server && server.exitCode == null) server.kill("SIGTERM");
 }
 
 console.log(table(["줄", "잰 값", "금", ""], rows.map((r) => [r.name, r.value, r.gold, r.ok ? "○" : "×"])));
