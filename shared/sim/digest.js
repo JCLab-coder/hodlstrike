@@ -4,7 +4,8 @@
 // 지문에 넣는 상태: 판에서 바뀌는 것 모두. 충돌 상자(boxes)는 평면도에서 만들어 바뀌지 않으므로 뺀다.
 // 든 무기(weapon)는 inventory 안의 하나라 이름만 넣는다.
 export function stateOf(g) {
-  const { boxes, weapon, ...rest } = g;
+  // bodies 는 판 밖이 틱마다 넣는 다른 사람의 몸 (기획서 3-7). 그 틱의 움직임에 들어간 결과만 지문에 남는다
+  const { boxes, weapon, bodies, ...rest } = g;
   return { ...rest, weapon: weapon.id };
 }
 

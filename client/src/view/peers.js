@@ -154,5 +154,12 @@ export function createPeers(scene, models, fx, moves) {
       views.delete(id);
     }
   }
-  return { update, views, strides };
+  // 서버가 정한 맞힘을 그리는 장 (기획서 3-7): 맞은 사람의 군인이 맞은 부위로 움찔한다 (과녁 그림과 같은 lastHit)
+  function hit(id, { tick, part, point, dir }) {
+    const v = views.get(id);
+    if (!v) return;
+    v.obj.lastHitTick = tick;
+    v.obj.lastHit = { tick, part, point, dir };
+  }
+  return { update, views, strides, hit };
 }

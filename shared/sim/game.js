@@ -14,6 +14,7 @@ import { bodyHeight, createPlayer, eyeHeight, posture, stepPlayer } from "./play
 import { pointAt, rayBox, rayFloor } from "./raycast.js";
 import { createTargets, damageTarget, stepTargets, targetColliders, targetHitboxes } from "./targets.js";
 import { createWeapon, drawWeapon, holsterWeapon, settlePosture, stepWeapon, wouldShoot } from "./weapon.js";
+import { bodyColliders } from "./versus.js";
 
 // spawnId: 시작 자리를 고른다 (없으면 첫 자리). 달린 시간을 재는 검사(harness/maprun.mjs)가 팀마다 자리를 골라 쓴다
 // boxes: 같은 평면도로 미리 만든 충돌 상자 (서버가 자리마다 새로 만들지 않고 나눠 쓴다. 판은 상자를 바꾸지 않는다). 없으면 만든다
@@ -30,6 +31,7 @@ export function createGame(plan, seed = 1, spawnId = null, boxes = buildCollider
     inventory,
     weapon: inventory[DEFAULT_WEAPON], // 지금 든 무기 (inventory 안의 하나)
     targets: createTargets(plan),
+    bodies: [], // 이번 틱에 내 몸을 막는 다른 사람의 몸 [x, y, z, 높이] (기획서 3-7). 판 밖(서버의 방, 화면)이 틱마다 넣는다
     stats: { shots: 0, hits: 0, kills: 0 },
     recoil: createRecoil(), // 반동으로 시점이 어긋난 각도 (sim/recoil.js)
     grenades: [], // 날아가거나 바닥에 놓인 수류탄 (sim/grenade.js)
@@ -59,13 +61,13 @@ export function stepGame(g, input) {
   }
   if (h.dead) input = { yaw: input.yaw, pitch: input.pitch };
 
-  // 서 있는 과녁도 벽처럼 몸을 막는다
+  // 서 있는 과녁과 가까이 있는 다른 사람의 몸도 벽처럼 몸을 막는다
   const p = g.player;
   const [x0, y0] = [p.x, p.y];
   // 든 무기의 무게(저격총은 확대한 채 더 느리다)와 맞은 뒤 잠깐 느려짐을 곱한다
   const held = weaponDef(g.weapon.id);
   const weight = g.weapon.scoped && held.scopedMoveSpeedMultiplier ? held.scopedMoveSpeedMultiplier : held.moveSpeedMultiplier;
-  stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes, targetColliders(g.targets));
+  stepPlayer(p, { ...input, speedScale: weight * (tick < g.slowUntilTick ? HURT.slowScale : 1) }, g.boxes, [...targetColliders(g.targets), ...bodyColliders(g.bodies)]);
   // 발소리는 밟고 있는 재질을 싣는다 (바닥 구역, 또는 올라선 상자와 지붕)
   if (!h.dead && footstep(h, p, Math.hypot(p.x - x0, p.y - y0))) events.push({ type: "footstep", at: [p.x, p.y, p.z], material: groundMaterialAt(g.boxes, p.x, p.y, p.z, PLAYER.radius) });
 
@@ -310,6 +312,15 @@ function cross(a, b) {
   return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 }
 
+// 다른 사람이 준 피해 (기획서 3-7): 서버의 방이 판정하고, 맞은 사람의 판에 그 틱을 돈 뒤 넣는다. 맞은 사람의 화면도 서버가 알려 준
+// 같은 자리(snap 의 hurts)에서 확인된 판에 같은 것을 넣는다 (shared/net/predict.js). 혼자 하는 판에서 맞는 것과 같은 길이다.
+// 일어난 일(playerHit, 쓰러지면 playerDown)을 돌려준다. 이미 쓰러졌으면 빈 목록.
+export function hurtByOther(g, part, raw, penetration, from, tick = g.tick) {
+  const events = [];
+  damagePlayer(g, part, raw, penetration, from, tick, events);
+  return events;
+}
+
 // 플레이어가 다친다. 쓰러지면 playerDown 도 낸다.
 function damagePlayer(g, part, raw, penetration, from, tick, events, dist) {
   const ev = hurtPlayer(g.health, part, raw, penetration, from, tick);
@@ -328,7 +339,7 @@ export function flinchPlayer(g, damage, tick) {
 }
 
 // 플레이어 몸의 다리, 몸통, 머리 가운데 (폭발이 보이는지 볼 점). 과녁과 같은 비율을 지금 몸 높이에 맞춘다.
-function bodyPoints(p) {
+export function bodyPoints(p) {
   const top = Math.max(...Object.values(TARGET.parts).map((q) => q.z[1]));
   const k = bodyHeight(p) / top;
   return ["legs", "body", "head"].map((part) => {

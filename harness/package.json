@@ -57,7 +57,11 @@
     "stride": "node stride.mjs",
     "peersteps": "node peersteps.mjs",
     "synclive": "node synclive.mjs",
-    "pauselive": "node pauselive.mjs"
+    "pauselive": "node pauselive.mjs",
+    "hits": "node hits.mjs",
+    "hitlive": "node hitlive.mjs",
+    "bodies": "node bodies.mjs",
+    "bodylive": "node bodylive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -4,7 +4,7 @@
 // (3-1 의 같은 입력 같은 상태): 그것이 '확인된 판'(confirmed)이다. 내가 먼저 돌린 판의 그 입력 뒤 지문이 확인된 판과 다르면(서버가
 // 들고 간 틱이 끼었다) 확인된 판에 아직 확인되지 않은 입력을 다시 얹어 내 판을 바꾼다. 그때 내 몸이 1cm 넘게 옮겨지면 '맞춘 일' 로 센다.
 
-import { createGame, stepGame } from "../sim/game.js";
+import { createGame, hurtByOther, stepGame } from "../sim/game.js";
 import { tickDigest } from "../sim/digest.js";
 import { foldDropped, heldInput, neutralInput, wireInput } from "./protocol.js";
 
@@ -42,17 +42,21 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
   const predicted = game ?? cloneGame(confirmed);
   let last = neutralInput(confirmed.player.yaw);
   const offset = [0, 0, 0]; // 보이는 자리 덧값 (화면의 내 몸 = 내 판의 몸 + 이것)
-  const pending = []; // 보냈지만 아직 확인되지 않은 입력 { seq, input, wire, digest }
+  const pending = []; // 보냈지만 아직 확인되지 않은 입력 { seq, input, wire, digest, bodies (그 틱에 내 판을 막은 다른 사람의 몸) }
   // corrections: 내 몸을 옮긴 일. 그 가운데 heldFixes 는 서버가 들고 간 틱이 낀 snap 의 것.
   // simDiverged: 서버가 실제로 받은 입력으로만 돈 snap 인데 내 판의 지문과 다른 일 (sim 어긋남, 옮긴 거리와 상관없이 센다)
-  const stats = { corrections: 0, heldFixes: 0, simDiverged: 0, rebuilds: 0, serverMismatch: 0 };
+  // contactFixes: 몸이 닿아(내 판이나 서버가 다른 사람의 몸에 막힌 틱이 낀) 어긋난 snap 의 맞춤 (기획서 3-7)
+  const stats = { corrections: 0, heldFixes: 0, contactFixes: 0, simDiverged: 0, rebuilds: 0, serverMismatch: 0 };
 
   // 다시 세우고 내 몸이 옮겨진 양 [x, y, z] 를 돌려준다
   function rebuild() {
     const p = predicted.player;
     const before = [p.x, p.y, p.z];
     const c = cloneGame(confirmed);
-    for (const q of pending) q.digest = tickDigest(c, stepGame(c, q.input));
+    for (const q of pending) {
+      c.bodies = q.bodies;
+      q.digest = tickDigest(c, stepGame(c, q.input));
+    }
     assignGame(predicted, c);
     stats.rebuilds += 1;
     return [p.x - before[0], p.y - before[1], p.z - before[2]];
@@ -64,19 +68,22 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
     stats,
     // 보이는 자리 덧값 [x, y, z] (화면은 내 몸 자리에 이것을 더해 그린다)
     viewOffset: () => offset,
-    // 이번 틱의 내 입력 (클라이언트 모양). 내 판에 바로 넣고 그 틱의 일을 돌려준다
-    local(seq, input) {
+    // 이번 틱의 내 입력 (클라이언트 모양). 내 판에 바로 넣고 그 틱의 일을 돌려준다.
+    // bodies: 내 몸을 막을 다른 사람의 몸 (versus.js 의 nearBodies, 받은 가장 새 snap 의 자리로)
+    local(seq, input, bodies = []) {
+      predicted.bodies = bodies;
       const events = stepGame(predicted, input);
       const len = Math.hypot(...offset);
       if (len > 0) {
         const k = (len - Math.min(len, Math.max(len * SMOOTH_RATE, SMOOTH_MIN), SMOOTH_MAX)) / len;
         for (let i = 0; i < 3; i++) offset[i] *= k;
       }
-      pending.push({ seq, input, wire: wireInput(input), digest: tickDigest(predicted, events) });
+      pending.push({ seq, input, wire: wireInput(input), digest: tickDigest(predicted, events), bodies });
       return events;
     },
     // 서버의 snap: 확인된 판을 그 차례대로 돌리고, 어긋났으면 내 판을 다시 세운다.
-    // 돌려주는 것: corrected (내 몸이 1cm 넘게 옮겨졌다), cause ('held' 들고 간 틱이 낀 snap, 'sim' 받은 입력으로만 돌았는데 어긋남, 아니면 null),
+    // 돌려주는 것: corrected (내 몸이 1cm 넘게 옮겨졌다), cause ('held' 들고 간 틱이 낀 snap, 'hurt' 다른 사람에게 맞은 snap,
+    // 'contact' 몸이 닿은 틱이 낀 snap, 'sim' 받은 입력으로만 돌았는데 어긋남, 아니면 null), external (맞아서 일어난 일),
     // delta (옮겨진 양 [x, y, z]), truth (방 시각마다 서버가 가진 내 자리, [방 시각, { x, y, z, dead }])
     onSnap(snap) {
       const applied = snap.applied ?? [];
@@ -84,6 +91,10 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
       const truth = [];
       let dirty = false;
       let held = false;
+      let hurt = false;
+      let contact = false;
+      const near = new Map((snap.near ?? []).map(([at, list]) => [at, list]));
+      const external = []; // 다른 사람에게 맞아 확인된 판에서 일어난 일 (playerHit, playerDown). 화면이 소리로 낸다
       let d = null;
       applied.forEach((seq, k) => {
         let input;
@@ -99,6 +110,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
             dirty = true;
           } else {
             pend = pending[i];
+            if (pend.bodies.length) contact = true;
             // 앞의 번호를 건너뛰었다: 서버가 들고 간 틱 뒤 뒤늦게 닿은 입력을 버리고 그 누름을 이 입력에 접었다 (서버와 같은 셈)
             const skipped = pending.slice(0, i);
             pending.splice(0, i + 1);
@@ -112,20 +124,29 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
             }
           }
         }
+        // 서버가 이 틱에 내 몸을 막는 데 쓴 다른 사람의 몸 (없으면 빈 것)
+        confirmed.bodies = near.get(k) ?? [];
+        if (confirmed.bodies.length) contact = true;
         d = tickDigest(confirmed, stepGame(confirmed, input));
         if (pend && pend.digest !== d) dirty = true;
+        // 이 틱을 돈 뒤 다른 사람에게 맞은 것 (서버의 방과 같은 자리, 기획서 3-7). 내 판은 그것을 몰랐으니 다시 세운다
+        for (const [at, part, raw, pen, fx, fy, fz] of snap.hurts ?? []) {
+          if (at !== k) continue;
+          external.push(...hurtByOther(confirmed, part, raw, pen, [fx, fy, fz]));
+          dirty = hurt = true;
+        }
         const p = confirmed.player;
         truth.push([snap.rt - (n - 1 - k), { x: p.x, y: p.y, z: p.z, dead: confirmed.health.dead }]);
       });
       if (n && snap.digest && d !== snap.digest) stats.serverMismatch += 1;
-      const cause = dirty ? (held ? "held" : "sim") : null;
+      const cause = dirty ? (held ? "held" : hurt ? "hurt" : contact ? "contact" : "sim") : null;
       if (cause === "sim") stats.simDiverged += 1;
       const delta = dirty ? rebuild() : [0, 0, 0];
       for (let i = 0; i < 3; i++) offset[i] -= delta[i];
       if (!smooth || predicted.health.dead || Math.hypot(...offset) > SMOOTH_SNAP) offset.fill(0);
       const corrected = Math.hypot(...delta) > MOVED_M;
-      if (corrected) (stats.corrections += 1), held && (stats.heldFixes += 1);
-      return { corrected, cause, delta, truth };
+      if (corrected) (stats.corrections += 1), held && (stats.heldFixes += 1), cause === "contact" && (stats.contactFixes += 1);
+      return { corrected, cause, delta, truth, external };
     },
   };
 }

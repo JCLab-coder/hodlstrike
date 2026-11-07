@@ -207,6 +207,7 @@ const input = createInput(canvas, player.yaw, (locked) => {
 // 다시 붙어 돌아온 것(resumed)은 서버가 판을 멈춰 두었으므로 그대로 잇는다. 화면의 틱은 되돌리지 않는다 (서버의 틱과 맞추는 것은 3-6).
 // 시험장(?map=block)은 서버의 맵이 아니라 같이 하기를 숨긴다
 netPanel.hidden = BLOCK_MAP;
+const BLOOD_PULL = 0.15; // m (0.35 로 늘려도 눈에 띄는 때가 거의 같았고, 옆에서 보면 피가 몸에서 떠 보인다)
 const online = createOnline({
   input,
   game,
@@ -222,6 +223,22 @@ const online = createOnline({
   // 다른 사람의 발소리: 그 사람이 밟은 바닥 재질의 녹음을 그 자리에서 (방향과 거리, 공간 울림은 audio.js 의 play 가)
   onStep(material, at) {
     sounds.footstep(material, at);
+  },
+  // 서버가 정한 맞힘 (기획서 3-7): 이어 그리는 시각이 판정의 방 시각에 닿은 장에 맞은 사람 몸에 피와 움찔
+  onHit(h) {
+    const [, victim, part, , , , killed, , , , px, py, pz, dx, dy, dz] = h;
+    const shown = part === "blast" ? "body" : part;
+    // 피는 탄이 날아간 쪽(몸 너머)으로 튀고(과녁과 같다), 들어간 자리에서 쏜 쪽으로도 한 번 튄다. 맞은 점(판정 상자의 겉)에서 쏜 쪽으로
+    // BLOOD_PULL 당겨 낸다. 탄 방향으로만 튀게 했을 때는 군인 그림(배낭, 팔)이 판정 상자보다 튀어나와 피가 그림 안에서 생기고 몸 너머로
+    // 튀어, 등 뒤에서 쏜 사람에게는 허리 옆 방울 몇 개만 보였다 (harness/hitlive.mjs 의 피_가까이.png, 2026-11-07)
+    const at = [px - dx * BLOOD_PULL, py - dy * BLOOD_PULL, pz - dz * BLOOD_PULL];
+    addBlood(impacts, { kind: "target", part: shown, point: at }, [dx, dy, dz], game.tick, game.boxes);
+    addBlood(impacts, { kind: "target", part: shown, point: at }, [-dx, -dy, -dz * 0.3 + 0.3], game.tick, game.boxes);
+    peers?.hit(victim, { tick: game.tick, part: shown, point: [px, py, pz], dir: [dx, dy, dz], killed: !!killed });
+  },
+  // 내가 맞은 것 (서버의 판정을 받은 때): 맞은 소리와 쓰러지는 소리. 붉은 가장자리, 화살표, 체력은 내 판의 체력에서 (updateHud)
+  onHurt(events) {
+    for (const ev of events) handleEvent(ev, game.tick);
   },
 });
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
@@ -526,6 +543,23 @@ function hitPerson(hit, dir, tick) {
   if (hit?.kind === "target") addBlood(impacts, hit, dir, tick, game.boxes);
 }
 
+// 맞힘 표시: 조준점이 잠깐 바뀌고 맞힌 자리에서 맞힌 소리 (연습 과녁은 sim 의 hit, 사람은 화면이 먼저 정한 ev.person)
+function markHit(part, killed, at, tick) {
+  if (part === "head") {
+    sounds.headshot(killed, at);
+    lastHeadshotTick = tick;
+  } else {
+    sounds.hit(killed, at);
+  }
+  crosshair.classList.remove("hit");
+  void crosshair.offsetWidth; // 애니메이션을 처음부터 다시
+  crosshair.classList.add("hit");
+}
+// 다른 사람을 먼저 맞혔다 (기획서 3-7, 판정은 서버). 피는 서버의 판정이 이어 그리는 시각에 닿을 때 (onHit)
+function markPerson(ev, tick) {
+  if (ev.person) markHit(ev.person.part, false, ev.person.point, tick);
+}
+
 // sim 이 낸 일을 그림과 소리로 바꾼다
 function handleEvent(ev, tick) {
   switch (ev.type) {
@@ -536,12 +570,14 @@ function handleEvent(ev, tick) {
       if (!(predictedShot && predictedShot.tick === tick && predictedShot.weapon === ev.weapon)) sounds.shot(ev.weapon);
       hitWorld(ev.hit, tick);
       hitPerson(ev.hit, ev.dir, tick);
+      markPerson(ev, tick);
       break;
     case "swing":
     case "stab":
       noteViewmodelEvent(vm, ev, tick, game.weapon.id);
-      sounds[ev.type](ev.hit?.kind ?? null);
+      sounds[ev.type](ev.person ? "target" : ev.hit?.kind ?? null);
       hitPerson(ev.hit, ev.dir, tick);
+      markPerson(ev, tick);
       break;
     case "draw":
       sounds.draw(ev.weapon);
@@ -602,16 +638,7 @@ function handleEvent(ev, tick) {
     case "hit": {
       // 맞은 소리는 맞은 군인의 자리에서 (머리는 1.65m, 몸은 1.1m 높이쯤)
       const t = game.targets.find((x) => x.id === ev.targetId);
-      const at = t ? [t.x, t.y, ev.part === "head" ? 1.65 : 1.1] : null;
-      if (ev.part === "head") {
-        sounds.headshot(ev.killed, at);
-        lastHeadshotTick = tick;
-      } else {
-        sounds.hit(ev.killed, at);
-      }
-      crosshair.classList.remove("hit");
-      void crosshair.offsetWidth; // 애니메이션을 처음부터 다시
-      crosshair.classList.add("hit");
+      markHit(ev.part, ev.killed, t ? [t.x, t.y, ev.part === "head" ? 1.65 : 1.1] : null, tick);
       break;
     }
   }

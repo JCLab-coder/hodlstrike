@@ -1,6 +1,7 @@
 // 방 하나: 자리(seat)마다 sim 한 판을 들고, 서버의 게임 시계가 틱을 넘길 때마다(stepRoom) 줄 선 입력을 하나씩 넣는다.
 // 판정은 모두 sim(shared/sim, 클라이언트와 같은 파일)이 정한다. 클라이언트는 입력만 보낸다 (기획서 3-1).
-// 아직 자리마다 판이 따로다: 같은 방 사람의 자리, 자세, 걸음, 발소리를 서로에게 보낸다 (3-4, 3-6). 몸끼리 막기와 서로 맞히기는 3-7.
+// 자리마다 판이 따로다: 같은 방 사람의 자리, 자세, 걸음, 발소리를 서로에게 보낸다 (3-4, 3-6). 서로 맞히기(3-7)는 방이 한 틱에 자리를
+// 모두 돌린 뒤 그 틱의 공격과 폭발을 다른 사람의 판정 상자와 몸에 대어 판정하고(shared/sim/versus.js), 피해를 맞은 사람의 판에 넣는다.
 // 입력은 틱마다 넣지만 보내기는 SNAP_TICKS 틱마다 한 번 (snap, 기획서 3-6).
 // 방들, 연결, token, 방 이름은 lobby.js 가 맡는다. 시계와 소켓은 모른다.
 //
@@ -8,7 +9,12 @@
 // 그 자리로 돌아간다. 'bye' 나 장난으로 끊긴 자리는 바로 지운다.
 
 import { TICK_RATE, ticks } from "../../shared/config.js";
-import { createGame, stepGame } from "../../shared/sim/game.js";
+import { bodyPoints, createGame, hurtByOther, stepGame } from "../../shared/sim/game.js";
+import { rawDamage } from "../../shared/sim/damage.js";
+import { blastOn } from "../../shared/sim/grenade.js";
+import { playerHitboxes } from "../../shared/sim/health.js";
+import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
+import { weaponDef } from "../../shared/weapons.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
@@ -19,7 +25,7 @@ const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 export function createRoom({ name, plan, map, seed = 1, boxes }) {
-  return { name, plan, map, seed, boxes, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [] };
+  return { name, plan, map, seed, boxes, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
 }
 
 const teamCount = (room, team) => [...room.seats.values()].filter((s) => s.team === team).length;
@@ -52,12 +58,15 @@ function startGame(room, seat, wantSpawn, tick = seat.game?.tick ?? 0) {
   seat.started = false;
   seat.owed = 0;
   seat.applied = [];
+  seat.hurts = [];
+  seat.judged = [];
+  seat.near = [];
   seat.last = neutralInput(seat.game.player.yaw);
   seat.lastDigest = null;
 }
 
 export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0 }) {
-  const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null, buffering: true, applied: [], life: 0 };
+  const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null, buffering: true, applied: [], life: 0, hurts: [], judged: [], near: [] };
   room.seats.set(id, seat);
   startGame(room, seat, spawn, tick);
   room.emptySince = null;
@@ -106,6 +115,57 @@ function shown(seat) {
   return encodeOther({ id: seat.id, team: seat.team, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, h: bodyHeight(p), dead: seat.game.health.dead, grounded: p.grounded, gait: gaitOf(seat), life: seat.life });
 }
 
+const r3 = (v) => Math.round(v * 1000) / 1000;
+
+// 맞을 수 있는 사람: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 맞지 않는다, 기획서 3-7). 나는 빼고
+function people(room, me) {
+  const out = [];
+  for (const s of room.seats.values()) if (s !== me && s.conn && !s.game.health.dead) out.push({ id: s.id, seat: s, boxes: playerHitboxes(s.game.player, s.game.health) });
+  return out;
+}
+
+// 내 몸을 막을 수 있는 다른 사람의 몸: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 막지 않는다)
+function bodiesOf(room, me) {
+  const out = [];
+  for (const s of room.seats.values()) {
+    if (s === me || !s.conn || s.game.health.dead) continue;
+    const p = s.game.player;
+    out.push({ x: p.x, y: p.y, z: p.z, h: bodyHeight(p) });
+  }
+  return out;
+}
+
+// 맞은 사람의 판에 피해를 넣고, 그 사람의 snap 에 같은 자리를 싣고(hurts), 방의 맞힘(hits)에 적는다
+function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, point, dir, shownPart, rt) {
+  const [hit, down] = hurtByOther(victim.game, part, raw, penetration, from);
+  if (!hit) return;
+  victim.hurts.push([victim.applied.length - 1, part, raw, penetration, ...from]);
+  room.hits.push([shooter.id, victim.id, shownPart, r3(raw), hit.damage, hit.hp, down ? 1 : 0, rt, victim.game.tick, seq, ...point.map(r3), ...dir.map(r3)]);
+}
+
+// 한 사람의 공격 하나를 판정한다. 쏘기, 휘두르기, 찌르기는 쏜 사람에게 판정을 돌려준다 (judged). 폭발은 다른 사람 몸마다
+function judge(room, seat, ev, seq, rt) {
+  if (ev.type === "burst") {
+    const { blast, armorPenetration } = weaponDef(ev.weapon);
+    if (!blast) return;
+    for (const v of people(room, seat)) {
+      const r = blastOn(room.boxes, bodyPoints(v.seat.game.player), ev.at, blast);
+      if (!r) continue;
+      const p = v.seat.game.player;
+      const away = [p.x - ev.at[0], p.y - ev.at[1], 0];
+      const len = Math.hypot(...away) || 1;
+      // 방탄복은 폭발을 몸통 피해로 막는다 (혼자 하는 판과 같다)
+      hurtSeat(room, seat, seq, v.seat, "body", r.raw, armorPenetration, ev.at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt);
+    }
+    return;
+  }
+  const h = judgeAttack(ev, people(room, seat), room.boxes);
+  seat.judged.push([seq, h ? h.id : 0, h ? h.part : null]);
+  if (!h) return;
+  const def = attackDamageDef(ev);
+  hurtSeat(room, seat, seq, room.seats.get(h.id), h.part, rawDamage(def, h.part, h.dist), def.armorPenetration, ev.origin, h.point, h.dir, h.part, rt);
+}
+
 // 게임 시계 한 틱: 붙어 있는 자리마다 줄 선 입력 하나(없으면 지난 입력을 들고 간다)로 sim 을 돌리고, 같은 방 다른 사람의 자리와 함께
 // 결과를 알린다. 끊긴 자리의 판은 멈춰 두고, 끊긴 지 HOLD_TICKS 가 지나면 지운다. 이 틱에 일어난 일의 수를 돌려준다 (서버 기록용)
 export function stepRoom(room) {
@@ -119,6 +179,7 @@ export function stepRoom(room) {
     for (const seat of room.seats.values()) seat.conn?.send(r);
   }
   const rt = room.tick + 1; // 이 틱을 돌고 난 방 시각
+  const attacks = [];
   for (const seat of room.seats.values()) {
     if (!seat.conn) continue;
     // 입력은 INPUT_BUFFER 개 모일 때까지 기다렸다 하나씩 쓴다. 모자라면 지난 입력을 들고 간다.
@@ -140,25 +201,43 @@ export function stepRoom(room) {
     const input = next ? next.input : heldInput(seat.last);
     seat.last = input;
     if (next) seat.appliedSeq = next.seq;
+    // 몸끼리 막기 (기획서 3-7): 자리를 차례로 돌리며 그 순간 다른 사람의 자리(먼저 돈 사람은 돈 뒤)로 막는다. 쓴 몸을 snap 에 싣는다
+    const bodies = nearBodies(seat.game.player, bodiesOf(room, seat));
+    seat.game.bodies = bodies;
+    if (bodies.length) seat.near.push([seat.applied.length, bodies]);
     const events = stepGame(seat.game, input);
     count += events.length;
     seat.lastDigest = tickDigest(seat.game, events);
     seat.applied.push(next ? next.seq : null);
     for (const ev of events) {
       if (ev.type === "footstep") room.steps.push([seat.id, ev.material, ...ev.at.map((v) => Math.round(v * 100) / 100), rt]);
-      if (ev.type === "playerRespawn") seat.life += 1;
+      if (ev.type === "playerRespawn") (seat.life += 1), room.spawns.push([seat.id, seat.game.tick - 1, rt]);
+      if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: next ? next.seq : null });
     }
   }
+  // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
+  for (const { seat, ev, seq } of attacks) judge(room, seat, ev, seq, rt);
   // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {
     const everyone = [...room.seats.values()].map((s) => [s.id, shown(s)]);
     for (const seat of room.seats.values()) {
       if (!seat.conn) continue;
-      seat.conn.send({ t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others: everyone.filter(([id]) => id !== seat.id).map(([, o]) => o), steps: room.steps.filter((s) => s[0] !== seat.id) });
+      const snap = { t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others: everyone.filter(([id]) => id !== seat.id).map(([, o]) => o), steps: room.steps.filter((s) => s[0] !== seat.id) };
+      if (seat.hurts.length) snap.hurts = seat.hurts;
+      if (seat.judged.length) snap.judged = seat.judged;
+      if (seat.near.length) snap.near = seat.near;
+      if (room.hits.length) snap.hits = room.hits;
+      if (room.spawns.length) snap.spawns = room.spawns;
+      seat.conn.send(snap);
       seat.applied = [];
+      seat.hurts = [];
+      seat.judged = [];
+      seat.near = [];
     }
     room.steps = [];
+    room.hits = [];
+    room.spawns = [];
   }
   if (room.seats.size === 0) room.emptySince ??= room.tick;
   room.tick += 1;

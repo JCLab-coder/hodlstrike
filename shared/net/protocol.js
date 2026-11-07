@@ -19,13 +19,19 @@
 //                                             rt 는 방 시각 (방이 돈 틱 수), tick 은 내 판의 다음 틱, applied 는 지난 snap 뒤로 돈 내 틱마다 쓴
 //                                             입력 번호 (들고 간 틱은 null), digest 는 마지막 틱 뒤의 지문, others 는 같은 방 다른 사람
 //                                             (encodeOther 의 배열), steps 는 그동안 난 다른 사람의 발소리 [id, 재질, x, y, z, 방 시각]
+//                                             (3-7) hurts: 내가 맞은 것 [applied 의 몇 번째 틱 뒤, 부위, 방어구 전 피해, 관통력, 쏜 자리 x, y, z],
+//                                             judged: 내 공격의 판정 [입력 번호(들고 간 틱은 null), 맞은 사람 id(없으면 0), 부위],
+//                                             hits: 방의 맞힘 모두 [쏜 사람, 맞은 사람, 부위('blast' 는 폭발), 방어구 전 피해, 피해, 남은 체력,
+//                                             쓰러짐 0/1, 방 시각, 맞은 사람 판의 틱, 쏜 사람의 입력 번호, 맞은 점 x, y, z, 방향 x, y, z],
+//                                             spawns: 다시 태어남 [id, 그 사람 판의 틱, 방 시각],
+//                                             near: 내 몸을 막은 다른 사람의 몸 [applied 의 몇 번째 틱, [[x, y, z, 높이], ...]] (몸끼리 막기)
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
 //   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
 //   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 5; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6)
+export const PROTOCOL = 6; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)
@@ -47,11 +53,11 @@ export const INPUT_BUFFER = 2; // 서버가 사람마다 모아 두는 입력: �
 // 들고 간 틱 뒤 뒤늦게 몰려 온 입력은 이만큼만 남기고 들고 간 틱 수만큼 버린다 (OWED_TICKS, foldDropped)
 // 다른 사람의 걸음 (군인 동작 고르기): 서 있기, Shift 로 천천히 걷기, 뛰기(그냥 걷기), 앉아 서기, 앉아 걷기, 공중
 export const GAITS = ["idle", "walk", "run", "crouch_idle", "crouch_walk", "air"];
-const r2 = (v) => Math.round(v * 100) / 100;
 const r3 = (v) => Math.round(v * 1000) / 1000;
-// 다른 사람 하나를 짧은 배열로: [id, 팀(0 청랑, 1 적호), x, y, z, yaw, pitch, 몸 높이, 표시(1 쓰러짐, 2 땅을 딛음), 걸음, 다시 태어난 수]
+// 다른 사람 하나를 짧은 배열로: [id, 팀(0 청랑, 1 적호), x, y, z, yaw, pitch, 몸 높이, 표시(1 쓰러짐, 2 땅을 딛음), 걸음, 다시 태어난 수].
+// 자리와 몸 높이는 mm (3-7: cm 였을 때는 서 있는 사람을 화면이 먼저 판정할 때 상자 가장자리에서 서버와 갈릴 수 있었다)
 export function encodeOther(o) {
-  return [o.id, o.team === "tiger" ? 1 : 0, r2(o.x), r2(o.y), r2(o.z), r3(o.yaw), r3(o.pitch), r2(o.h), (o.dead ? 1 : 0) | (o.grounded ? 2 : 0), GAITS.indexOf(o.gait), o.life];
+  return [o.id, o.team === "tiger" ? 1 : 0, r3(o.x), r3(o.y), r3(o.z), r3(o.yaw), r3(o.pitch), r3(o.h), (o.dead ? 1 : 0) | (o.grounded ? 2 : 0), GAITS.indexOf(o.gait), o.life];
 }
 export function decodeOther(a) {
   return { id: a[0], team: a[1] ? "tiger" : "wolf", x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1), grounded: !!(a[8] & 2), gait: GAITS[a[9]] ?? "idle", life: a[10] };

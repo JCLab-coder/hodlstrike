@@ -11,7 +11,11 @@
 //     GC 로 멈춘 것처럼). 그래서 들고 간 틱 뒤의 맞춤이 맥이 우연히 멈추기를 기다리지 않고 반드시 생긴다.
 //  3') 들고 간 틱 뒤 맞춤의 시점 튐: 틱마다 보이는 내 자리가 입력으로 간 거리 밖으로 움직인 크기가 0.1m 넘는 장 0 (두 판 모두).
 //     멈춘 가짜 플레이어가 들고 간 틱 뒤 맞춤을 3번 넘게 겪어야 잰 것으로 친다.
-//  3'') 왕복 100ms 에서 내 몸을 맞춘 일 1분에 2번 이하 (까닭 가리지 않고).
+//  3'') 왕복 100ms 판: sim 어긋남 0번, 그리고 내 몸을 맞춘 일 가운데 멈춤 탓(서버가 지난 입력으로 돈 snap 이고 그 가짜 플레이어의 입력
+//      펌프가 25ms 넘게 멈춘 것이 그 snap 을 받기 400ms 안에 끝났다, syncbot.mjs)과 몸 닿음 탓을 뺀 것이 한 사람 1분에 2번 이하.
+//      뺀 것은 3') 의 시점 튐이 지킨다. --pause-bad: 이 판에서도 가짜 플레이어 하나를 멈춰 가르는 셈이 멈춤 탓만 거르는지 본다.
+//      옛 줄 (2026-11-07 가름): '왕복 100ms 에서 내 몸 맞춤 1분에 2번 이하 (까닭 가리지 않고)'. 옛 값: 커밋 전 검사에서 가장 많은 사람
+//      6번, 5번 (두 판 모두 가짜 플레이어 열이 함께 67 ~ 158ms 멈췄다. 그 사이 따로 돌린 판은 1번).
 //  4) 한 사람이 받는 양: 1초 창 가운데 가장 많은 것이 30KB 이하 (10명 방).
 // 옛 줄 '내 몸 맞춤: 지연 없이 10분에 0번' 은 3) 과 3') 으로 갈랐다 (2026-11-07). 옛 값: 10분 판 28번, 1분 판 한 번 7번. 모두 이 맥이
 // 통째로 멈춘 때(서버와 가짜 플레이어가 함께 41 ~ 170ms) 들고 간 틱 뒤의 맞춤이었고 sim 어긋남은 0번이었다.
@@ -43,6 +47,7 @@ const flag = (name, dflt) => {
   return i < 0 ? dflt : Number(process.argv[i + 1]);
 };
 const PAUSE_MS = flag("--pause-client-ms", 150);
+const PAUSE_BAD = process.argv.includes("--pause-bad");
 const PAUSED = 9; // 멈추는 가짜 플레이어 (B 노릇이 아닌 하나)
 const SKIP_MS = 3000; // 처음 3초는 재지 않는다 (들어오고 버퍼가 차는 동안)
 const OBSERVERS = 2; // 그린 자리를 적는 가짜 플레이어 수 (B). 나머지도 똑같이 이어 그리고 내 몸을 맞추지만 장마다 적지는 않는다
@@ -146,10 +151,10 @@ function measure(bots) {
   return { errs, jump };
 }
 
-const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, error: b.error?.code }));
+const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, error: b.error?.code }));
 
 const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
-const record = { long: LONG, stall: STALL, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
+const record = { long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
 try {
   for (const f of ["shared/net/protocol.js", "shared/net/interp.js", "shared/net/predict.js"]) if (!existsSync(join(ROOT, f))) throw new Error(`${f} 이 없다`);
   // ---------------------------------------------------- 지연 없이
@@ -176,7 +181,7 @@ try {
   relay.set({ delay: 50, jitter: 30 });
   log(`왕복 100ms 흔들림 30ms ${BAD_S}초${STALL ? " (5초마다 0.3초 멈춤)" : ""}`);
   const stallTimer = STALL ? setInterval(() => relay.stall(300), 5000) : null;
-  const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S);
+  const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, PAUSE_BAD ? PAUSE_MS : 0);
   clearInterval(stallTimer);
   record.relay = relay.stats();
   await relay.close();
@@ -190,8 +195,14 @@ try {
   const vFrames = views.reduce((a, v) => a + v.frames, 0);
   const vWorst = views.reduce((a, v) => Math.max(a, v.worst), 0);
   row(`시점 튐: 맞춤에서 한 장 사이 ${GOLD.viewJumpM}m 넘게 (두 판, 멈춘 가짜 플레이어의 들고 간 틱 뒤 맞춤 ${heldPaused}번)`, `${over}장 (본 장 ${vFrames}, 가장 큰 ${vWorst.toFixed(3)}m)`, `${GOLD.viewJumpOver}장, 들고 간 틱 뒤 맞춤 ${GOLD.heldFixesMin}번 넘게`, heldPaused > GOLD.heldFixesMin && vFrames > 1000 && over === GOLD.viewJumpOver);
-  const fixes = bad.map((b) => b.done?.fixes ?? Infinity);
-  row(`내 몸 맞춤: 왕복 100ms 흔들림 30ms ${BAD_S}초 (한 사람 평균)`, `${(fixes.reduce((a, b) => a + b, 0) / fixes.length).toFixed(1)}번 (가장 많은 사람 ${Math.max(...fixes)}번)`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && Math.max(...fixes) <= GOLD.fixBadPerMin * (BAD_S / 60));
+  const simBad = sum(bad, (d) => d?.simDiverged) + sum(bad, (d) => d?.serverMismatch);
+  row(`sim 어긋남: 왕복 100ms 흔들림 30ms ${BAD_S}초`, `${simBad}번`, `${GOLD.simDiverged}번`, joinedBad === BOTS && simBad === GOLD.simDiverged);
+  const fixes = bad.map((b) => b.done?.fixOther ?? Infinity);
+  const all = sum(bad, (d) => d?.fixes);
+  const stall = sum(bad, (d) => d?.fixStall);
+  const contact = sum(bad, (d) => d?.fixContact);
+  const stalled = bad.filter((b) => b.done?.stallCount > 0).length;
+  row(`내 몸 맞춤: 왕복 100ms 흔들림 30ms ${BAD_S}초, 멈춤 탓과 몸 닿음 탓을 뺀 것 (한 사람)${PAUSE_BAD ? " (하나를 멈춤)" : ""}`, `평균 ${(fixes.reduce((a, b) => a + b, 0) / fixes.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixes)}번 (모두 ${all}번 가운데 멈춤 탓 ${stall}, 몸 닿음 탓 ${contact}. 멈춘 적 있는 가짜 플레이어 ${stalled}명)`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && Math.max(...fixes) <= GOLD.fixBadPerMin * (BAD_S / 60));
 } catch (e) {
   row("돌리기", `못 잼: ${e.message}`, "끝까지", false);
 } finally {

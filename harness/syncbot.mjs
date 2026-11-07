@@ -16,6 +16,7 @@ const PLAN = JSON.parse(readFileSync(join(ROOT_DIR, "maps", "byeotgol.json"), "u
 const protocol = await import(join(ROOT_DIR, "shared", "net", "protocol.js"));
 const { createInterp } = await import(join(ROOT_DIR, "shared", "net", "interp.js"));
 const { createPredictor } = await import(join(ROOT_DIR, "shared", "net", "predict.js"));
+const { nearBodies } = await import(join(ROOT_DIR, "shared", "sim", "versus.js"));
 
 function mulberry(s0) {
   let s = s0 >>> 0;
@@ -64,7 +65,11 @@ const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const pauses = [];
 const depthAtPause = []; // 멈추기 바로 전 서버에 줄 선 내 입력 수 (보낸 번호 - 서버가 쓴 번호)
 
-const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, held: 0, heldAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
+// 맞춤을 까닭으로 가른다 (기획서 3-6, 2026-11-07 왕복 100ms 줄을 가름): 멈춤 탓 (서버가 지난 입력으로 돈 snap 이고, 이 가짜 플레이어의
+// 입력 펌프가 25ms 넘게 멈춘 것이 그 snap 을 받기 STALL_WINDOW_MS 안에 끝났다), 몸 닿음 탓 (맞춤의 까닭이 contact), 맞음 탓 (hurt),
+// 그 밖. 400ms 는 왕복 100ms, 두 방향 흔들림 60ms, 입력 버퍼 두 틱, snap 간격 두 틱에 여유를 둔 것
+const STALL_WINDOW_MS = 400;
+const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, fixStall: 0, fixContact: 0, fixHurt: 0, fixOther: 0, lastStallEnd: -Infinity, held: 0, heldAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
 const lag = monitorEventLoopDelay({ resolution: 5 });
 const ws = new WebSocket(url);
 ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name, ...where }));
@@ -90,9 +95,14 @@ ws.onmessage = (e) => {
     if (r.corrected && st.counting) {
       st.fixes += 1;
       if (nulls) st.fixWithHold += 1;
+      if (r.cause === "held" && now - st.lastStallEnd <= STALL_WINDOW_MS) st.fixStall += 1;
+      else if (r.cause === "contact") st.fixContact += 1;
+      else if (r.cause === "hurt") st.fixHurt += 1;
+      else st.fixOther += 1;
     }
     parentPort.postMessage({ t: "truth", list: r.truth.map(([rt, p]) => [rt, p.x, p.y, p.z, p.dead ? 1 : 0]) });
     st.view.push(msg, now);
+    st.latest = (msg.others ?? []).map(protocol.decodeOther);
   }
 };
 
@@ -110,14 +120,18 @@ parentPort.on("message", (m) => {
     let last = performance.now();
     pump = setInterval(() => {
       const t = performance.now();
-      if (t - last > 25 && st.stalls.length < 50) st.stalls.push([+((t - st.start) / 1000).toFixed(2), +(t - last).toFixed(1)]);
+      if (t - last > 25) {
+        st.lastStallEnd = t;
+        st.stallCount = (st.stallCount ?? 0) + 1;
+        if (st.stalls.length < 50) st.stalls.push([+((t - st.start) / 1000).toFixed(2), +(t - last).toFixed(1)]);
+      }
       last = t;
       const due = Math.floor(((performance.now() - st.start) / 1000) * 60);
       while (ticks < due) {
         ticks += 1;
         if (!st.pred || ws.readyState !== WebSocket.OPEN) continue;
         const input = hands(ticks);
-        st.pred.local(seq, input);
+        st.pred.local(seq, input, nearBodies(st.pred.game.player, st.latest ?? []));
         viewStep();
         ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }));
         seq += 1;
@@ -154,7 +168,7 @@ parentPort.on("message", (m) => {
     clearInterval(flushTimer);
     parentPort.postMessage({ t: "frames", list: st.frames.splice(0) });
     const kb = [...st.buckets.entries()].filter(([k]) => k * 1000 >= skipMs).map(([, v]) => v / 1024);
-    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
+    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, fixStall: st.fixStall, fixContact: st.fixContact, fixHurt: st.fixHurt, fixOther: st.fixOther, stallCount: st.stallCount ?? 0, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
     setTimeout(() => {
       ws.close();
       process.exit(0);

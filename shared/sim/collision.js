@@ -530,7 +530,9 @@ export function segmentBoxes(boxes, a, b) {
 }
 
 // 원(가운데 px, py, 반지름 r)이 상자와 위에서 보아 겹치면, 원을 밀어낼 벡터를 돌려준다. 안 겹치면 null.
+// box.round: 상자 둘레를 이만큼 둥글게 (다른 사람의 몸은 크기 0 인 상자에 round 를 둔 원기둥, 기획서 3-7)
 export function pushOutXY(px, py, r, box) {
+  if (box.round) r += box.round;
   const c = Math.cos(box.yaw);
   const s = Math.sin(box.yaw);
   // 상자 기준 좌표로 옮긴다

@@ -3,13 +3,17 @@
 // 서버에 붙으면 서버가 정한 시드와 시작 자리와 틱으로 내 sim 을 새로 시작하고, 틱마다 내 입력을 내 sim 에 먼저 넣고 서버에도 보낸다.
 // 서버의 snap 으로 내 몸을 서버 쪽으로 맞춘다 (shared/net/predict.js, 기획서 3-6). 판정은 서버가 한다.
 // 다른 사람은 snap 을 모아 두고 그리는 때마다 이어 그린다 (shared/net/interp.js). 다른 사람의 발소리는 이어 그리는 시각에 맞춰 낸다 (onStep).
+// 명중 판정 (기획서 3-7): 내 공격은 이어 그린 다른 사람에 대어 맞힘을 먼저 정한다 (ev.person, shared/sim/versus.js, 판정은 서버).
+// 서버가 정한 맞힘은 이어 그리는 시각이 그 방 시각에 닿을 때 내보내고(onHit, 맞은 사람 몸의 피), 내가 맞은 것은 snap 을 받은 때
+// 내보낸다 (onHurt, 맞은 소리. 붉은 가장자리와 화살표, 체력은 내 판의 체력에서 화면이 그린다)
 // 이름은 늘 글자로만 화면에 넣는다 (textContent). HTML 로 해석하지 않는다.
 
 import { createConnection } from "../../../shared/net/connection.js";
-import { PROTOCOL, ROOM_NAME, validName, wireInput } from "../../../shared/net/protocol.js";
+import { PROTOCOL, ROOM_NAME, decodeOther, validName, wireInput } from "../../../shared/net/protocol.js";
 import { createInterp } from "../../../shared/net/interp.js";
 import { assignGame, createPredictor } from "../../../shared/net/predict.js";
 import { createGame } from "../../../shared/sim/game.js";
+import { judgeAttack, nearBodies, shownHitboxes } from "../../../shared/sim/versus.js";
 import { createChat } from "./chat.js";
 
 const TEAM_NAME = { wolf: "청랑", tiger: "적호" };
@@ -20,11 +24,14 @@ const NICK_KEY = "hodlstrike.nick";
 // game, plan: 화면의 내 판과 평면도 (서버에 붙으면 그 판을 서버의 시드와 시작 자리로 새로 시작한다).
 // onWelcome(msg): 서버가 자리를 주었다 (처음, 팀을 바꿈. 다시 붙어 돌아온 것은 resumed). onStep(재질, 자리): 다른 사람의 발소리.
 // input: 게임의 입력 상태 (채팅을 치는 동안 게임 키를 막는다, net/chat.js)
-export function createOnline({ input, game, plan, onWelcome, onStep }) {
+// onHit(맞힘, 그리는 방 시각): 서버가 정한 맞힘 (protocol.js 의 hits 한 줄), onHurt(일 목록): 내가 맞아 일어난 일 (playerHit, playerDown)
+export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
-  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [] };
+  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], hits: [], latest: [] };
+  let hurtCount = 0;
+  let hitCount = 0;
   const chat = createChat({ input, active: () => st.welcomed, send: (text, team) => st.conn?.send({ t: "chat", text, team }) });
 
   try {
@@ -113,9 +120,19 @@ export function createOnline({ input, game, plan, onWelcome, onStep }) {
     } else if (msg.t === "error" && CHAT_ERRORS[msg.code]) {
       chat.system(CHAT_ERRORS[msg.code]);
     } else if (msg.t === "snap") {
-      st.pred?.onSnap(msg);
+      const r = st.pred?.onSnap(msg);
       st.view.push(msg, performance.now());
+      // 내 판을 막을 다른 사람의 몸은 받은 가장 새 자리로 (이어 그린 자리는 늦춤만큼 옛 자리다, 기획서 3-7)
+      st.latest = (msg.others ?? []).map(decodeOther);
       st.steps.push(...(msg.steps ?? []));
+      // 다른 사람이 맞은 것은 이어 그리는 시각에 (내가 맞은 것은 내 화면이 맞은 사람이다)
+      st.hits.push(...(msg.hits ?? []).filter((h) => h[1] !== st.me));
+      if (r?.external.length) {
+        onHurt?.(r.external);
+        // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/hitlive.mjs): 맞은 일을 받은 수와 그 snap 의 방 시각
+        hurtCount += 1;
+        document.body.dataset.hurtGot = `${hurtCount}:${msg.rt}`;
+      }
     } else if (msg.t === "error") {
       say(ERRORS[msg.code] ?? msg.reason ?? "서버가 거절했습니다");
       // 자리를 받기 전에 거절되면 연결을 닫고 로비로 돌아간다
@@ -148,7 +165,14 @@ export function createOnline({ input, game, plan, onWelcome, onStep }) {
     // 이번 틱의 입력: 방에 있으면 내 sim 에 먼저 넣고(그 틱의 일을 돌려준다) 서버에도 보낸다. 방에 없으면 null
     step(tickInput) {
       if (!st.welcomed || !st.pred) return null;
-      const events = st.pred.local(st.seq, tickInput);
+      const events = st.pred.local(st.seq, tickInput, nearBodies(game.player, st.latest));
+      // 내 공격: 지금 이어 그린 다른 사람에 대어 맞힘을 먼저 정한다 (화면의 맞힘 표시. 판정은 서버가 해서 돌려준다)
+      for (const ev of events) {
+        if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") continue;
+        const s = st.view.sample(performance.now());
+        const people = s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: shownHitboxes(o) })) : [];
+        ev.person = judgeAttack(ev, people, game.boxes);
+      }
       st.conn?.send({ t: "input", seq: st.seq, input: wireInput(tickInput) });
       st.seq += 1;
       return events;
@@ -160,6 +184,13 @@ export function createOnline({ input, game, plan, onWelcome, onStep }) {
       while (st.steps.length && st.steps[0][5] <= s.rt) {
         const [, material, x, y, z] = st.steps.shift();
         onStep?.(material, [x, y, z]);
+      }
+      while (st.hits.length && st.hits[0][7] <= s.rt) {
+        const h = st.hits.shift();
+        onHit?.(h, s.rt);
+        // 배포 빌드의 하네스가 읽는 기록: 그린 맞힘의 수, 맞은 사람, 판정의 방 시각, 그린 장의 이어 그리는 방 시각
+        hitCount += 1;
+        document.body.dataset.hitShown = `${hitCount}:${h[1]}:${h[7]}:${s.rt.toFixed(3)}`;
       }
       return [...s.others.values()];
     },
