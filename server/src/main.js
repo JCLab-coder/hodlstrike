@@ -31,6 +31,12 @@ const STATIC = arg("--static") ? resolve(arg("--static")) : null;
 const plan = JSON.parse(readFileSync(new URL(`../../maps/${MAP}.json`, import.meta.url), "utf8"));
 const lobby = createLobby({ plan, map: MAP, seed: 1 });
 const closed = { bad: 0, big: 0, fast: 0 }; // 장난으로 끊은 연결 수
+// 게임 안 왕복 지연 (기획서 3-9): 서버가 연결마다 1초에 한 번 ping 을 보내고, 클라이언트(shared/net/connection.js)가 받자마자 pong 으로
+// 답한다. 보낸 때부터 pong 을 읽은 때까지를 서버의 실제 시계로 잰다 (규칙 시간이 아니라 망을 재는 값). 클라이언트의 메인 스레드가
+// 바빠 늦게 답한 몫도 들어간다: 사람이 겪는 늦음이 그렇다. 1초 기록에 자리마다 [수, 합, 가장 큰 것] 으로 남긴다
+const PING_MS = 1000;
+let rtts = {}; // 자리 번호 → [n, sum, max] (이번 1초)
+let lost = 0; // 이번 1초에 '나가기'(bye)나 장난이 아닌데 끊긴 자리 수 (끊김)
 
 // 배포 빌드 내주기 (--static). /r/<방 이름> 과 / 은 index.html. 폴더 밖은 내주지 않는다
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml", ".m4a": "audio/mp4", ".ico": "image/x-icon" };
@@ -76,6 +82,14 @@ wss.on("connection", (ws) => {
   let windowStart = performance.now();
   let count = 0;
   let gone = false;
+  const pings = new Map(); // 보낸 ping 번호 → 보낸 때
+  let pingN = 0;
+  const pinger = setInterval(() => {
+    if (ws.readyState !== ws.OPEN) return;
+    pings.set(++pingN, performance.now());
+    if (pings.size > 10) pings.delete(pings.keys().next().value);
+    ws.send(`{"t":"ping","n":${pingN}}`);
+  }, PING_MS);
   // 장난: 그 연결만 끊고 자리도 바로 지운다
   const reject = (why, code) => {
     if (gone) return;
@@ -92,9 +106,24 @@ wss.on("connection", (ws) => {
       count = 0;
     }
     if (++count > MAX_PER_SECOND) return reject("fast", 1008);
-    if (isBinary || receive(lobby, conn, data.toString()) === "bad") reject("bad", 1007);
+    const text = isBinary ? null : data.toString();
+    if (text && text.startsWith('{"t":"pong"')) {
+      const sent = pings.get(Number(text.match(/"n":(\d+)/)?.[1]));
+      if (sent != null && conn.seat) {
+        const ms = now - sent;
+        const r = (rtts[conn.seat.id] ??= [0, 0, 0]);
+        r[0] += 1;
+        r[1] += ms;
+        r[2] = Math.max(r[2], ms);
+      }
+      return;
+    }
+    if (isBinary || receive(lobby, conn, text) === "bad") reject("bad", 1007);
   });
   ws.on("close", () => {
+    clearInterval(pinger);
+    // 자리에 앉은 채로 닫혔으면 끊김 (나가기와 장난은 그 전에 자리를 비운다)
+    if (!gone && conn.seat) lost += 1;
     gone = true;
     disconnect(lobby, conn);
   });
@@ -177,7 +206,10 @@ const statsTimer = STATS
       const cpu = process.cpuUsage(cpuLast);
       cpuLast = process.cpuUsage();
       const { seats, connected, rooms } = lobbyStats(lobby);
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs } });
+      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
+      lobby.silentLost = 0;
+      rtts = {};
+      lost = 0;
       Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null });
       Object.assign(gcs, { n: 0, sum: 0, max: 0 });
     }, 1000)

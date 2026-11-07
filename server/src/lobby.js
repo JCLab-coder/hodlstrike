@@ -90,6 +90,8 @@ function hello(lobby, conn, msg) {
   if (old) {
     const { seat, room } = old;
     if (seat.conn) {
+      // 서버가 끊긴 것을 모르는 사이에 다시 붙었다: 이것도 끊김이다 (main.js 의 1초 기록 lost)
+      lobby.silentLost = (lobby.silentLost ?? 0) + 1;
       const prev = seat.conn;
       disconnect(lobby, prev);
       prev.kick();

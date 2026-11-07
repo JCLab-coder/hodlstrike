@@ -29,6 +29,11 @@ export function createConnection({ url, hello, onMessage, onStatus = () => {}, W
       } catch {
         return;
       }
+      // 서버가 게임 안 왕복을 재는 ping: 받자마자 답한다 (기획서 3-9, server/src/main.js). 게임은 모른다
+      if (msg.t === "ping") {
+        if (sock.readyState === 1) sock.send(`{"t":"pong","n":${Number(msg.n) || 0}}`);
+        return;
+      }
       if (msg.t === "welcome") {
         token = msg.token;
         attempt = 0;

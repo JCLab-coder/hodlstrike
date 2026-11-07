@@ -71,7 +71,10 @@
     "samefeel": "node samefeel.mjs",
     "seoul": "node seoul.mjs",
     "syncfar": "node syncfar.mjs",
-    "https": "node https.mjs"
+    "https": "node https.mjs",
+    "lan": "node lanserve.mjs",
+    "lanplay": "node lanplay.mjs",
+    "frametrace": "node frametrace.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

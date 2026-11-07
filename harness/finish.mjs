@@ -53,6 +53,8 @@ const JOBS = [
   ["실제 크롬과 서버의 같은 상태 (배포 빌드 1분, 이 맥의 서버)", "node", ["enginesync.mjs"], ".", "live"],
   ["수학 함수가 엔진마다 같은가 (이 맥의 Node 와 크롬, 서울은 따로)", "node", ["mathcheck.mjs", "--no-seoul"], ".", "live"],
   ["HTTPS 와 도메인 (https://hodlstrike.com, 넘기기, 인증서와 갱신, 두 창)", "node", ["https.mjs"], ".", "live"],
+  ["같은 와이파이 판 (이 맥의 와이파이 주소, 크롬과 가짜 플레이어 10분)", "node", ["lanplay.mjs"], ".", "live"],
+  ["프레임 기록 읽기가 맞는가 (개발자 도구 갈래의 기록과 rAF)", "node", ["frametrace.mjs", "--self-check"], ".", "live"],
   ["실사용 검증 (전부)", "node", ["verify.mjs"]],
   ["손 자리 사진", "node", ["viewmodels.mjs"]],
   ["손 동작", "node", ["actions.mjs"]],

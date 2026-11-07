@@ -155,6 +155,9 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     }
   }
 
+  // 페이지를 닫거나 떠나면 나가기다 (기획서 3-9): bye 를 보내 서버가 끊김으로 세지 않고 자리를 바로 비우게 한다. 다시 붙기용 token 은
+  // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
+  addEventListener("pagehide", () => st.conn?.close());
   el.make.addEventListener("click", () => start({ create: true }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
   el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : el.make).click());
