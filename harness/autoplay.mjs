@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { runHeadless } from "../client/src/bot/headless.js";
 import { build, makeVideo, serveStatic } from "./playlive.mjs";
-import { exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, registerFrames, ROOT, setPhase, table, VIEWPORT } from "./lib.mjs";
+import { exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, registerFrames, ROOT, setPhase, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -413,7 +413,7 @@ async function checkLabels(browser, svg) {
 // 그림 좌표 확인: 경로만 그린 층에서 (가) 기록된 자리 마다 1.5px 안에 경로 픽셀이 있는 몫, (나) 경로 픽셀 마다 기록된 길에서 2px
 // 안인 몫
 function checkPicture(file, log, maxPx, backPx) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 28 });
+  const r = ffmpegSync(["-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 28 });
   const width = W * S + 2 * PAD + PANEL;
   const height = H * S + 2 * PAD;
   const px = r.stdout;
@@ -466,7 +466,7 @@ async function renderMovie(browser, log, file, dir) {
   for (let t = log.startTick; t <= end + step; t += step) {
     await renderPng(browser, playSvg(log, { upTo: t }), join(dir, `${String(++n).padStart(5, "0")}.png`));
   }
-  const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-framerate", "8", "-i", join(dir, "%05d.png"), "-c:v", "libvpx-vp9", "-b:v", "800k", "-pix_fmt", "yuv420p", file]);
+  const r = ffmpegSync(["-v", "error", "-y", "-framerate", "8", "-i", join(dir, "%05d.png"), "-c:v", "libvpx-vp9", "-b:v", "800k", "-pix_fmt", "yuv420p", file]);
   if (r.status !== 0) throw new Error(`ffmpeg: ${String(r.stderr).slice(0, 300)}`);
   return n;
 }

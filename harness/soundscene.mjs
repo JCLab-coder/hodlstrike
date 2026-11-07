@@ -11,13 +11,12 @@
 //   cd harness && npm run soundscene -- --doc --before <고치기전 출력 폴더>  # docs/실제화면/ 에 소리와 나란한 그림
 // 결과: harness-output/soundscene-<시각>/<label>-<장면>.wav, .m4a, .png, <label>-결과.json
 
-import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { audioTap, pull } from "./soundtap.mjs";
 
 const args = process.argv.slice(2);
@@ -128,7 +127,7 @@ function wav2(l, r, rate) {
 }
 
 const ff = (a) => {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...a]);
+  const r = ffmpegSync(["-v", "error", "-y", ...a]);
   if (r.status !== 0) throw new Error(`ffmpeg: ${String(r.stderr).slice(0, 300)}`);
 };
 

@@ -15,13 +15,12 @@
 //   cd harness && npm run mapspace
 //   cd harness && npm run mapspace -- --block   # 시험장만 (빠르게 볼 때)
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { buildColliders } from "../client/src/sim/collision.js";
 import { SPACE_NAME, measureSpace, slapTaps } from "../client/src/view/acoustics.js";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { readReverbTargets } from "./soundlimits.mjs";
 import { bandDistance, measure, onsetOf, reverb, wav } from "./soundlib.mjs";
 import { audioTap, picture, pull } from "./soundtap.mjs";
@@ -202,7 +201,7 @@ async function runMap(M, dir, dry) {
 // 소리 파일 하나를 48kHz 모노로
 function clipSamples(name) {
   const f = join(ROOT, "assets", "sounds", `${name}.m4a`);
-  const out = spawnSync("ffmpeg", ["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+  const out = ffmpegSync(["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
   if (!out?.length) throw new Error(`소리 파일을 읽지 못했다: ${name}`);
   return new Float32Array(out.buffer, out.byteOffset, out.length / 4);
 }
@@ -210,7 +209,7 @@ function clipSamples(name) {
 // 소리 파일 하나의 지문 (soundlib 의 measure: 길이, 무게중심, 저음 몫, 1/3 옥타브 26 대역)
 function clipMeasure(name) {
   const f = join(ROOT, "assets", "sounds", `${name}.m4a`);
-  const out = spawnSync("ffmpeg", ["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+  const out = ffmpegSync(["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
   if (!out?.length) throw new Error(`소리 파일을 읽지 못했다: ${name}`);
   return measure(new Float32Array(out.buffer, out.byteOffset, out.length / 4), 48000, "span");
 }

@@ -11,7 +11,6 @@
 //   cd harness && npm run recoil                        # 둘 다. harness-output/recoil-<시각>/
 //   cd harness && npm run recoil -- --part live --client <다른 폴더>/client --label 고치기전
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -20,7 +19,7 @@ import { pathToFileURL } from "node:url";
 import * as CONFIG from "../client/src/config.js";
 import { readRecoil } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, startServer, table, VIEWPORT } from "./lib.mjs";
 import { place, SPOTS, yard, ypt } from "./spots.mjs";
 
 const args = process.argv.slice(2);
@@ -47,7 +46,7 @@ const PATCH = { x: 40, y: 60, w: 200, h: 80 }; // CROP 안에서. 화면으로�
 const SEARCH = { dy: [-60, 330], dx: [-40, 40] }; // 아래로 당겨 시점이 내려가면 조각이 위로 간다
 
 function grayFrames(frameDir) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${CROP.w}:${CROP.h}:${CROP.x}:${CROP.y},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-framerate", "60", "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${CROP.w}:${CROP.h}:${CROP.x}:${CROP.y},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = r.stdout.length / (CROP.w * CROP.h);
   return Array.from({ length: n }, (_, i) => r.stdout.subarray(i * CROP.w * CROP.h, (i + 1) * CROP.w * CROP.h));
@@ -133,7 +132,7 @@ async function record(page, dir, fn) {
     const s = findShift(ref, img);
     return { i: i + 1, t: times[i], dy: s.dy, dx: s.dx, err: s.err, rise: riseDeg(s.dy) };
   });
-  spawnSync("ffmpeg", ["-v", "error", "-y", "-framerate", "60", "-i", join(dir, "장", "%05d.jpg"), "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", join(dir, "화면.webm")]);
+  ffmpegSync(["-v", "error", "-y", "-framerate", "60", "-i", join(dir, "장", "%05d.jpg"), "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", join(dir, "화면.webm")]);
   return { ...out, frames, times };
 }
 

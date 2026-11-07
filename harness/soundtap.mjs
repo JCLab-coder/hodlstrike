@@ -11,7 +11,6 @@
 //   cd harness && npm run sounds -- --client <다른 폴더>/client --label 고치기전
 // 결과: harness-output/sounds-<시각>/<label>-녹음.wav (전체), <label>-소리/*.wav (소리마다), <label>-결과.json, 그림
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -19,7 +18,7 @@ import { join, resolve } from "node:path";
 import { buildColliders, rayBoxes } from "../client/src/sim/collision.js";
 import { rayBox } from "../client/src/sim/raycast.js";
 import { build, serveStatic } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { readBudget, readShotTargets } from "./soundlimits.mjs";
 import { lineShare, measure, onsetOf, reverb, sections, similarity, differ, wav } from "./soundlib.mjs";
 
@@ -343,7 +342,7 @@ function analyse(rec, seg) {
 export function picture(wavFile, out) {
   const f = `[0:a]apad=whole_dur=1.5,atrim=0:1.5,asplit=2[a][b];[a]showwavespic=s=600x120:colors=0x5ab4e6:scale=cbrt:split_channels=0[w];` +
     `[b]showspectrumpic=s=600x200:legend=0:scale=log:fscale=log:color=intensity:start=20:stop=20000[s];[w][s]vstack[out]`;
-  const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-i", wavFile, "-filter_complex", f, "-map", "[out]", "-frames:v", "1", out]);
+  const r = ffmpegSync(["-v", "error", "-y", "-i", wavFile, "-filter_complex", f, "-map", "[out]", "-frames:v", "1", out]);
   if (r.status !== 0) throw new Error(`그림: ${String(r.stderr).slice(0, 300)}`);
   return out;
 }
@@ -607,7 +606,7 @@ export async function record(clientDir, label, out) {
     const variants = {};
     const clips = {};
     for (const f of files.list) {
-      const pcm = spawnSync("ffmpeg", ["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+      const pcm = ffmpegSync(["-v", "error", "-i", join(dist, f.file), "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
       const x = new Float32Array(pcm.buffer, pcm.byteOffset, pcm.length / 4);
       const ls = lineShare(x, 48000);
       f.lineShare = ls.share;

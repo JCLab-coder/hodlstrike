@@ -1,10 +1,10 @@
 // 소리 파일마다 줄 음 몫 (soundlib.mjs 의 lineShare). 진짜 녹음과 만든 소리를 같은 셈으로 견줄 때 쓴다.
 //   node lineshare.mjs 파일... [--events]   # --events: 긴 녹음을 소리마다(-30dB 위가 이어진 곳) 잘라 따로 잰다
-import { spawnSync } from "node:child_process";
+import { ffmpegSync } from "./lib.mjs";
 import { lineShare } from "./soundlib.mjs";
 
 export function decode(file, rate = 48000) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", file, "-ac", "1", "-ar", String(rate), "-f", "f32le", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-i", file, "-ac", "1", "-ar", String(rate), "-f", "f32le", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`${file}: ${String(r.stderr).slice(0, 200)}`);
   return new Float32Array(r.stdout.buffer, r.stdout.byteOffset, r.stdout.length / 4);
 }

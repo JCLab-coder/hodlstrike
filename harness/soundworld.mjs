@@ -9,11 +9,10 @@
 //   cd harness && npm run soundworld
 //   cd harness && npm run soundworld -- --client <다른 폴더>/client --label 고치기전
 
-import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 import { audioTap, picture, pull, readSoundTargets } from "./soundtap.mjs";
 import { YARD } from "./spots.mjs";
 import { bandFrames, burstRiseMs, differ, highDb, measure, onsetOf, powerSpectrum, ringing, rmsDb, wav } from "./soundlib.mjs";
@@ -550,7 +549,7 @@ export function judgeWorld(r, T, S, dryLength) {
 export function dryPistolLength(clientDir) {
   const f = join(clientDir, "..", "assets", "sounds", "dry_pistol.m4a");
   try {
-    const out = spawnSync("ffmpeg", ["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
+    const out = ffmpegSync(["-v", "error", "-i", f, "-ac", "1", "-ar", "48000", "-f", "f32le", "-"], { maxBuffer: 1 << 26 }).stdout;
     if (!out.length) throw new Error();
     return measure(new Float32Array(out.buffer, out.byteOffset, out.length / 4), 48000, "shot").length;
   } catch {

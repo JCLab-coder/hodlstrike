@@ -24,7 +24,7 @@ import * as CONFIG from "../client/src/config.js";
 import { readScope } from "./crosshairtargets.mjs";
 import { aimDirection } from "../client/src/sim/game.js";
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -42,7 +42,7 @@ const scaleOf = (fov) => Math.tan((CONFIG.VIEW.fov / 2) * DEG) / Math.tan((fov /
 const pxPerRad = (fov) => H / 2 / Math.tan((fov / 2) * DEG);
 
 function decode(png, fmt = "gray") {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-vf", `format=${fmt}`, "-f", "rawvideo", "-"], { input: png, maxBuffer: 1 << 27 });
+  const r = ffmpegSync(["-v", "error", "-i", "-", "-vf", `format=${fmt}`, "-f", "rawvideo", "-"], { input: png, maxBuffer: 1 << 27 });
   return r.stdout;
 }
 
@@ -219,7 +219,7 @@ async function liveRun(out, browser, url) {
   // 받은 시각 간격 그대로 영상으로
   const list = vtimes.map((t, i) => `file '${join(vdir, String(i + 1).padStart(5, "0") + ".jpg")}'\nduration ${((vtimes[i + 1] ?? t + 1 / 60) - t).toFixed(4)}`).join("\n");
   writeFileSync(join(vdir, "목록.txt"), list + "\n");
-  spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(vdir, "목록.txt"), "-fps_mode", "vfr", "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", join(out, `${LABEL}-확대.webm`)]);
+  ffmpegSync(["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(vdir, "목록.txt"), "-fps_mode", "vfr", "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", join(out, `${LABEL}-확대.webm`)]);
   // 1단계로 내려 흔들림: 서 있기 1초, Shift + W 로 걷기 1.4초 (장마다 조준경 구멍의 가운데)
   await rightClick(page); // 2단계 → 풀림
   await sleep(250);
@@ -311,7 +311,7 @@ async function sharpRun(out, browser, url) {
   const holePng = join(CLIENT_DIR, "..", "assets", "fx", "hole_stone.png");
   const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "stream=width", "-of", "csv=p=0", holePng], { encoding: "utf8" });
   const texW = Number(probe.stdout.trim());
-  const alpha = spawnSync("ffmpeg", ["-v", "error", "-i", holePng, "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 }).stdout;
+  const alpha = ffmpegSync(["-v", "error", "-i", holePng, "-vf", "alphaextract,format=gray", "-f", "rawvideo", "-"], { maxBuffer: 1 << 26 }).stdout;
   let a0 = texW, a1 = -1;
   for (let y = 0; y < texW; y++) for (let x = 0; x < texW; x++) if (alpha[y * texW + x] > 8) {
     a0 = Math.min(a0, x);

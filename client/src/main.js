@@ -55,7 +55,7 @@ import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
 import { addBlastMarks, addBlood, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
-import { addBlast, blastDebug, blastLight, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
+import { addBlast, blastDebug, blastLight, blastRoom, blastShade, blastShake, createBlastFx, stepBlastFx } from "./view/blastfx.js";
 import { burstEnded, createShotFx, ejectShell, noteShotFx, puffSmoke, shellVelocity, stepShotFx } from "./view/shotfx.js";
 
 // 맵 고르기 (기획서 2-2-6): 기본은 폭탄전 맵 볕골. 주소에 ?map=block 이면 첫 블록(20m 시험장)으로 띄운다.
@@ -150,6 +150,7 @@ skyU.rayleigh.value = 1.5;
 skyU.mieCoefficient.value = 0.005;
 skyU.mieDirectionalG.value = 0.8;
 skyU.sunPosition.value.copy(sunDir);
+const SUN_MAP = [sunDir.x, -sunDir.z, sunDir.y]; // 해 쪽 방향을 평면도 좌표로 (폭발 연기의 빛, view/blastfx.js 의 blastShade)
 scene.add(sky);
 
 // 하늘로 주변광 지도를 만들어 금속과 거친 면이 하늘빛을 받게 한다
@@ -532,7 +533,7 @@ function handleEvent(ev, tick) {
         // 바닥과 담의 그을음, 튀는 파편은 맞은 자리와 같은 곳에 쌓는다 (view/impacts.js)
         const dist = Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]);
         const seen = clearLine(game.boxes, eye, [ev.at[0], ev.at[1], ev.at[2] + 0.1]);
-        addBlast(blastFx, ev.at, tick, dist, seen);
+        addBlast(blastFx, ev.at, tick, dist, seen, { shade: blastShade(game.boxes, ev.at, SUN_MAP).shade, room: blastRoom(game.boxes, ev.at, tick) });
         addBlastMarks(impacts, ev.at, tick, game.boxes, floorMaterialAt(game.boxes, ev.at[0], ev.at[1]));
       }
       const near = ev.weapon === "frag" && Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]) <= DEAF.meters;
@@ -779,7 +780,7 @@ function placeView(alpha) {
 
   updateTargets(tickNow);
   updateFootShadows();
-  grenadeViews.update(tickNow, game, blastFx, camera.position);
+  grenadeViews.update(tickNow, game, blastFx, camera);
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);

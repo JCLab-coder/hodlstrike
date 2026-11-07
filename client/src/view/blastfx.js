@@ -8,6 +8,10 @@
 
 import { BLAST, TICK_SECONDS } from "../config.js";
 import { hashAt } from "./impacts.js";
+import { SPACE } from "./acoustics.js";
+import { clearLine } from "../sim/grenade.js";
+import { rayBoxes } from "../sim/collision.js";
+import { rayBox } from "../sim/raycast.js";
 
 const F = BLAST.fire;
 const S = BLAST.smoke;
@@ -31,7 +35,8 @@ export function createBlastFx() {
 
 // 폭발이 터졌다 (sim 의 'burst' 일 가운데 frag). dist: 눈에서 터진 자리까지(m), seen: 터진 자리가 눈에서 보이는가.
 // 흔들림과 밝아짐은 거리에 따라 고르게 줄고, 보이지 않으면(담 뒤) 0 이다 (피해와 섬광이 막히는 규칙과 같게).
-export function addBlast(st, at, tick, dist, seen) {
+// site: 터진 자리에 대해 터질 때 한 번 센 것 { shade: 그 자리의 빛 (blastShade), room: 흙먼지 덩이마다 퍼질 수 있는 거리 (blastRoom) }
+export function addBlast(st, at, tick, dist, seen, site = {}) {
   const fall = (reach) => (seen ? Math.max(0, 1 - dist / reach) : 0);
   st.blasts.push({
     tick,
@@ -41,9 +46,50 @@ export function addBlast(st, at, tick, dist, seen) {
     amp: K.deg * fall(K.reach),
     light: L.strength * fall(L.reach),
     side: hashAt(tick, at, 97) < 0.5 ? -1 : 1,
+    shade: site.shade ?? 1, // 연기 색에 곱하는 그 자리의 빛 (blastShade)
+    room: site.room ?? null, // 흙먼지 덩이마다 담 앞에서 멈추는 거리 (blastRoom)
   });
   while (st.blasts.length > Math.max(F.max, S.max)) st.blasts.shift();
   return st.blasts[st.blasts.length - 1];
+}
+
+// 터진 자리의 빛 (연기 색에 곱한다, config.js 의 BLAST.smoke.shade): 바로 위가 천장이면 실내, 다른 것(차양)에 덮였거나
+// 해 쪽이 막혔으면 그늘, 아니면 볕. sun: 해 쪽을 가리키는 평면도 방향 [x, y, z]. 터질 때 한 번만 센다.
+// 공간 소리의 roofCover(머리 위 2m 둘레를 올려다본다)는 쓰지 않는다: 담 바로 옆에서는 둘레 몇 곳이 담 너머 건물 안에서
+// 시작해 그 천장에 닿아, 바깥 길의 폭발이 실내로 나왔다 (2026-11-07)
+export function blastShade(boxes, at, sun) {
+  const up = [at[0], at[1], at[2] + 1.2];
+  let best = 8;
+  let part = null;
+  for (const box of rayBoxes(boxes, up, [0, 0, 1], best)) {
+    const r = rayBox(up, [0, 0, 1], box, best);
+    if (r && r.dist < best) {
+      best = r.dist;
+      part = box.part;
+    }
+  }
+  if (part === SPACE.ceilingPart) return { where: "indoor", shade: S.shade.indoor };
+  if (best < 8) return { where: "shadow", shade: S.shade.shadow };
+  const far = [up[0] + sun[0] * 40, up[1] + sun[1] * 40, up[2] + sun[2] * 40];
+  return clearLine(boxes, up, far) ? { where: "sun", shade: 1 } : { where: "shadow", shade: S.shade.shadow };
+}
+
+// 흙먼지 덩이마다 퍼질 수 있는 거리: 덩이가 가는 쪽으로 담까지 재어, 다 자란 덩이의 가장자리(반지름의 0.6)가 담 앞에서 멈추게 한다.
+// 담 속까지 퍼진 덩이는 담 면에 곧게 잘려 구름 끝이 세로로 반듯했다 (2026-11-07 가까이 장면). 터질 때 한 번, 덩이 수만큼 광선을 쏜다
+export function blastRoom(boxes, at, tick) {
+  const from = [at[0], at[1], at[2] + 0.6];
+  const keep = S.dustSize[1] * 0.5 * 0.6;
+  const reach = S.dustSpread + keep;
+  return Array.from({ length: S.dust }, (_, i) => {
+    const a = hashAt(tick, at, 400 + i) * Math.PI * 2;
+    const dir = [Math.cos(a), Math.sin(a), 0];
+    let best = reach;
+    for (const box of rayBoxes(boxes, from, dir, best, true)) {
+      const r = rayBox(from, dir, box, best);
+      if (r && r.dist < best) best = r.dist;
+    }
+    return Math.max(0, best - keep);
+  });
 }
 
 // 다 지난 폭발을 치운다 (틱마다)
@@ -60,45 +106,59 @@ export function fireOf(b, tickNow) {
     if (age < 0 || p >= 1) continue;
     const d = dirAt(b, i, F.flat);
     const off = F.spread * p;
+    const size = between(F.size, p);
     out.push({
-      pos: [b.at[0] + d[0] * off, b.at[1] + d[1] * off, b.at[2] + F.lift + d[2] * off * 0.6 + F.rise * age * TICK_SECONDS],
-      size: between(F.size, p),
+      pos: [b.at[0] + d[0] * off, b.at[1] + d[1] * off, b.at[2] + Math.max(F.lift + d[2] * off * 0.6, F.floor * size) + F.rise * age * TICK_SECONDS],
+      size,
       opacity: Math.max(0, 1 - p * p),
     });
   }
   return out;
 }
 
-// 폭발 하나의 연기와 흙먼지 덩이 (부풀며 올라가고, 끝에서 옅어진다)
+// 폭발 하나의 연기와 흙먼지 덩이 (config.js 의 BLAST.smoke 머리말). kind: "dust" 바닥을 따라 퍼지는 밝은 흙먼지,
+// "soot" 위로 올라가는 짙은 연기. S.hold 몫까지 짙기를 지키고 그 뒤 끝까지 옅어진다
 export function smokeOf(b, tickNow) {
   const age = tickNow - b.tick;
   const p = age / S.ticks;
   if (age < 0 || p >= 1) return [];
-  const alpha = S.opacity * Math.min(1, age / S.grow) * (p > 1 - S.fade ? (1 - p) / S.fade : 1);
+  const k = Math.min(1, age / S.grow) * (p > S.hold ? (1 - p) / (1 - S.hold) : 1);
+  const ease = 1 - (1 - Math.min(1, age / S.spreadTicks)) ** 2; // 처음 1초 동안 빨리 퍼지고 멈춘다
+  const t = age * TICK_SECONDS;
   const out = [];
-  for (let i = 0; i < S.puffs; i++) {
-    const d = dirAt(b, 40 + i, 0.7);
+  for (let i = 0; i < S.dust + S.soot; i++) {
+    const dust = i < S.dust;
     const h = hashAt(b.tick, b.at, 200 + i);
-    const off = S.spread * (0.3 + 0.7 * p) * (0.35 + 0.65 * h);
-    const size = between(S.size, p) * (0.8 + 0.5 * h);
-    // 덩이 가운데를 바닥에서 반지름 남짓 띄운다 (바닥에 묻혀 아래가 반듯하게 잘리지 않게)
-    const z = Math.max(size * 0.45, 0.3 + Math.abs(d[2]) * off * 0.5 + S.rise * age * TICK_SECONDS * (0.6 + 0.8 * h));
-    out.push({
-      pos: [b.at[0] + d[0] * off, b.at[1] + d[1] * off, b.at[2] + z],
-      size,
-      opacity: alpha,
-      rot: hashAt(b.tick, b.at, 300 + i) * Math.PI * 2,
-    });
+    const a = hashAt(b.tick, b.at, 400 + i) * Math.PI * 2;
+    const rot = hashAt(b.tick, b.at, 300 + i) * Math.PI * 2;
+    const tone = hashAt(b.tick, b.at, 500 + i); // 덩이마다 색을 섞는 몫 (view/grenades.js)
+    if (dust) {
+      // 바닥을 따라 바깥으로: 둘레에 고루 흩고, 덩이는 바닥에 얹힌다 (가운데가 지름의 0.47 높이. 0.42 로 두니 판 아래쪽이
+      // 아직 짙은 곳에서 바닥에 묻혀 구름 아래 끝이 곧게 잘렸다, 2026-11-07)
+      // 퍼지는 거리는 덩이마다 0 에서 끝까지 고르게 흩는다: 모두 바깥으로 밀면 가운데가 비어 멀리서 구름이 고리(∞)로 보였다 (2026-11-07)
+      const off = Math.min(S.dustSpread * (0.15 + 0.85 * ease) * hashAt(b.tick, b.at, 600 + i), b.room?.[i] ?? Infinity);
+      const size = between(S.dustSize, ease) * (0.85 + 0.3 * h);
+      out.push({ kind: "dust", pos: [b.at[0] + Math.cos(a) * off, b.at[1] + Math.sin(a) * off, b.at[2] + size * 0.47 + 0.15 * t], size, opacity: S.dustOpacity * k, rot, tone, shade: b.shade ?? 1 });
+    } else {
+      // 가운데에서 위로: 조금씩 흩어지며 올라간다
+      const off = S.sootSpread * (0.2 + 0.8 * ease) * (0.4 + 0.6 * h);
+      const size = between(S.sootSize, ease) * (0.85 + 0.3 * h);
+      const z = size * 0.45 + 0.3 + S.sootRise * t * (0.55 + 0.45 * h);
+      out.push({ kind: "soot", pos: [b.at[0] + Math.cos(a) * off, b.at[1] + Math.sin(a) * off, b.at[2] + z], size, opacity: S.sootOpacity * k, rot, tone, shade: b.shade ?? 1 });
+    }
   }
   return out;
 }
 
-// 눈에 가까운 조각은 옅게 그린다: 눈이 조각 안에 들면 0, 반지름의 1.5배 밖이면 그대로 (그 사이는 매끈하게).
-// 쓰러져 바닥에 누운 눈이 터진 자리 위에 있으면 연기 덩이 하나가 화면을 다 덮다가, 가운데가 카메라 뒤로 넘어가는
-// 순간 한꺼번에 사라져 실제 시계에서 한 장 걸러 깜빡였다 (배포 빌드 영상의 튐, 2026-11-07). dist: 눈에서 조각 가운데까지(m)
-export function nearFade(dist, size) {
+// 눈앞에 붙은 조각은 옅게 그린다. depth: 보는 방향으로 잰 조각 가운데까지의 거리(m, 뒤면 음수).
+// 반지름의 0.35배 안(뒤 포함)이면 0, 1.1배 밖이면 그대로 (그 사이는 매끈하게).
+// 쓰러져 누운 눈 위로 연기 덩이가 지나갈 때 덩이가 화면을 다 덮다가, 가운데가 카메라 뒤로 넘어가는 순간 한꺼번에
+// 사라져 한 장 걸러 깜빡였다 (2026-11-07, 배포 빌드 영상의 튐). 처음에는 눈에서 가운데까지의 직선거리로 옅게 했는데,
+// 그러면 실내에서 눈 아래 바닥에 깔린 흙먼지까지 옅어져 실내 폭발이 얇은 막으로만 보였다 (docs/화풍.md 2.5 의 screen_* 줄).
+// 깜빡임은 덩이가 보는 방향으로 카메라를 넘을 때만 생기므로 보는 방향의 깊이로 잰다
+export function nearFade(depth, size) {
   const r = size / 2;
-  const k = Math.min(1, Math.max(0, (dist - 0.6 * r) / (0.9 * r)));
+  const k = Math.min(1, Math.max(0, (depth - 0.35 * r) / (0.75 * r)));
   return k * k * (3 - 2 * k);
 }
 

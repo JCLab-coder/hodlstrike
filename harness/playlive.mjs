@@ -27,7 +27,7 @@ import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve } from "node:path";
 
 import { frameSchedule } from "./livefire.mjs";
-import { CLIENT, exitWith, HEADED, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, HEADED, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, table, VIEWPORT } from "./lib.mjs";
 
 export const POP_MAX = 6; // 튐 지수 상한 (docs/하네스.md 20장)
 // 구간마다 화면이 이만큼(밝기 차이 평균, 0~255) 넘게 바뀌어야 한다. 넘지 못하면 화면이 멈춘 것.
@@ -221,7 +221,7 @@ function watchInput() {
 // ------------------------------------------------------------ 영상과 튐 지수
 
 function grayFrames(frameDir, count) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", join(frameDir, "%05d.jpg"), "-vf", `scale=${SMALL[0]}:${SMALL[1]},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-i", join(frameDir, "%05d.jpg"), "-vf", `scale=${SMALL[0]}:${SMALL[1]},format=gray`, "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = SMALL[0] * SMALL[1];
   return Array.from({ length: Math.min(count, r.stdout.length / n) }, (_, i) => r.stdout.subarray(i * n, (i + 1) * n));
@@ -264,7 +264,7 @@ export function makeVideo(frameDir, times, out) {
   // 받은 장의 실제 시각 간격을 그대로 둔 영상
   const list = times.map((t, i) => `file '${join(frameDir, String(i + 1).padStart(5, "0") + ".jpg")}'\nduration ${Math.max(0.001, (times[i + 1] ?? t + 0.016) - t).toFixed(4)}`).join("\n");
   writeFileSync(join(frameDir, "..", "장목록.txt"), list + `\nfile '${join(frameDir, String(times.length).padStart(5, "0") + ".jpg")}'\n`);
-  const r = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(frameDir, "..", "장목록.txt"), "-fps_mode", "vfr", "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", out]);
+  const r = ffmpegSync(["-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", join(frameDir, "..", "장목록.txt"), "-fps_mode", "vfr", "-c:v", "libvpx-vp9", "-b:v", "2M", "-deadline", "realtime", out]);
   if (r.status !== 0) throw new Error(`ffmpeg 영상: ${r.stderr}`);
 }
 

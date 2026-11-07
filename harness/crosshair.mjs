@@ -14,7 +14,6 @@
 //   cd harness && npm run crosshair -- --client <다른 폴더>/client --part live   # 다른 판의 배포 빌드
 //   cd harness && npm run crosshair -- --headed           # 화면 있는 창으로
 
-import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -25,7 +24,7 @@ import { aimDirection } from "../client/src/sim/game.js";
 import { shotSpread } from "../client/src/sim/weapon.js";
 import { readLook, readTargets } from "./crosshairtargets.mjs";
 import { build, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT } from "./lib.mjs";
 import { place, SPOTS } from "./spots.mjs";
 
 const args = process.argv.slice(2);
@@ -128,7 +127,7 @@ export function measureReticle(cov, size = RETICLE) {
 
 // 장 파일들에서 화면 가운데를 오린 밝기 그림마다 조준경 십자선 틈 (from 번째 장부터)
 function reticleStrips(frameDir, from) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-start_number", String(from), "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${RETICLE}:${RETICLE}:${CX - RETICLE / 2}:${CY - RETICLE / 2}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-framerate", "60", "-start_number", String(from), "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${RETICLE}:${RETICLE}:${CX - RETICLE / 2}:${CY - RETICLE / 2}`, "-f", "rawvideo", "-pix_fmt", "gray", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = r.stdout.length / (RETICLE * RETICLE);
   // 조준경이 덮인 장만 잰다: 오린 그림의 네 모서리(가운데에서 424px)는 조준경 둥근 테두리(44vh, 317px) 밖이라 검다. 흔들림으로
@@ -187,7 +186,7 @@ function jpegSize(b) {
 // 장 파일들에서 가운데 가로 두 줄, 세로 두 줄을 뽑는다
 function strips(frameDir) {
   const run = (crop) => {
-    const r = spawnSync("ffmpeg", ["-v", "error", "-framerate", "60", "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${crop}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 30 });
+    const r = ffmpegSync(["-v", "error", "-framerate", "60", "-i", join(frameDir, "%05d.jpg"), "-vf", `crop=${crop}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 30 });
     if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
     return r.stdout;
   };
@@ -208,7 +207,7 @@ const GROUND_PX = Math.round(((GROUND_DEG * Math.PI) / 180) / CONFIG.VIEW.mouseS
 async function backdropDark(page) {
   const R = 220;
   const png = await page.screenshot({ clip: { x: CX - R, y: CY - R, width: 2 * R, height: 2 * R }, type: "png" });
-  const g = spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout;
+  const g = ffmpegSync(["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout;
   let dark = 0;
   let n = 0;
   for (let y = 0; y < 2 * R; y++)
@@ -498,7 +497,7 @@ async function liveSheet(browser, results, out) {
       const f = r.frames.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
       const src = join(out, r.id, "장", String(f.i).padStart(5, "0") + ".jpg");
       const crop = join(out, r.id, `오림_${label.replace(/\s/g, "_")}.jpg`);
-      spawnSync("ffmpeg", ["-v", "error", "-y", "-i", src, "-vf", `crop=480:360:${CX - 240}:${CY - 180}`, "-q:v", "3", crop]);
+      ffmpegSync(["-v", "error", "-y", "-i", src, "-vf", `crop=480:360:${CX - 240}:${CY - 180}`, "-q:v", "3", crop]);
       files.push(crop);
       labels.push(`${WEAPONS[r.id].name} ${label} (틈 ${f.gap ?? (f.dot ? "점" : "-")})`);
     };
@@ -546,7 +545,7 @@ async function live(out) {
 // 화면에서 가운데 가로 두 줄, 세로 두 줄을 찍어 틈을 잰다
 const rgbOf = async (page, clip) => {
   const png = await page.screenshot({ clip, type: "png" });
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { input: png, maxBuffer: 1 << 26 });
+  const r = ffmpegSync(["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { input: png, maxBuffer: 1 << 26 });
   return r.stdout;
 };
 async function screenGap(page, mark = isMark) {
@@ -558,7 +557,7 @@ async function scopeGap(page, file) {
   const clip = { x: CX - RETICLE / 2, y: CY - RETICLE / 2, width: RETICLE, height: RETICLE };
   const grab = async () => {
     const png = await page.screenshot({ clip, type: "png" });
-    return { png, gray: spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout };
+    return { png, gray: ffmpegSync(["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "gray", "-"], { input: png, maxBuffer: 1 << 26 }).stdout };
   };
   const show = await grab();
   if (file) writeFileSync(file, show.png);

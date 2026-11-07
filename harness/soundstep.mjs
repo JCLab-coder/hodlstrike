@@ -15,13 +15,12 @@
 //   cd harness && npm run soundstep -- --client <다른 폴더>/client --label 고치기전
 // 결과: harness-output/soundstep-<시각>/<label>-결과.json, 걸음_*.wav, 걷기_*.wav
 
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { buildColliders, groundMaterialAt } from "../client/src/sim/collision.js";
-import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, plan, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, serveStatic } from "./playlive.mjs";
 import { readStepTargets } from "./soundlimits.mjs";
 import { footstep, pairStats, stepOnsets, stepSpread, wav } from "./soundlib.mjs";
@@ -54,7 +53,7 @@ export const MATERIALS = [
 // ------------------------------------------------------------ 소리 파일
 
 function decode(path) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", path, "-ac", "1", "-ar", String(RATE), "-f", "f32le", "-"], { maxBuffer: 1 << 28 });
+  const r = ffmpegSync(["-v", "error", "-i", path, "-ac", "1", "-ar", String(RATE), "-f", "f32le", "-"], { maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error(`ffmpeg 실패 ${path}`);
   const o = new Float32Array(r.stdout.length / 4);
   for (let i = 0; i < o.length; i++) o[i] = r.stdout.readFloatLE(i * 4);

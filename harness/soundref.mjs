@@ -17,12 +17,11 @@
 //   cd harness && npm run soundref
 //   cd harness && npm run soundref -- --raw ~/다른곳
 
-import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { exitWith, makeOutDir, table } from "./lib.mjs";
+import { exitWith, ffmpegSync, makeOutDir, table } from "./lib.mjs";
 import { bandDistance, bandShare, footstep, measure, pairStats, reverb, sections, stepOnsets, stepSpread, wav } from "./soundlib.mjs";
 
 const args = process.argv.slice(2);
@@ -36,7 +35,7 @@ const RATE = 48000;
 // ------------------------------------------------------------ 녹음 읽기
 
 function load(path) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", path, "-ac", "1", "-ar", String(RATE), "-f", "f32le", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-i", path, "-ac", "1", "-ar", String(RATE), "-f", "f32le", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg 실패 ${path}: ${r.stderr}`);
   const out = new Float32Array(r.stdout.length / 4);
   for (let i = 0; i < out.length; i++) out[i] = r.stdout.readFloatLE(i * 4);

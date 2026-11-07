@@ -8,6 +8,7 @@ import * as THREE from "three";
 import { BLAST } from "../config.js";
 import { smokeState } from "../sim/grenade.js";
 import { firePieces, nearFade, smokePuffs } from "./blastfx.js";
+import { createPuffBatch } from "./puffbatch.js";
 
 const FLASH_TICKS = 6; // 섬광 번쩍임이 보이는 틱 수
 const SMOKE_PUFFS = 72; // 연기 구름 하나를 이루는 판 수
@@ -41,7 +42,7 @@ function fireTexture() {
     const grad = g.createRadialGradient(x, y, 0, x, y, r);
     grad.addColorStop(0, `rgba(255, 236, 170, ${a})`);
     grad.addColorStop(0.35, `rgba(255, 168, 52, ${a * 0.92})`);
-    grad.addColorStop(0.7, `rgba(206, 78, 16, ${a * 0.55})`);
+    grad.addColorStop(0.7, `rgba(206, 78, 16, ${a * 0.75})`); // 바깥 주황 띠 (알파를 미리 곱해 그리면서 검은 테가 빠져 얇아졌다, 2026-11-07)
     grad.addColorStop(1, "rgba(110, 34, 8, 0)");
     g.fillStyle = grad;
     g.beginPath();
@@ -53,6 +54,42 @@ function fireTexture() {
     lobe(64 + Math.cos(a) * 24, 64 + Math.sin(a) * 24, 30 + (i % 2) * 6, 0.85);
   }
   lobe(64, 64, 44, 1);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// 폭발 연기 덩이 그림: 작은 덩이 수십 개를 흩어 그린 구름 결 (캔버스, 첫 로딩 0바이트). 색은 덩이마다 재질 색을 곱한다.
+// 가장자리가 고르지 않고 안쪽에 짙고 옅은 결이 있다. 처음에는 둥근 덩이 일곱을 겹친 그림이라 11.8m 에서 가장자리가 고른
+// 크림색 공(풍선)으로 보였다 (2026-11-07 배포 빌드 장면). seed 가 다른 그림을 둘 만들어 번갈아 쓴다
+function puffTexture(seed) {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d");
+  const rnd = seeded(seed);
+  for (let i = 0; i < 46; i++) {
+    const a = rnd() * Math.PI * 2;
+    const d = Math.sqrt(rnd()) * 40;
+    const x = 64 + Math.cos(a) * d;
+    const y = 64 + Math.sin(a) * d * 0.85;
+    const r = 9 + rnd() * 16;
+    const v = Math.round(185 + rnd() * 60); // 결: 조금씩 다른 밝기
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    grad.addColorStop(0, `rgba(${v}, ${v}, ${v - 4}, ${0.4 + rnd() * 0.25})`);
+    grad.addColorStop(1, `rgba(${v}, ${v}, ${v - 4}, 0)`);
+    g.fillStyle = grad;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fill();
+  }
+  // 판 가장자리로 갈수록 모두 지운다 (판의 네모 모서리가 보이지 않게)
+  g.globalCompositeOperation = "destination-in";
+  const edge = g.createRadialGradient(64, 64, 0, 64, 64, 62);
+  edge.addColorStop(0, "rgba(0, 0, 0, 1)");
+  edge.addColorStop(0.55, "rgba(0, 0, 0, 0.9)");
+  edge.addColorStop(1, "rgba(0, 0, 0, 0)");
+  g.fillStyle = edge;
+  g.fillRect(0, 0, 128, 128);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -75,6 +112,10 @@ export function createGrenadeViews(scene, models) {
 
   const smokeTex = softTexture("rgba(205, 205, 200, 1)", "rgba(205, 205, 200, 0)");
   const fireTex = fireTexture();
+  const puffTex = [puffTexture(11), puffTexture(29)];
+  // 덩이마다 색: 흙먼지는 밝은 흙빛에서 중간 흙빛까지, 그을음은 짙은 빛에서 조금 밝은 빛까지 (tone 0~1 로 섞는다)
+  const dustColors = BLAST.smoke.dustColor.map((c) => new THREE.Color(c));
+  const sootColors = BLAST.smoke.sootColor.map((c) => new THREE.Color(c));
   const whiteTex = softTexture("rgba(255, 255, 255, 1)", "rgba(255, 255, 255, 0)");
 
   // 섬광 번쩍임: 미리 만들어 숨겨 두고 돌려 쓴다. 터질 때마다 새 스프라이트와 재질을 만들면 처음 터지는 장이
@@ -88,20 +129,18 @@ export function createGrenadeViews(scene, models) {
     pool.flash.push(s);
   }
 
-  // 폭발의 불덩이 조각과 그 뒤에 남는 연기: 동시에 보일 수 있는 수만큼 미리 만들어 돌려 쓴다 (그리는 물체 수가 늘지 않는다).
-  // 불덩이는 짙은 색을 덮어 칠하고(톤 매핑 없이 밝게), 연기는 흙먼지 색을 곱해 옅게 그린다
-  const firePool = Array.from({ length: BLAST.fire.max * BLAST.fire.pieces }, () => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: fireTex, transparent: true, depthWrite: false, toneMapped: false }));
-    s.visible = false;
-    scene.add(s);
-    return s;
-  });
-  const blastSmokePool = Array.from({ length: BLAST.smoke.max * BLAST.smoke.puffs }, () => {
-    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: smokeTex, color: BLAST.smoke.color, transparent: true, depthWrite: false, opacity: 0 }));
-    s.visible = false;
-    scene.add(s);
-    return s;
-  });
+  // 폭발의 불덩이 조각과 그 뒤에 남는 연기: 각각 한 번의 그리기 호출로 그린다 (view/puffbatch.js, 동시에 보일 수 있는 수만큼).
+  // 불덩이는 짙은 색을 덮어 칠하고(톤 매핑 없이 밝게), 연기는 덩이마다 흙먼지나 그을음 색을 곱해 그린다.
+  // 연기도 톤 매핑을 거치지 않는다: 거치면 정한 색이 어두워져 볕 받은 모래와 같은 빛으로 묻혔다 (2026-11-07)
+  // 불덩이는 연기보다 나중에(위에) 그린다: 카메라 쪽으로 당긴 연기가 불덩이를 덮어 11.8m 에서 작아졌다 (2026-11-07)
+  const fireBatch = createPuffBatch(fireTex, BLAST.fire.max * BLAST.fire.pieces, 2);
+  const smokeBatch = createPuffBatch(puffTex[0], BLAST.smoke.max * (BLAST.smoke.dust + BLAST.smoke.soot), 1);
+  const smokeBatch2 = createPuffBatch(puffTex[1], BLAST.smoke.max * (BLAST.smoke.dust + BLAST.smoke.soot), 1);
+  scene.add(fireBatch.mesh, smokeBatch.mesh, smokeBatch2.mesh);
+  const white = new THREE.Color(1, 1, 1);
+  const drawn = { fire: 0, smoke: 0 };
+  const look = new THREE.Vector3(); // 카메라가 보는 방향 (update 마다)
+  const depthOf = new THREE.Vector3();
 
   function cloneModel(type) {
     const m = models[type].clone(true);
@@ -114,7 +153,7 @@ export function createGrenadeViews(scene, models) {
 
   return {
     // 쓰기 전에는 장면에 붙지 않는 그림과 날아가는 수류탄 모양 (불러올 때 미리 올리고 그린다, main.js 의 warmUpShaders)
-    textures: [smokeTex, fireTex, whiteTex],
+    textures: [smokeTex, fireTex, ...puffTex, whiteTex],
     warmModels: () => Object.keys(models).map(cloneModel),
 
     // sim 이 낸 'burst' 일 가운데 섬광탄만: 흰 번쩍임. 폭발(frag)은 main.js 가 view/blastfx.js 에 넘긴다
@@ -131,7 +170,7 @@ export function createGrenadeViews(scene, models) {
     },
 
     // 매 화면마다. tick 은 소수점이 있는 게임 시계, game 은 sim 의 게임 상태, blastFx 는 폭발 겉모습 상태(view/blastfx.js).
-    update(tick, game, blastFx, eye) {
+    update(tick, game, blastFx, camera) {
       // 날아가는 수류탄: 새로 생긴 것은 만들고, 터진 것은 치운다. 날아가는 동안 굴러 돈다.
       const alive = new Set();
       for (const gr of game.grenades) {
@@ -165,29 +204,31 @@ export function createGrenadeViews(scene, models) {
       }
 
       // 폭발의 불덩이 조각과 남는 연기 (view/blastfx.js 가 틱으로 계산한 것을 그대로 얹는다).
-      // eye 는 카메라 자리(three 좌표): 눈에 가까운 조각은 옅게 그린다 (blastfx.js 의 nearFade)
-      const fade = (s, size) => (eye ? nearFade(s.position.distanceTo(eye), size) : 1);
-      let nf = 0;
-      for (const f of blastFx ? firePieces(blastFx, tick) : []) {
-        if (nf >= firePool.length) break;
-        const s = firePool[nf++];
-        s.visible = true;
-        s.position.copy(toThree(f.pos));
-        s.scale.setScalar(f.size);
-        s.material.opacity = f.opacity * fade(s, f.size);
-      }
-      for (let i = nf; i < firePool.length; i++) firePool[i].visible = false;
-      let ns = 0;
-      for (const q of blastFx ? smokePuffs(blastFx, tick) : []) {
-        if (ns >= blastSmokePool.length) break;
-        const s = blastSmokePool[ns++];
-        s.visible = true;
-        s.position.copy(toThree(q.pos));
-        s.scale.setScalar(q.size);
-        s.material.opacity = q.opacity * fade(s, q.size);
-        s.material.rotation = q.rot;
-      }
-      for (let i = ns; i < blastSmokePool.length; i++) blastSmokePool[i].visible = false;
+      // camera: 보는 방향으로 눈앞에 붙은 조각은 옅게 그린다 (blastfx.js 의 nearFade, 깊이는 보는 방향으로 잰 거리)
+      const eye = camera?.position ?? null;
+      if (camera) camera.getWorldDirection(look);
+      const fade = (pos, size) => (eye ? nearFade(look.dot(depthOf.subVectors(pos, eye)), size) : 1);
+      const fires = (blastFx ? firePieces(blastFx, tick) : []).map((f) => {
+        const pos = toThree(f.pos);
+        return { pos, size: f.size, rot: 0, color: white, alpha: f.opacity * fade(pos, f.size) };
+      });
+      drawn.fire = fireBatch.draw(fires, eye);
+      // 연기 덩이: 그림 둘을 번갈아 쓴다 (덩이 순서로 나눈다)
+      const puffs = [[], []];
+      (blastFx ? smokePuffs(blastFx, tick) : []).forEach((q, i) => {
+        const pos = toThree(q.pos);
+        // 판을 카메라 쪽으로 당긴다: 덩이 바로 뒤의 담이나 바닥이 판을 반듯하게 자르지 않게 (가까이 붙은 것은 nearFade 가 옅게 한다)
+        if (eye) {
+          const back = pos.distanceTo(eye);
+          if (back > 1e-3) pos.lerp(eye, Math.min(BLAST.smoke.toward * q.size, back * 0.5) / back);
+        }
+        const [c0, c1] = q.kind === "soot" ? sootColors : dustColors;
+        // 그 자리의 빛 (blastfx.js 의 blastShade). shade 는 화면 밝기의 비라, 선형 색에는 2.2 제곱을 곱한다
+        // (그대로 곱하니 0.55 가 화면에서 0.76 배밖에 어두워지지 않아 어두운 실내에서 하얀 덩이로 보였다)
+        const color = c0.clone().lerp(c1, q.tone).multiplyScalar(q.shade ** 2.2);
+        puffs[i % 2].push({ pos, size: q.size, rot: q.rot, color, alpha: q.opacity * fade(pos, q.size) });
+      });
+      drawn.smoke = smokeBatch.draw(puffs[0], eye) + smokeBatch2.draw(puffs[1], eye);
 
       // 연기 구름: sim 의 연기 공(반지름, 짙기)을 따라 판들을 키우고 옅게 한다
       const live = new Set();
@@ -234,10 +275,10 @@ export function createGrenadeViews(scene, models) {
     // 하네스가 읽는 것: 지금 그린 불덩이 조각과 폭발 연기 덩이 수, 미리 만들어 둔 수
     debug() {
       return {
-        fire: firePool.filter((s) => s.visible).length,
-        smoke: blastSmokePool.filter((s) => s.visible).length,
+        fire: drawn.fire,
+        smoke: drawn.smoke,
         flash: pool.flash.filter((s) => s.visible).length,
-        pool: { fire: firePool.length, smoke: blastSmokePool.length },
+        pool: { fire: BLAST.fire.max * BLAST.fire.pieces, smoke: 2 * BLAST.smoke.max * (BLAST.smoke.dust + BLAST.smoke.soot) },
       };
     },
   };

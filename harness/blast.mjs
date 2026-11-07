@@ -14,14 +14,13 @@
 //   cd harness && npm run blast -- --part live --client ../../before/client --label 고치기전
 // 결과: harness-output/blast-<시각>/
 
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import * as CONFIG from "../client/src/config.js";
 import { build, makeVideo, serveStatic, sheet } from "./playlive.mjs";
-import { CLIENT, exitWith, launch, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launch, launchLive, liveGpu, makeOutDir, pointerLockStandIn, registerFrames, ROOT, startServer, table, VIEWPORT } from "./lib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -47,6 +46,9 @@ const NEED = ["fire_ticks", "fire_pieces", "fire_size", "fire_grow", "smoke_seco
   "debris", "debris_seconds", "debris_reach", "scorch", "scorch_size", "scorch_keep", "shake_deg", "shake_seconds",
   "light_near", "light_seconds", "far_shake", "far_light", "hidden", "sound_tick"];
 for (const k of NEED) if (!T[k]) throw new Error(`docs/화풍.md 2.5 의 폭발 기준표에 '${k}' 줄이 없다`);
+// 배포 빌드 영상에서 화면으로 재는 줄 (2026-11-07 더함)
+const SCREEN_NEED = ["screen_smoke_near", "screen_smoke_mid", "screen_smoke_far", "screen_smoke_indoor", "screen_dense_near", "screen_dense_mid",
+  "screen_dense_far", "screen_dense_indoor", "screen_smoke_clear", "screen_smoke_max", "screen_fire_mid", "screen_fire_far"];
 
 const out = makeOutDir("blast");
 const checks = [];
@@ -75,7 +77,7 @@ const SCENES = {
 // ------------------------------------------------------------ 픽셀 밝기 (docs/화풍.md 2.5: 0.2126R + 0.7152G + 0.0722B)
 
 function meanLuma(png) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { input: png, maxBuffer: 1 << 28 });
+  const r = ffmpegSync(["-v", "error", "-i", "-", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { input: png, maxBuffer: 1 << 28 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const b = r.stdout;
   let s = 0;
@@ -447,22 +449,29 @@ async function throwScenes(page, mark) {
   await sleep(900);
   const held = await hud();
 
+  // 장면마다 터진 뒤 4.5초 넘게 기다린다 (화면 재기가 4.25초 장을 '연기가 걷힌 뒤' 로 쓴다)
   mark("가까이: 내려다보고 던짐");
   await look(-64);
   await toss();
   await sleep(300);
-  await look(-30); // 던지고 나서 굴러간 쪽을 본다 (발밑만 보면 터지는 자리가 화면 밖이다)
-  await sleep(4450);
+  // 던지고 나서 터질 자리(6m 앞, 눈 아래 15도)를 화면 가운데에 둔다. 처음 판은 30도 내려다보아
+  // 올라가는 연기가 화면 위로 나갔다 (2026-11-07 화면으로 재기 전에 거리를 재서 고쳤다)
+  await look(-15);
+  await sleep(6000);
 
   mark("중간: 똑바로 보고 던짐");
   await look(0);
   await toss();
-  await sleep(5000);
+  await sleep(6500);
 
+  // 14도로 올려 던지면 북쪽 21m 쯤에 걸려 10.5m 에서 터져 '중간' 보다 가까웠다. 25도로 올리고 왼쪽으로 8도 돌면
+  // 16.4m 에서 터진다 (개발 빌드에서 같은 손놀림으로 잼). 던진 뒤 터질 자리를 본다
   mark("멀리: 올려다보고 던짐");
-  await look(14);
+  await look(25, 8);
   await toss();
-  await sleep(5200);
+  await sleep(300);
+  await look(-3, 8);
+  await sleep(6400);
 
   mark("실내로 들어가기");
   await look(0);
@@ -475,21 +484,168 @@ async function throwScenes(page, mark) {
   await page.keyboard.up("KeyA");
   await sleep(700);
 
-  // 가게 안에서 북쪽을 보면 열린 출입구 너머 길로 던지게 된다 (2026-11-06 첫 판). 왼쪽으로 돌아 방 안의 서쪽 담을 본다
-  // 안쪽 담(3m 앞)에 맞혀 떨어뜨린다. 내려다보고 던지면 바닥에서 튀어 발밑이나 등 뒤에서 터져 화면에 들지 않았다
+  // 서는 자리를 걸은 시간에 맡기지 않는다: 서쪽 담과 남쪽 담에 몸을 밀어붙여 늘 같은 구석(46.35, 4.35)에 선다.
+  // 처음 판들은 걸어 들어간 자리에서 담에 맞혀 코앞에 떨어뜨렸는데, 서는 자리가 판마다 조금씩 달라 담에서 되튀는 길이
+  // 크게 달라졌다 (같은 빌드에서 1초에 덮은 몫이 43% 와 81%, 2026-11-07). 구석에서 북쪽 긴 방(천장 덮임)으로 내리꽂으면
+  // 바닥에서 튀고 굴러 터진다. 곧게 북쪽으로 던지면 서쪽 벽에서 0.3m 인 곳(46.35, 10)에서 터져 구름 절반이 문설주에 가렸고,
+  // 판마다 몇 cm 차이로 가린 몫이 달라 덮은 넓이가 1.7% 와 3.0% 로 흔들렸다. 오른쪽으로 8도 틀어 방 가운데 쪽(47.2, 10.41,
+  // 눈에서 6.34m)에 떨어뜨린다 (개발 빌드에서 두 판 같은 자리)
+  await page.keyboard.down("KeyA");
+  await page.keyboard.down("KeyS");
+  await sleep(1200);
+  await page.keyboard.up("KeyA");
+  await page.keyboard.up("KeyS");
+  await sleep(500);
   mark("실내: 내려다보고 던짐");
-  await look(-5, 90);
+  await look(-60, -8);
   await toss();
   await sleep(300);
-  await look(-64, 90); // 방이 좁아 담에 맞은 수류탄이 발 앞 1m 남짓에 떨어진다. 그 자리를 내려다본다
-  await sleep(4650);
+  await look(-15, -8); // 터질 자리(바닥으로 6.1m, 눈 아래 15도)를 화면 가운데에
+  await sleep(6200);
   mark("끝");
   return { held };
 }
 
+// ------------------------------------------------------------ 화면으로 재는 연기와 불덩이 (docs/화풍.md 2.5 의 screen_* 줄)
+
+// 받은 장(1280×720)을 반으로 줄여 잰다. 넓이는 화면 전체에 대한 몫(%), 불덩이 지름은 받은 장의 픽셀로 돌려 적는다
+const SW = 640;
+const SH = 360;
+// 다친 붉은 테두리(#hurt, client/src/style.css)는 가운데 타원(가장 먼 모서리까지 반지름의 45%) 안이 비어 있다.
+// 그 안 44% 만 잰다. 오른쪽 아래의 손과 수류탄(가로 60%, 세로 55% 넘는 곳)은 뺀다 (숨 쉬듯 흔들린다)
+const REGION = (() => {
+  const m = new Uint8Array(SW * SH);
+  const a = 0.44 * (SW / 2) * Math.SQRT2;
+  const b = 0.44 * (SH / 2) * Math.SQRT2;
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      const inside = ((x + 0.5 - SW / 2) / a) ** 2 + ((y + 0.5 - SH / 2) / b) ** 2 <= 1;
+      const hand = x >= 0.6 * SW && y >= 0.55 * SH;
+      m[y * SW + x] = inside && !hand ? 1 : 0;
+    }
+  }
+  return m;
+})();
+const SRGB = Float64Array.from({ length: 256 }, (_, v) => {
+  const c = v / 255;
+  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+});
+const labF = (t) => (t > 216 / 24389 ? Math.cbrt(t) : (24389 / 27 * t + 16) / 116);
+// 장 하나를 CIE Lab 으로 (D65)
+function labFrame(file) {
+  const r = ffmpegSync(["-v", "error", "-i", file, "-vf", `scale=${SW}:${SH}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 1 << 26 });
+  if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
+  const b = r.stdout;
+  const L = new Float32Array(SW * SH * 3);
+  L.rgb = b; // 재기 그림에 쓴다
+  for (let i = 0, j = 0; i < SW * SH; i++, j += 3) {
+    const R = SRGB[b[j]], G = SRGB[b[j + 1]], B = SRGB[b[j + 2]];
+    const fx = labF((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
+    const fy = labF(0.2126 * R + 0.7152 * G + 0.0722 * B);
+    const fz = labF((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
+    L[j] = 116 * fy - 16;
+    L[j + 1] = 500 * (fx - fy);
+    L[j + 2] = 200 * (fy - fz);
+  }
+  return L;
+}
+const PIXEL_DE = 6; // 한 픽셀이 '바뀌었다' 는 색 차이 (ΔE76). 눈이 겨우 가르는 2.3 의 두 배 넘게, JPEG 잡음보다 크게
+const dE = (p, q, j) => Math.hypot(p[j] - q[j], p[j + 1] - q[j + 1], p[j + 2] - q[j + 2]);
+// 연기가 덮은 몫(화면 전체에 대한 %)과 진하기(덮은 픽셀의 평균 ΔE).
+// before: 터지기 0.1초 전, late: 연기가 다 걷힌 4.25초 장. late 에서도 바뀐 픽셀(그을음, 놓인 것)은 연기로 세지 않는다.
+// 맞은 쪽 화살촉(빨강)도 세지 않는다 (가운데 둘레에 뜬다. 처음 판은 a* 의 크기로 걸러 실내에서 놓쳤다)
+function smokeCover(before, now, late, paint = null) {
+  let n = 0;
+  let sum = 0;
+  let area = 0; // 잴 수 있는 픽셀 (재는 타원 안이고 늦은 장에서 바뀌지 않은 곳)
+  for (let i = 0, j = 0; i < SW * SH; i++, j += 3) {
+    if (!REGION[i]) continue;
+    if (dE(before, late, j) > PIXEL_DE) continue;
+    area++;
+    const d = dE(before, now, j);
+    if (d <= PIXEL_DE) continue;
+    // 붉은 쪽(a*)으로 12 넘게 옮겨 간 픽셀은 연기가 아니다 (맞은 쪽 화살촉. 연기는 붉어지지 않는다)
+    if (now[j + 1] - before[j + 1] > 12) continue;
+    n++;
+    sum += d;
+    if (paint) paint[i] = 1;
+  }
+  return { cover: (100 * n) / (SW * SH), share: area ? (100 * n) / area : 0, dense: n ? sum / n : 0 };
+}
+// 불덩이 픽셀: 터지기 전보다 ΔE 20 넘게 바뀌고, 10 넘게 밝아지고, 주황에서 노랑(Lab 색상각 20~95도, 맑기 25 넘게)인 곳.
+// 연기와 같은 가운데 타원 안에서 센다 (밖에서는 가까운 폭발의 밝아짐과 다친 붉은 테두리가 주황으로 잡힌다).
+// 넓이를 같은 넓이의 원 지름으로 바꿔 받은 장의 픽셀로 적는다
+function fireDiameter(before, now, paint = null) {
+  let n = 0;
+  for (let y = 0; y < SH; y++) {
+    for (let x = 0; x < SW; x++) {
+      if (!REGION[y * SW + x]) continue;
+      const j = (y * SW + x) * 3;
+      if (dE(before, now, j) <= 20 || now[j] < before[j] + 10) continue;
+      const hue = (Math.atan2(now[j + 2], now[j + 1]) * 180) / Math.PI;
+      if (Math.hypot(now[j + 1], now[j + 2]) > 25 && hue >= 20 && hue <= 95) {
+        n++;
+        if (paint) paint[y * SW + x] = 1;
+      }
+    }
+  }
+  return 2 * Math.sqrt(n / Math.PI) * (1280 / SW);
+}
+// 한 장면을 화면으로 잰다. at(초): 터진 장에서 이 시각 뒤의 첫 장
+// 센 픽셀을 칠한 그림: [장, 칠할 곳] 을 가로로 잇는다. 연기는 자홍, 불덩이는 초록, 재는 타원 밖은 어둡게
+function paintSheet(panels, path) {
+  const W = SW * panels.length;
+  const out = Buffer.alloc(W * SH * 3);
+  panels.forEach(([lab, mask], k) => {
+    for (let y = 0; y < SH; y++) {
+      for (let x = 0; x < SW; x++) {
+        const i = y * SW + x;
+        const o = (y * W + k * SW + x) * 3;
+        const dim = REGION[i] ? 1 : 0.45;
+        for (let c = 0; c < 3; c++) out[o + c] = lab.rgb[i * 3 + c] * dim;
+        if (mask?.[i] === 1) [out[o], out[o + 1], out[o + 2]] = [255, 0, 220];
+        if (mask?.[i] === 2) [out[o], out[o + 1], out[o + 2]] = [0, 255, 60];
+      }
+    }
+  });
+  const r = ffmpegSync(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", `${W}x${SH}`, "-i", "-", path], { input: out });
+  if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
+}
+
+function measureScreen(fs, burst, file, paintPath = null) {
+  const at = (sec) => fs.find((f) => f.t >= burst.t + sec - 1e-6) ?? null;
+  const need = { before: at(-0.1), early: at(-0.5), late: at(4.25) };
+  if (Object.values(need).some((f) => !f)) return null;
+  const B = labFrame(file(need.before.i));
+  const late = labFrame(file(need.late.i));
+  const r = { times: {}, noise: smokeCover(B, labFrame(file(need.early.i)), late).cover };
+  const panels = [[B, null]];
+  for (const sec of [0.5, 1.0, 1.5, 3.5]) {
+    const f = at(sec);
+    const mask = new Uint8Array(SW * SH);
+    const now = f ? labFrame(file(f.i)) : null;
+    r.times[sec] = now ? smokeCover(B, now, late, mask) : null;
+    if (now && sec <= 1.5) panels.push([now, mask]);
+  }
+  r.fire = 0;
+  let firePanel = null;
+  for (const f of fs.filter((g) => g.t >= burst.t - 1e-6 && g.t <= burst.t + 0.34)) {
+    const now = labFrame(file(f.i));
+    const mask = new Uint8Array(SW * SH).fill(0);
+    const d = fireDiameter(B, now, mask);
+    if (d >= r.fire) {
+      r.fire = d;
+      firePanel = [now, mask.map((v) => (v ? 2 : 0))];
+    }
+  }
+  if (firePanel) panels.push(firePanel);
+  if (paintPath) paintSheet(panels, paintPath);
+  return r;
+}
+
 // 장마다 평균 밝기 (영상에서 폭발한 장을 찾는 데 쓴다)
 function frameLuma(frameDir, count) {
-  const r = spawnSync("ffmpeg", ["-v", "error", "-i", join(frameDir, "%05d.jpg"), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
+  const r = ffmpegSync(["-v", "error", "-i", join(frameDir, "%05d.jpg"), "-vf", "scale=160:90,format=gray", "-f", "rawvideo", "-"], { maxBuffer: 1 << 30 });
   if (r.status !== 0) throw new Error(`ffmpeg: ${r.stderr}`);
   const n = 160 * 90;
   return Array.from({ length: Math.min(count, r.stdout.length / n) }, (_, i) => {
@@ -575,7 +731,10 @@ async function livePart() {
       const file = (i) => join(dir, "장", String(i).padStart(5, "0") + ".jpg");
       const name = `장면_${si + 1}_${s.split(":")[0]}.png`;
       await sheet(browser, pick.map((f) => file(f.i)), pick.map((f) => `${((f.i - burst.i) / 60).toFixed(2)}초 (${f.i - burst.i}장) 밝기 ${f.luma}`), join(dir, name), 7, 300);
-      sheets.push({ scene: s, burst: burst.i, luma: +best.toFixed(2), file: name, frames: pick.map((f) => f.i - burst.i) });
+      sheets.push({ scene: s, burst: burst.i, luma: +best.toFixed(2), file: name, frames: pick.map((f) => f.i - burst.i), screen: measureScreen(fs, burst, file, join(dir, `화면재기_${si + 1}_${s.split(":")[0]}.png`)) });
+      // 터지고 1초 뒤 장은 받은 크기 그대로 남긴다 (줄인 장면 그림으로는 연기 결이 보이지 않는다. 사람이 열어 본다)
+      const one = fs.find((f) => f.t >= burst.t + 1.0 - 1e-6);
+      if (one) copyFileSync(file(one.i), join(dir, `1초_${si + 1}_${s.split(":")[0]}.jpg`));
     }
     writeFileSync(join(dir, "기록.json"), JSON.stringify({ label: LABEL, client: CLIENT_DIR, gpu, locked, held, marks, frames, errors, sheets, p99 }, null, 1));
     return { gpu, locked, errors, count: frames.length, meanDt: dts.reduce((s, v) => s + v, 0) / dts.length, p99, sheets, dir };
@@ -616,6 +775,43 @@ if (PART === "all" || PART === "live") {
   for (const s of r.sheets) console.log(`  ${s.scene}: 터진 장 ${s.burst} (밝기 ${s.luma}), ${s.file}`);
   console.log(`영상과 장면 그림: ${r.dir}`);
   if (!r.locked || r.errors.length || r.sheets.length < 4) failed++;
+
+  // 화면으로 잰 연기와 불덩이 (docs/화풍.md 2.5 의 screen_* 줄)
+  for (const k of SCREEN_NEED) if (!T[k]) throw new Error(`docs/화풍.md 2.5 의 폭발 기준표에 '${k}' 줄이 없다`);
+  const from = checks.length;
+  const scr = Object.fromEntries(r.sheets.map((s) => [s.scene.split(":")[0], s.screen]));
+  const pct = (v) => `${v.toFixed(2)}%`;
+  let noise = 0;
+  for (const [name, key] of [["가까이", "near"], ["중간", "mid"], ["멀리", "far"], ["실내", "indoor"]]) {
+    const m = scr[name];
+    const ts = m ? [0.5, 1.0, 1.5].map((t) => m.times[t]) : [];
+    const ok = m && ts.every(Boolean);
+    noise = Math.max(noise, m?.noise ?? 0);
+    check(`screen_smoke_${key}`, ok ? Math.min(...ts.map((x) => x.cover)) : null, ok ? `${name}: 0.5초 ${pct(ts[0].cover)}, 1초 ${pct(ts[1].cover)}, 1.5초 ${pct(ts[2].cover)}` : "못 잼");
+    check(`screen_dense_${key}`, ok ? Math.min(...ts.map((x) => x.dense)) : null, ok ? `${name}: 0.5초 ${ts[0].dense.toFixed(1)}, 1초 ${ts[1].dense.toFixed(1)}, 1.5초 ${ts[2].dense.toFixed(1)}` : "못 잼");
+  }
+  const clear = Object.entries(scr).map(([name, m]) => [name, m?.times[3.5]?.cover ?? null]);
+  const clearOk = clear.length === 4 && clear.every(([, v]) => v !== null);
+  check("screen_smoke_clear", clearOk ? Math.max(...clear.map(([, v]) => v)) : null, clearOk ? clear.map(([n, v]) => `${n} ${pct(v)}`).join(", ") : "못 잼");
+  // 1초와 1.5초에 덮은 몫의 상한 (가운데 시야의 3분의 1 은 보여야 한다). 잴 수 있는 픽셀에 대한 몫이다
+  // (처음에는 화면 전체에 대한 % 로 20 을 두었는데, 재는 타원이 손과 그을음을 빼면 화면의 19% 남짓이라 다 덮어도 걸리지 않았다)
+  const peak = Object.entries(scr).flatMap(([name, m]) => [1.0, 1.5].map((t) => [`${name} ${t}초`, m?.times[t]?.share ?? null]));
+  const peakOk = peak.length === 8 && peak.every(([, v]) => v !== null);
+  const top = peakOk ? peak.reduce((a, b) => (b[1] > a[1] ? b : a)) : null;
+  check("screen_smoke_max", top ? top[1] : null, top ? `${top[0]} 잴 수 있는 곳의 ${pct(top[1])} (가장 큰 것)` : "못 잼");
+  for (const [name, key] of [["중간", "mid"], ["멀리", "far"]]) {
+    const v = scr[name]?.fire ?? null;
+    check(`screen_fire_${key}`, v, v === null ? "못 잼" : `${v.toFixed(0)}px`);
+  }
+  const mine = checks.slice(from);
+  console.log(`\n화면으로 잰 연기와 불덩이 (${LABEL}, 배포 빌드, 금은 docs/화풍.md 2.5)\n`);
+  console.log(table(["잰 것", "열쇠", "값", "금", "결과"], mine.map((c) => [c.label, c.key, c.got, c.band, c.ok ? "통과" : "넘음"])));
+  // 재는 법이 흔들리지 않는지: 터지기 0.5초 전과 0.1초 전 사이에 '연기' 로 세어진 몫 (아무것도 없어야 한다)
+  console.log(`잡음 (터지기 0.5초 전과 0.1초 전 사이에 바뀐 몫, 가장 큰 장면): ${pct(noise)} (0.05% 아래여야 재는 법이 선다)`);
+  if (noise > 0.05) failed++;
+  const bad = mine.filter((c) => !c.ok);
+  if (bad.length) console.log(`\n금을 넘은 줄 ${bad.length}개: ${bad.map((c) => c.key).join(", ")}`);
+  failed += bad.length;
 }
 console.log(`\n출력: ${out}`);
 exitWith(failed ? 1 : 0, "금을 넘은 줄이 있다 (위 표)");

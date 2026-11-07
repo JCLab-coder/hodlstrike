@@ -253,6 +253,22 @@ export async function startServer(port, clientDir = CLIENT) {
 // 콘솔 오류는 consoleErrors 에 모인다.
 // 페이지 열기와 재료 불러오기 기다림은 120초 (게임 판정과 상관없다). 편 마무리에서 사진과 게임 시계 검사를 동시에 셋 돌리면
 // 소프트웨어 렌더러가 나뉘어, 처음 여는 페이지가 30초를 넘겼다 (2026-10-12, docs/하네스.md 17장 '나눠 돌리기')
+// ffmpeg 를 부른다 (spawnSync("ffmpeg", args, opts) 와 같은 결과를 돌려준다). 제한 시간(기본 5분) 안에 끝나지 않으면 끄고
+// 한 번 다시 부르며 그 일을 적는다. 다시 불러도 멈추면 던져 검사를 실패로 끝낸다 (재는 값은 바꾸지 않는다).
+// 2026-11-07 편 마무리에서 조준경 검사(scope.mjs)가 부른 한 장 변환(표준 입력으로 PNG 를 받는 ffmpeg)이 CPU 0 으로 20분 넘게
+// 멈춰 편 마무리째 붙잡혔다. 같은 호출을 300번 되풀이해도 다시 나지 않았고(가장 긴 183ms), 그때 기계는 빈 메모리 80MB 안팎에
+// 쉬지 않고 page-in 하고 있었다 (스왑 15.4GB 가운데 14.6GB). 원인을 가리지 못했으므로, 멈춤이 끝없는 기다림이 되지 않게 한다
+export const FFMPEG_TIMEOUT = 300_000;
+export function ffmpegSync(args, opts = {}) {
+  const { timeout = FFMPEG_TIMEOUT, ...rest } = opts;
+  for (let attempt = 1; ; attempt++) {
+    const r = spawnSync("ffmpeg", args, { ...rest, timeout, killSignal: "SIGKILL" });
+    if (r.error?.code !== "ETIMEDOUT") return r;
+    process.stderr.write(`  [ffmpeg] ${timeout / 1000}초 안에 끝나지 않아 껐다 (${attempt}번째): ffmpeg ${args.slice(0, 8).join(" ")}\n`);
+    if (attempt >= 2) throw new Error(`ffmpeg 가 두 번 모두 ${timeout / 1000}초 안에 끝나지 않았다`);
+  }
+}
+
 export const LOAD_TIMEOUT = 120_000;
 // 연 브라우저를 모아 두고 닫히면 뺀다 (뒷정리)
 function track(browser) {
