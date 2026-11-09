@@ -78,7 +78,8 @@
     "awsperm": "node awsperm.mjs",
     "secretscan": "node secretscan.mjs",
     "screentext": "node screentext.mjs",
-    "seoulplay": "node seoulplay.mjs"
+    "seoulplay": "node seoulplay.mjs",
+    "rounds": "node rounds.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -6,7 +6,7 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { CHAT_PER_SECOND, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
@@ -41,6 +41,8 @@ export function disconnect(lobby, conn, { drop = false } = {}) {
 
 // 하네스의 시험 자리 길이 켜졌는가 (harness/testseat.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다)
 export const testSeats = () => globalThis[Symbol.for("hodlstrike.harness.testSeats")] === true;
+// 하네스의 폭탄 시험 길이 켜졌는가 (harness/testbomb.mjs, 같은 길. 기획서 4-1). 꺼져 있으면 testbomb 메시지를 읽지 않는다
+export const testBombs = () => globalThis[Symbol.for("hodlstrike.harness.testBomb")] === true;
 
 function dropSeat(lobby, room, seat) {
   removeSeat(room, seat);
@@ -70,6 +72,10 @@ export function receive(lobby, conn, text) {
     return "ok";
   }
   if (msg.t === "chat") return chat(lobby, conn, msg);
+  if (msg.t === "testbomb" && testBombs() && room.match && (msg.act === "plant" || msg.act === "defuse")) {
+    room.testBomb.push({ seat, act: msg.act });
+    return "ok";
+  }
   if (msg.t === "bye") {
     disconnect(lobby, conn, { drop: true });
     return "ok";
@@ -108,7 +114,9 @@ function hello(lobby, conn, msg) {
   let room;
   if (msg.create === true) {
     if (lobby.rooms.size >= MAX_ROOMS) return refuse(conn, "busy", "서버에 방이 너무 많다");
-    room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes });
+    // 판: 폭탄전(bomb) 을 고르지 않으면 자유롭게 노는 방 (기획서 4-1)
+    const mode = MODES.includes(msg.mode) ? msg.mode : MODES[0];
+    room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
     lobby.rooms.set(room.name, room);
   } else {
     room = typeof msg.room === "string" && ROOM_NAME.test(msg.room) ? lobby.rooms.get(msg.room) : null;
@@ -158,6 +166,7 @@ export function stepLobby(lobby) {
     count += stepRoom(room);
     // 비워 둔 자리가 시간이 다 되어 지워졌으면 token 도 지운다
     for (const s of before) if (!room.seats.has(s.id)) lobby.byToken.delete(s.token);
+    if (room.roundLog?.length) for (const r of room.roundLog.splice(0)) (lobby.roundLog ??= []).push({ room: room.name, ...r });
     if (room.seats.size === 0 && room.tick - room.emptySince >= EMPTY_TICKS) lobby.rooms.delete(room.name);
   }
   lobby.tick += 1;

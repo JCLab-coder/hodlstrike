@@ -208,6 +208,8 @@ const statsTimer = STATS
       const { seats, connected, rooms } = lobbyStats(lobby);
       writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
       lobby.silentLost = 0;
+      // 폭탄전 라운드가 갈린 것 (기획서 4-1, docs/하네스.md 51). 방 이름과 결과만 적는다
+      for (const r of (lobby.roundLog ?? []).splice(0)) writeStat({ t: "round", ...r });
       rtts = {};
       lost = 0;
       Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null });

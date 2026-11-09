@@ -1,0 +1,98 @@
+// 폭탄전 판 하나의 라운드 상태와 승리 판정 (기획서 4-1). 서버가 방마다 하나를 쥐고 틱마다 부른다. 화면과 소켓을 모르는 순수한 셈이다.
+// 시간은 방의 게임 시계 틱으로만 잰다 (CLAUDE.md 3번). 규칙 숫자는 shared/rules.js 에서만 읽는다.
+//
+// 라운드 상태: 준비(prep) → 싸움(fight) → 끝(end) → 다음 라운드의 준비. 승리 판정은 싸움일 때만 한다.
+// 승리 조건 다섯 (까닭 → 이기는 쪽):
+//   exploded 폭발 → 공격, defendersDown 수비팀 전멸 → 공격,
+//   defused 해체 → 수비, timeUp 시간 종료(설치되지 않았을 때) → 수비, attackersDown 설치 전 공격팀 전멸 → 수비
+// 가장자리 (기획서 4-1 의 '정한 것'): 설치 뒤 공격팀 전멸은 끝내지 않는다. 같은 틱 동시 전멸은 설치 전이면 수비, 설치 뒤면 공격.
+// 해체를 마친 틱과 터질 틱이 같으면 해체가 먼저 (방은 그 틱의 입력과 해체를 돌린 뒤 stepMatch 를 부른다).
+// 점수는 팀 이름에 붙는다 (공수를 바꿔도 따라간다, 4-4).
+
+import { ruleTicks } from "../rules.js";
+
+export const PHASES = ["prep", "fight", "end"];
+export const SIDE_OF_REASON = { exploded: "attack", defendersDown: "attack", defused: "defend", timeUp: "defend", attackersDown: "defend" };
+
+// tick: 판을 연 방 시각. 첫 라운드는 그 틱에 준비로 시작한다. teams: [첫 공격팀, 첫 수비팀] (서버가 규약의 TEAMS 를 넘긴다.
+// 첫 공격은 청랑, 3단계부터 청랑이 공격 시작 자리를 쓴다). 판정 코드는 규약(net/)에 기대지 않는다
+export function createMatch(tick, [attack, defend]) {
+  return {
+    round: 1,
+    phase: "prep",
+    since: tick, // 지금 상태가 시작된 방 시각
+    attack,
+    defend,
+    score: { [attack]: 0, [defend]: 0 },
+    plantTick: null, // 폭탄이 설치된 방 시각
+    result: null, // { winner: 팀, side: "attack" | "defend", reason, tick }
+    changed: true, // 방이 소식을 보낼 차례인가 (보낸 뒤 방이 내린다)
+  };
+}
+
+// 설치: 싸움 중이고 아직 갈리지 않았고 설치되지 않았을 때만. 설치하면 라운드 시계는 멈추고 폭탄 시계가 간다
+export function plantBomb(m, tick) {
+  if (m.phase !== "fight" || m.result || m.plantTick !== null) return false;
+  m.plantTick = tick;
+  m.changed = true;
+  return true;
+}
+
+// 해체: 싸움 중이고 설치되어 있고 아직 갈리지 않았을 때만. 그 틱에 수비가 이긴다
+export function defuseBomb(m, tick) {
+  if (m.phase !== "fight" || m.result || m.plantTick === null) return false;
+  endRound(m, tick, "defused");
+  return true;
+}
+
+function endRound(m, tick, reason) {
+  const side = SIDE_OF_REASON[reason];
+  const winner = side === "attack" ? m.attack : m.defend;
+  m.score[winner] += 1;
+  m.result = { winner, side, reason, tick };
+  m.phase = "end";
+  m.since = tick;
+  m.changed = true;
+}
+
+// 사람이 있는데 산 사람이 없는 팀 (사람이 하나도 없는 팀은 전멸로 보지 않는다)
+const wiped = (t) => !!t && t.members > 0 && t.alive === 0;
+
+// 한 틱: tick 은 이 틱을 돈 방 시각, alive 는 팀마다 { members, alive } (산 사람: 붙어 있고 쓰러지지 않은 자리).
+// 한 틱에 상태는 한 번만 넘어간다. 라운드가 이 틱에 갈렸으면 그 결과를 돌려준다
+export function stepMatch(m, tick, alive) {
+  if (m.phase === "prep") {
+    if (tick - m.since >= ruleTicks("prepSeconds")) {
+      m.phase = "fight";
+      m.since = tick;
+      m.changed = true;
+    }
+    return null;
+  }
+  if (m.phase === "end") {
+    if (tick - m.since >= ruleTicks("endSeconds")) {
+      m.round += 1;
+      m.phase = "prep";
+      m.since = tick;
+      m.plantTick = null;
+      m.result = null;
+      m.changed = true;
+    }
+    return null;
+  }
+  if (m.result) return null;
+  const attackDown = wiped(alive[m.attack]);
+  const defendDown = wiped(alive[m.defend]);
+  if (m.plantTick !== null) {
+    if (tick - m.plantTick >= ruleTicks("bombSeconds")) endRound(m, tick, "exploded");
+    else if (defendDown) endRound(m, tick, "defendersDown");
+  } else if (attackDown) endRound(m, tick, "attackersDown");
+  else if (defendDown) endRound(m, tick, "defendersDown");
+  else if (tick - m.since >= ruleTicks("roundSeconds")) endRound(m, tick, "timeUp");
+  return m.result;
+}
+
+// 방 사람에게 보내는 소식 (규약 판 7). 남은 시간은 받는 쪽이 방 시각과 규칙 표로 셈한다
+export function roundMessage(m, rt) {
+  return { t: "round", rt, round: m.round, phase: m.phase, since: m.since, attack: m.attack, score: { ...m.score }, planted: m.plantTick, result: m.result ? { winner: m.result.winner, side: m.result.side, reason: m.result.reason } : null };
+}

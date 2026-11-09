@@ -5,6 +5,9 @@
 // 입력은 틱마다 넣지만 보내기는 SNAP_TICKS 틱마다 한 번 (snap, 기획서 3-6).
 // 방들, 연결, token, 방 이름은 lobby.js 가 맡는다. 시계와 소켓은 모른다.
 //
+// 폭탄전 방 (기획서 4-1): 방을 열 때 mode "bomb" 이면 판 하나(shared/sim/round.js)를 쥐고, 한 틱을 돌고 판정까지 마친 뒤 팀마다 산 사람
+// 수로 판을 한 틱 진행시킨다. 상태가 바뀌면 방 사람 모두에게 round 소식을 보낸다. 자유 방은 판이 없다 (3단계 그대로).
+//
 // 연결과 자리 (기획서 3-3): 연결이 끊겨도 자리는 SEAT_HOLD_SECONDS 동안 남고, 그동안 그 판은 멈춰 있다. 같은 token 으로 다시 붙으면
 // 그 자리로 돌아간다. 'bye' 나 장난으로 끊긴 자리는 바로 지운다.
 
@@ -16,6 +19,7 @@ import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
 import * as dm from "../../shared/sim/dmath.js";
 import { weaponDef } from "../../shared/weapons.js";
+import { createMatch, defuseBomb, plantBomb, roundMessage, stepMatch } from "../../shared/sim/round.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
@@ -25,8 +29,11 @@ const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
 const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
-export function createRoom({ name, plan, map, seed = 1, boxes }) {
-  return { name, plan, map, seed, boxes, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
+// mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
+export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
+  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
+  if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), testBomb: [], roundLog: [] });
+  return room;
 }
 
 const teamCount = (room, team) => [...room.seats.values()].filter((s) => s.team === team).length;
@@ -95,7 +102,36 @@ export function pushInput(seat, seq, input) {
 }
 
 export function welcome(room, seat, resumed) {
-  return { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest };
+  const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest };
+  if (room.match) w.round = roundMessage(room.match, room.tick);
+  return w;
+}
+
+// 폭탄전 판 한 틱 (기획서 4-1): 이 틱을 모두 돌고 판정까지 마친 뒤의 산 사람으로. rt 는 이 틱을 돌고 난 방 시각
+// 산 사람: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 맞지도 않으므로 세지 않는다). 사람이 없는 팀은 전멸이 아니다
+function stepRoundOf(room, rt) {
+  const m = room.match;
+  // 하네스의 시험 길로 받은 설치와 해체 (harness/testbomb.mjs. 실제 설치와 해체는 기획서 4-2). 보낸 사람이 살아 있는 공격(설치),
+  // 수비(해체)일 때만. 싸움이 아니면 판정 코드가 받지 않는다
+  for (const { seat, act } of room.testBomb.splice(0)) {
+    if (!room.seats.has(seat.id) || !seat.conn || seat.game.health.dead) continue;
+    if (act === "plant" && seat.team === m.attack) plantBomb(m, rt);
+    if (act === "defuse" && seat.team === m.defend) defuseBomb(m, rt);
+  }
+  const alive = {};
+  for (const s of room.seats.values()) {
+    const t = (alive[s.team] ??= { members: 0, alive: 0 });
+    t.members += 1;
+    if (s.conn && !s.game.health.dead) t.alive += 1;
+  }
+  const ended = m.result;
+  stepMatch(m, rt, alive);
+  if (m.result && m.result !== ended) room.roundLog.push({ round: m.round, winner: m.result.winner, reason: m.result.reason, rt, score: { ...m.score } });
+  if (m.changed) {
+    m.changed = false;
+    const msg = roundMessage(m, rt);
+    for (const seat of room.seats.values()) seat.conn?.send(msg);
+  }
 }
 
 export function roster(room) {
@@ -220,6 +256,7 @@ export function stepRoom(room) {
   }
   // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
   for (const { seat, ev, seq } of attacks) judge(room, seat, ev, seq, rt);
+  if (room.match) stepRoundOf(room, rt);
   // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {
