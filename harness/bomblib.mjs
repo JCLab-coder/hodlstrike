@@ -27,3 +27,74 @@ export function plantSpot(plan, boxes) {
 
 // 시험 자리 길(harness/testseat.mjs)이 받는 좌표 시작 자리
 export const atSpawn = (x, y, yawDeg) => `at:${x.toFixed(2)},${y.toFixed(2)},${yawDeg}`;
+
+// ------------------------------------------------------------ 가상 시계의 폭탄전 방 (기획서 4-3 부터 함께 쓴다)
+// R: server/src/lobby.js, P: shared/net/protocol.js. people: [{ name, team, spawn, yawDeg?, pitch? }]. 첫 사람이 방을 연다 (mode bomb, 그 사람이 공격이면 폭탄 주인).
+// 사람마다 ctrl(누르고 있는 키와 시점)과 once(한 틱만)를 두고 틱마다 입력 하나를 전선 모양으로 넣는다. 받은 것: rounds, hits, judged,
+// blinds, seqRt (입력 번호 → 그 입력을 쓴 방 시각, snap 의 applied 로 셈한다). s.log 는 틱마다 서버 판의 자리 (그 틱을 돈 방 시각 t)
+export const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false };
+export function createBombSession(R, P, plan, people, { mode = "bomb", seed = 4300 } = {}) {
+  const lobby = R.createLobby({ plan, map: "byeotgol", seed });
+  const s = { lobby, t: 0, bots: [], log: [] };
+  const rad = (d) => (d * Math.PI) / 180;
+  for (const [k, spec] of people.entries()) {
+    const yawDeg = spec.yawDeg ?? Number(spec.spawn?.match(/^at:[^,]+,[^,]+,(.+)$/)?.[1] ?? 0);
+    const me = { ...spec, welcome: null, rounds: [], hits: [], judged: [], blinds: [], errors: [], seq: 0, seqRt: new Map(), ctrl: { ...NEUTRAL, yaw: rad(yawDeg), pitch: spec.pitch ?? 0 }, once: {}, conn: null, gone: false };
+    me.conn = R.connect(lobby, (msg) => {
+      const m = JSON.parse(JSON.stringify(msg));
+      if (m.t === "welcome") (me.welcome = m), m.round && me.rounds.push(m.round);
+      else if (m.t === "round") me.rounds.push(m);
+      else if (m.t === "snap") {
+        const n = m.applied.length;
+        m.applied.forEach((seq, i) => seq != null && me.seqRt.set(seq, m.rt - (n - 1) + i));
+        for (const h of m.hits ?? []) me.hits.push(h);
+        for (const j of m.judged ?? []) me.judged.push(j);
+        for (const b of m.blinds ?? []) me.blinds.push({ rt: m.rt - (n - 1) + b[0], b });
+      } else if (m.t === "error") me.errors.push(m);
+    });
+    me.send = (o) => R.receive(lobby, me.conn, JSON.stringify(o));
+    const where = k === 0 ? { create: true, ...(mode ? { mode } : {}) } : { room: s.bots[0].welcome?.room };
+    me.send({ t: "hello", protocol: P.PROTOCOL, name: spec.name, team: spec.team, spawn: spec.spawn, ...where });
+    me.last = () => me.rounds.at(-1) ?? null;
+    me.id = me.welcome?.id;
+    s.bots.push(me);
+    s[spec.name] = me;
+  }
+  s.room = s.bots[0].welcome ? lobby.rooms.get(s.bots[0].welcome.room) : null;
+  s.seat = (me) => s.room?.seats.get(me.welcome?.id);
+  s.pos = (me) => {
+    const p = s.seat(me)?.game.player;
+    return p ? { x: p.x, y: p.y, z: p.z } : null;
+  };
+  s.hp = (me) => s.seat(me)?.game.health.hp ?? null;
+  s.step = () => {
+    const sent = {};
+    for (const me of s.bots) {
+      if (me.gone) continue;
+      sent[me.name] = me.seq;
+      me.send({ t: "input", seq: me.seq++, input: { ...me.ctrl, ...me.once } });
+      me.once = {};
+    }
+    R.stepLobby(lobby);
+    s.t += 1;
+    s.log.push({ t: s.t, pos: Object.fromEntries(s.bots.map((b) => [b.name, s.pos(b)])) });
+    if (s.log.length > 6000) s.log.shift();
+    return sent;
+  };
+  s.run = (n, stop = () => false) => {
+    for (let i = 0; i < n; i++) {
+      s.step();
+      if (stop()) return true;
+    }
+    return false;
+  };
+  s.rtOf = (me, seq) => {
+    s.run(6, () => me.seqRt.has(seq));
+    return me.seqRt.get(seq) ?? null;
+  };
+  s.leave = (me) => {
+    me.send({ t: "bye" });
+    me.gone = true;
+  };
+  return s;
+}

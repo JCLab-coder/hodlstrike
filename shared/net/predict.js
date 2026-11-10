@@ -4,7 +4,7 @@
 // (3-1 의 같은 입력 같은 상태): 그것이 '확인된 판'(confirmed)이다. 내가 먼저 돌린 판의 그 입력 뒤 지문이 확인된 판과 다르면(서버가
 // 들고 간 틱이 끼었다) 확인된 판에 아직 확인되지 않은 입력을 다시 얹어 내 판을 바꾼다. 그때 내 몸이 1cm 넘게 옮겨지면 '맞춘 일' 로 센다.
 
-import { createGame, hurtByOther, stepGame } from "../sim/game.js";
+import { blindByOther, createGame, hurtByOther, stepGame } from "../sim/game.js";
 import { tickDigest } from "../sim/digest.js";
 import { foldDropped, heldInput, neutralInput, wireInput } from "./protocol.js";
 import * as dm from "../sim/dmath.js";
@@ -136,6 +136,12 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
         d = tickDigest(confirmed, evs);
         if (pend && pend.digest !== d) dirty = true;
         // 이 틱을 돈 뒤 다른 사람에게 맞은 것 (서버의 방과 같은 자리, 기획서 3-7). 내 판은 그것을 몰랐으니 다시 세운다
+        // 다른 사람의 섬광에 눈이 먼 것 (기획서 4-3, hurts 와 같은 길)
+        for (const [at, strength] of snap.blinds ?? []) {
+          if (at !== k) continue;
+          blindByOther(confirmed, strength);
+          dirty = hurt = true; // 남이 준 것이라 '맞음' 으로 센다 (sim 어긋남이 아니다)
+        }
         for (const [at, part, raw, pen, fx, fy, fz] of snap.hurts ?? []) {
           if (at !== k) continue;
           external.push(...hurtByOther(confirmed, part, raw, pen, [fx, fy, fz]));

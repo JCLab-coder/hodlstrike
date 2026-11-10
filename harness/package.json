@@ -81,7 +81,9 @@
     "seoulplay": "node seoulplay.mjs",
     "rounds": "node rounds.mjs",
     "bombs": "node bombs.mjs",
-    "bomblive": "node bomblive.mjs"
+    "bomblive": "node bomblive.mjs",
+    "bombteam": "node bombteam.mjs",
+    "droplive": "node droplive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

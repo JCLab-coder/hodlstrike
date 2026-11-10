@@ -12,9 +12,9 @@
 // 그 자리로 돌아간다. 'bye' 나 장난으로 끊긴 자리는 바로 지운다.
 
 import { TICK_RATE, ticks } from "../../shared/config.js";
-import { bodyPoints, createGame, hurtByOther, stepGame } from "../../shared/sim/game.js";
+import { aimAngles, aimDirection, blindByOther, bodyPoints, createGame, eyePosition, hurtByOther, stepGame } from "../../shared/sim/game.js";
 import { rawDamage } from "../../shared/sim/damage.js";
-import { blastOn } from "../../shared/sim/grenade.js";
+import { blastOn, flashStrength } from "../../shared/sim/grenade.js";
 import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
 import * as dm from "../../shared/sim/dmath.js";
@@ -73,6 +73,7 @@ function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tic
   seat.hurts = [];
   seat.judged = [];
   seat.near = [];
+  seat.blinds = [];
   seat.last = neutralInput(seat.game.player.yaw);
   seat.lastDigest = null;
 }
@@ -106,7 +107,7 @@ export function pushInput(seat, seq, input) {
 
 export function welcome(room, seat, resumed) {
   const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest };
-  if (room.match) w.round = roundMessage(room.match, room.tick);
+  if (room.match) w.round = roundMessage(room.match, room.tick, seat.team);
   return w;
 }
 
@@ -119,7 +120,9 @@ function stepRoundOf(room, rt) {
     .sort((a, b) => a.id - b.id)
     .map((s) => {
       const p = s.game.player;
-      return { id: s.id, team: s.team, connected: !!s.conn, live: !!s.conn && !s.game.health.dead, use: !!s.conn && !!s.last?.use, grounded: p.grounded, x: p.x, y: p.y, z: p.z, yaw: p.yaw, hurt: s.hurtTick === rt };
+      // G: 수류탄을 들지 않았을 때만 폭탄을 떨어뜨린다 (들고 있으면 sim 이 다음 수류탄으로 바꾼다, 기획서 4-3)
+      const drop = !!s.conn && !!s.last?.cycleGrenade && weaponDef(s.game.weapon.id).kind !== "grenade";
+      return { id: s.id, team: s.team, connected: !!s.conn, live: !!s.conn && !s.game.health.dead, dead: s.game.health.dead, use: !!s.conn && !!s.last?.use, drop, grounded: p.grounded, x: p.x, y: p.y, z: p.z, yaw: p.yaw, hurt: s.hurtTick === rt };
     });
   stepBomb(m, rt, people, room.plan.sites ?? []);
   const alive = {};
@@ -136,8 +139,9 @@ function stepRoundOf(room, rt) {
   }
   if (m.changed) {
     m.changed = false;
-    const msg = roundMessage(m, rt);
-    for (const seat of room.seats.values()) seat.conn?.send(msg);
+    // 팀마다 따로 (폭탄 주인과 떨어진 자리는 공격팀에게만, 기획서 4-3)
+    const msgs = Object.fromEntries(TEAMS.map((t) => [t, roundMessage(m, rt, t)]));
+    for (const seat of room.seats.values()) seat.conn?.send(msgs[seat.team]);
   }
 }
 
@@ -155,6 +159,7 @@ function explode(room, m, rt) {
   const shooter = room.seats.get(m.bomb.planter) ?? { id: 0 };
   for (const s of room.seats.values()) {
     if (!s.conn || s.game.health.dead) continue;
+    if (s.team === m.attack) continue; // 같은 팀(설치한 팀)은 다치지 않는다 (기획서 4-3)
     const r = blastOn(room.boxes, bodyPoints(s.game.player), at, blast);
     if (!r) continue;
     const p = s.game.player;
@@ -210,11 +215,25 @@ function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, poin
 }
 
 // 한 사람의 공격 하나를 판정한다. 쏘기, 휘두르기, 찌르기는 쏜 사람에게 판정을 돌려준다 (judged). 폭발은 다른 사람 몸마다
+// 폭탄전 방에서 같은 팀인가 (같은 팀 피해 없음은 폭탄전 방만, 자유 방은 3단계 그대로 모두 맞는다. 기획서 4-3)
+const sameTeam = (room, a, b) => !!room.match && a.team === b.team;
+
 function judge(room, seat, ev, seq, rt) {
   if (ev.type === "burst") {
-    const { blast, armorPenetration } = weaponDef(ev.weapon);
+    const { blast, flash, armorPenetration } = weaponDef(ev.weapon);
+    // 섬광 (기획서 4-3): 다른 사람 모두 (같은 팀도) 그 사람의 눈과 시선으로 혼자 하는 판과 같은 셈
+    if (flash)
+      for (const v of people(room, seat)) {
+        const g = v.seat.game;
+        const aim = aimAngles(g);
+        const strength = flashStrength(room.boxes, eyePosition(g.player), aimDirection(aim.yaw, aim.pitch), ev.at, flash);
+        if (strength <= 0) continue;
+        blindByOther(g, strength);
+        v.seat.blinds.push([v.seat.applied.length - 1, strength, ...ev.at.map(r3)]);
+      }
     if (!blast) return;
     for (const v of people(room, seat)) {
+      if (sameTeam(room, v.seat, seat)) continue;
       const r = blastOn(room.boxes, bodyPoints(v.seat.game.player), ev.at, blast);
       if (!r) continue;
       const p = v.seat.game.player;
@@ -228,6 +247,8 @@ function judge(room, seat, ev, seq, rt) {
   const h = judgeAttack(ev, people(room, seat), room.boxes);
   seat.judged.push([seq, h ? h.id : 0, h ? h.part : null]);
   if (!h) return;
+  // 같은 팀 몸에 막혀 멈춘다 (피해 0, 판정은 그 사람으로 돌려준다)
+  if (sameTeam(room, room.seats.get(h.id), seat)) return;
   const def = attackDamageDef(ev);
   hurtSeat(room, seat, seq, room.seats.get(h.id), h.part, rawDamage(def, h.part, h.dist), def.armorPenetration, ev.origin, h.point, h.dir, h.part, rt);
 }
@@ -294,6 +315,7 @@ export function stepRoom(room) {
       if (seat.hurts.length) snap.hurts = seat.hurts;
       if (seat.judged.length) snap.judged = seat.judged;
       if (seat.near.length) snap.near = seat.near;
+      if (seat.blinds.length) snap.blinds = seat.blinds;
       if (room.hits.length) snap.hits = room.hits;
       if (room.spawns.length) snap.spawns = room.spawns;
       seat.conn.send(snap);
@@ -301,6 +323,7 @@ export function stepRoom(room) {
       seat.hurts = [];
       seat.judged = [];
       seat.near = [];
+      seat.blinds = [];
     }
     room.steps = [];
     room.hits = [];

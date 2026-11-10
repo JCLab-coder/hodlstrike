@@ -33,7 +33,7 @@ export function createMatch(tick, [attack, defend]) {
 
 // 라운드마다 새 폭탄 상태. blocked: 끊긴 뒤 아직 E 를 떼지 않은 자리 (다시 누르기 전에는 세지 않는다)
 function freshBomb() {
-  return { carrier: null, planter: null, at: null, planting: null, defusing: null, blocked: {} };
+  return { carrier: null, carrierAt: null, dropped: null, planter: null, at: null, planting: null, defusing: null, blocked: {} };
 }
 
 // 설치: 싸움 중이고 아직 갈리지 않았고 설치되지 않았을 때만. 설치하면 라운드 시계는 멈추고 폭탄 시계가 간다. at: 폭탄 자리 [x, y, z]
@@ -100,9 +100,11 @@ export function stepMatch(m, tick, alive) {
   return m.result;
 }
 
-// 방 사람에게 보내는 소식 (규약 판 7). 남은 시간은 받는 쪽이 방 시각과 규칙 표로 셈한다
-export function roundMessage(m, rt) {
+// 방 사람에게 보내는 소식 (규약 판 7). 남은 시간은 받는 쪽이 방 시각과 규칙 표로 셈한다.
+// team: 받는 사람의 팀. 폭탄 주인과 떨어진 자리는 공격팀에게만 싣는다 (기획서 4-3, 상대에게 알리지 않는다). 설치된 자리는 모두에게
+export function roundMessage(m, rt, team = null) {
   const b = m.bomb;
-  const bomb = { carrier: b.carrier, at: b.at, planting: b.planting && { id: b.planting.id, since: b.planting.since }, defusing: b.defusing && { ...b.defusing } };
+  const bomb = { at: b.at, planting: b.planting && { id: b.planting.id, since: b.planting.since }, defusing: b.defusing && { ...b.defusing } };
+  if (team === m.attack) Object.assign(bomb, { carrier: b.carrier, dropped: b.dropped && { at: b.dropped.at, since: b.dropped.since } });
   return { t: "round", rt, round: m.round, phase: m.phase, since: m.since, attack: m.attack, score: { ...m.score }, planted: m.plantTick, bomb, result: m.result ? { winner: m.result.winner, side: m.result.side, reason: m.result.reason } : null };
 }

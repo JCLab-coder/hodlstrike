@@ -233,6 +233,21 @@ body.menu #crosshair {
 }
 
 /* 무기 칸 안내: 무기를 바꾸면 1.5초 (view/slothint.js) */
+/* 폭탄이 떨어져 있다 (기획서 4-3, 공격팀 화면에만). 화면 정보의 기준은 4-7 에서 */
+#bomb-note {
+  position: fixed;
+  left: 50%;
+  top: 72px;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #f0b45a;
+  font-size: 0.95rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 #slot-hint {
   position: fixed;
   left: 50%;

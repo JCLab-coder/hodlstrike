@@ -326,6 +326,13 @@ function cross(a, b) {
 // 다른 사람이 준 피해 (기획서 3-7): 서버의 방이 판정하고, 맞은 사람의 판에 그 틱을 돈 뒤 넣는다. 맞은 사람의 화면도 서버가 알려 준
 // 같은 자리(snap 의 hurts)에서 확인된 판에 같은 것을 넣는다 (shared/net/predict.js). 혼자 하는 판에서 맞는 것과 같은 길이다.
 // 일어난 일(playerHit, 쓰러지면 playerDown)을 돌려준다. 이미 쓰러졌으면 빈 목록.
+// 다른 사람의 섬광에 눈이 먼다 (기획서 4-3): 혼자 하는 판의 burst 와 같은 셈. 세기는 서버가 그 사람의 눈과 시선으로 셈해 넣는다
+export function blindByOther(g, strength, tick = g.tick) {
+  const def = weaponDef("flash").flash;
+  const blind = { tick, strength, hold: def.holdTicks * strength, fade: def.fadeTicks * strength };
+  if (strength > 0 && strength >= flashWhite(g.blind, tick)) g.blind = blind;
+}
+
 export function hurtByOther(g, part, raw, penetration, from, tick = g.tick) {
   const events = [];
   damagePlayer(g, part, raw, penetration, from, tick, events);

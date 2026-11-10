@@ -25,19 +25,21 @@
 //                                             hits: 방의 맞힘 모두 [쏜 사람, 맞은 사람, 부위('blast' 는 폭발), 방어구 전 피해, 피해, 남은 체력,
 //                                             쓰러짐 0/1, 방 시각, 맞은 사람 판의 틱, 쏜 사람의 입력 번호, 맞은 점 x, y, z, 방향 x, y, z],
 //                                             spawns: 다시 태어남 [id, 그 사람 판의 틱, 방 시각],
+//                                             blinds: 다른 사람의 섬광에 눈이 먼 것 [applied 의 몇 번째 틱 뒤, 세기, 터진 자리 x, y, z] (4-3),
 //                                             near: 내 몸을 막은 다른 사람의 몸 [applied 의 몇 번째 틱, [[x, y, z, 높이], ...]] (몸끼리 막기)
 //   { t: "round", rt, round, phase, since, attack, score, planted, bomb, result }
 //                                             폭탄전 방의 판 (4-1, shared/sim/round.js 의 roundMessage). 상태가 바뀔 때마다, welcome 에도.
 //                                             phase 는 prep, fight, end. since 는 그 상태가 시작된 방 시각, attack 은 공격팀, score 는 팀마다 점수,
 //                                             planted 는 폭탄이 설치된 방 시각(없으면 null), result 는 { winner, side, reason } (끝일 때).
-//                                             bomb 은 { carrier: 주인 id, at: 설치된 자리 [x, y, z], planting: { id, since }, defusing: { id, since } } (4-2)
+//                                             bomb 은 { at: 설치된 자리 [x, y, z], planting: { id, since }, defusing: { id, since } } (4-2).
+//                                             공격팀에게만 carrier: 주인 id, dropped: { at, since } 떨어진 폭탄 (4-3, 상대에게 알리지 않는다)
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
 //   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
 //   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 8; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2)
+export const PROTOCOL = 9; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)
