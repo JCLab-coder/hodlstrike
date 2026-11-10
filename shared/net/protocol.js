@@ -10,6 +10,7 @@
 //   { t: "team", team }                       팀 바꾸기. 그 팀의 시작 자리에서 새로 시작한다 (새 welcome)
 //   { t: "pick", weapon }                     무기 고르기 (4-6): 주무기 하나 (PRIMARY_WEAPONS). 폭탄전 방의 준비일 때만 받는다.
 //                                             받으면 그 자리를 그 주무기로 다시 시작한 새 welcome (keepView: 시선은 그대로)
+//                                             (4-8: 사람이 모자라 다시 연 준비의 welcome 에도 keepView. 혼자 둘러본 시선을 되돌리지 않는다)
 //   { t: "chat", text, team }                 채팅 한 줄 (3-5). team 이 참이면 같은 팀에게만. 틱을 기다리지 않고 바로 보낸다
 //   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
 //   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)

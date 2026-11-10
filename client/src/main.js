@@ -41,7 +41,8 @@ import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "../../shared/clock.js";
 import { afterTickInput, createInput, takeTickInput } from "./input.js";
-import { loadSounds, setListener, setMuffle, setSpace, sounds, unlock as unlockAudio } from "./audio.js";
+import { loadSounds, setListener, setMuffle, setSpace, setVolume, sounds, unlock as unlockAudio } from "./audio.js";
+import { createSettingsPanel } from "./settings.js";
 import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
 import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "../../shared/sim/game.js";
 import { clearLine, flashWhite } from "../../shared/sim/grenade.js";
@@ -265,9 +266,25 @@ const online = createOnline({
   // 화면 정보 (기획서 4-7, view/hud.js): 서버가 판정한 맞힘을 받은 그 snap 에서 킬 알림과 피해 표시, 그리고 점수판
   onHits: (hits) => hudView?.hits(hits),
   onBoard: (msg) => hudView?.board(msg),
+  onRoster: () => hudView?.roster(),
 });
 // 라운드 줄, 폭탄 상태, 라운드 끝 글자, 킬 알림, 피해 표시, 점수판 (기획서 4-7)
 const hudView = createHud(online);
+// 설정 (기획서 4-8, settings.js): 감도와 시야각은 화면에만, 소리 크기, 피해 표시. 바꾸는 즉시 쓴다
+let baseFov = VIEW.fov;
+createSettingsPanel((v) => {
+  input.userSensitivity = v.sens;
+  baseFov = v.fov;
+  setVolume(v.volume / 100);
+  hudView.setDamage(v.damage);
+  // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/setlive.mjs): 화면이 쓰는 값
+  document.body.dataset.settings = JSON.stringify(v);
+});
+// 혼자 연습 (첫 화면의 줄): 화면 가운데를 누른 것과 같다
+document.getElementById("solo").addEventListener("click", (e) => {
+  e.stopPropagation();
+  canvas.requestPointerLock()?.catch?.(() => {});
+});
 // 무기 고르기 (기획서 4-6, view/pickmenu.js): 폭탄전 방의 준비 동안 B
 let roundNow = null;
 let primaryNow = null;
@@ -372,6 +389,7 @@ async function loadAssets() {
     shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper, smg: shellPistol }, // 기관단총은 권총 탄피 (기획서 4-6)
     worldCamera: camera,
     viewCamera,
+    baseFov: () => baseFov,
   });
   grenadeViews = createGrenadeViews(scene, thrown);
   warmUpShaders([...fxTex, ...grenadeViews.textures], grenadeViews.warmModels());
@@ -752,13 +770,15 @@ function updateHud(tick) {
 // 조준경으로 확대하면 세로 시야각을 좁히고, 마우스 감도도 화면에서 같은 거리만큼 움직이게 줄인다
 function updateZoom() {
   const w = game.weapon;
-  const fov = w.zoom > 0 ? weaponDef(w.id).scope.levels[w.zoom - 1] : VIEW.fov;
+  const half = (deg) => Math.tan(THREE.MathUtils.degToRad(deg) / 2);
+  // 조준경의 확대 배율은 설정의 시야각에 대어 같은 비율로 좁힌다 (기획서 4-8. 표의 단계는 기본 시야각 VIEW.fov 에서의 값)
+  const level = w.zoom > 0 ? weaponDef(w.id).scope.levels[w.zoom - 1] : null;
+  const fov = level == null ? baseFov : THREE.MathUtils.radToDeg(2 * Math.atan((half(level) * half(baseFov)) / half(VIEW.fov)));
   if (camera.fov !== fov) {
     camera.fov = fov;
     camera.updateProjectionMatrix();
   }
-  const half = (deg) => Math.tan(THREE.MathUtils.degToRad(deg) / 2);
-  input.sensitivityScale = half(fov) / half(VIEW.fov);
+  input.sensitivityScale = half(fov) / half(baseFov);
 }
 
 // ------------------------------------------------------------ 화면 크기

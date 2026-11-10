@@ -28,17 +28,23 @@ const NICK_KEY = "hodlstrike.nick";
 // onHit(맞힘, 그리는 방 시각): 서버가 정한 맞힘 (protocol.js 의 hits 한 줄), onHurt(일 목록): 내가 맞아 일어난 일 (playerHit, playerDown)
 // onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
 // onHits(맞힘 목록): snap 을 받은 때 방의 맞힘 모두 (화면 정보의 킬 알림과 피해 표시, 4-7), onBoard(소식): 점수판 (4-7)
-export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound, onHits, onBoard }) {
+// onRoster(사람 목록): 방 사람 목록이 바뀌었다 (기다림 판, 4-8)
+export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound, onHits, onBoard, onRoster }) {
   const $ = (id) => document.getElementById(id);
-  const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
+  const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
   const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], hits: [], latest: [] };
   const q = new URLSearchParams(location.search);
   // 주소의 ?spawn= 은 그대로 싣지만 서버는 하네스가 띄울 때만 받는다 (harness/testseat.mjs, 시작 자리는 서버가 정한다).
   // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
   const testSeat = q.get("spawn") ? { spawn: q.get("spawn") } : {};
-  // 폭탄전 방: 방을 만들 때 주소의 ?mode=bomb 이면 (첫 화면의 고르기는 기획서 4-8. 그때까지는 주소로)
+  // 방의 판 (기획서 4-8): 첫 화면의 '폭탄전 방 만들기'(#make-bomb, 기본)와 '자유 방 만들기'(#make-room).
+  // 하네스의 옛 길: 주소에 ?mode=bomb 이면 #make-room 이 폭탄전 방을 만들고 그 줄 글자도 바뀐다 (4-1 부터 하네스가 쓰는 길)
   const mode = q.get("mode") === "bomb" ? { mode: "bomb" } : {};
+  if (mode.mode) {
+    el.make.textContent = "폭탄전 방 만들기";
+    el.makeBomb.hidden = true;
+  }
   let hurtCount = 0;
   let simShown = 0;
   let hitCount = 0;
@@ -50,6 +56,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   // 방 링크로 들어온 사람은 '방에 들어가기', 아니면 '방 만들기'
   if (linkRoom) {
     el.make.hidden = true;
+    el.makeBomb.hidden = true;
     el.join.hidden = false;
     if (!ROOM_NAME.test(linkRoom)) say("방 링크가 잘못되었습니다");
   }
@@ -128,6 +135,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
           return li;
         }),
       );
+      onRoster?.(msg.players);
     } else if (msg.t === "round") {
       onRound?.(msg);
     } else if (msg.t === "board") {
@@ -173,8 +181,10 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
   addEventListener("pagehide", () => st.conn?.close());
   el.make.addEventListener("click", () => start({ create: true, ...mode }));
+  el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb" }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
-  el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : el.make).click());
+  // 닉네임 칸의 Enter: 링크로 왔으면 들어가기, 아니면 기본인 폭탄전 방 (기획서 4-8)
+  el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : mode.mode ? el.make : el.makeBomb).click());
   el.copy.addEventListener("click", () => {
     el.link.select();
     navigator.clipboard?.writeText(el.link.value).catch(() => {});

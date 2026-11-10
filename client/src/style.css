@@ -731,6 +731,8 @@ body[data-net="in-room"] #hud .solo-only {
   color: var(--hud-bomb);
 }
 
+/* 첫 화면 (기획서 4-8): 화면 가운데는 비운다 (누르면 들어간다). 가운데 위에 이름과 상태, 왼쪽에 메뉴 판(#net), 오른쪽에 조작 안내.
+   꾸밈은 화면 정보(4-7)와 같은 말씨: 검정 판, 각진 모서리, 아이콘 없음 */
 #overlay {
   z-index: 1;
   position: fixed;
@@ -738,9 +740,10 @@ body[data-net="in-room"] #hud .solo-only {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  background: rgba(0, 0, 0, 0.55);
-  color: #eee;
+  padding-top: 12vh;
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.5);
+  color: var(--hud-text);
   cursor: pointer;
   pointer-events: none;
   text-align: center;
@@ -751,19 +754,41 @@ body[data-net="in-room"] #hud .solo-only {
 }
 
 #overlay h1 {
-  margin: 0 0 0.5em;
-  font-size: 2.4rem;
-  letter-spacing: 0.1em;
+  margin: 0 0 1vh;
+  padding: 0.6vh 3vh;
+  border-top: 2px solid var(--hud-bomb);
+  border-bottom: 2px solid var(--hud-bomb);
+  font-size: max(30px, 6vh);
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-shadow: 0 3px 0 #000;
 }
 
+#status {
+  margin: 1vh 0 0;
+  padding: 0.5vh 1.6vh;
+  background: var(--hud-panel);
+  color: var(--hud-bomb);
+  font-size: var(--font-text);
+}
+
+/* 조작 안내: 오른쪽 판 */
 #overlay ul {
+  position: fixed;
+  right: 4vw;
+  top: 50%;
+  transform: translateY(-50%);
   display: grid;
   grid-template-columns: auto auto;
   column-gap: 1.2em;
+  margin: 0;
+  padding: 1.4vh 2vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
   list-style: none;
-  padding: 0;
   line-height: 1.8;
-  color: #bbb;
+  color: var(--hud-label);
+  font-size: max(12px, 1.8vh);
   text-align: left;
 }
 
@@ -772,7 +797,7 @@ body[data-net="in-room"] #hud .solo-only {
 }
 
 #overlay b {
-  color: #fff;
+  color: var(--hud-text);
   text-align: right;
 }
 
@@ -781,16 +806,50 @@ body[data-net="in-room"] #hud .solo-only {
 #net {
   z-index: 2;
   position: fixed;
-  right: 16px;
-  top: 16px;
+  left: 4vw;
+  top: 50%;
+  transform: translateY(-50%);
   max-height: calc(100vh - 32px);
   overflow-y: auto;
-  width: min(320px, calc(100vw - 32px));
-  padding: 12px;
-  background: rgba(0, 0, 0, 0.7);
-  color: #eee;
-  font-size: 0.95rem;
+  box-sizing: border-box;
+  width: min(max(330px, 40vh), calc(100vw - 32px));
+  padding: max(14px, 1.8vh);
+  border-radius: 2px;
+  background: rgba(0, 0, 0, 0.82);
+  color: var(--hud-text);
+  font-size: max(14px, 2.2vh);
   pointer-events: auto;
+}
+
+/* 메뉴 줄: 글자 줄, 가리킨 줄은 왼쪽에 주황 띠 */
+#net .item {
+  display: block;
+  width: 100%;
+  margin: 4px 0 0;
+  padding: max(9px, 1.1vh) 12px;
+  border: 0;
+  border-left: 4px solid transparent;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--hud-text);
+  font: inherit;
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+#net .item:hover,
+#net .item:focus-visible {
+  border-left-color: var(--hud-bomb);
+  background: rgba(240, 180, 90, 0.14);
+}
+
+#make-bomb {
+  color: var(--hud-bomb) !important;
+}
+
+#lobby input#nick {
+  margin-bottom: 8px;
 }
 
 #net[hidden],
@@ -830,17 +889,6 @@ body[data-net="in-room"] #hud .solo-only {
   white-space: nowrap;
 }
 
-#net .opt {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  margin-top: 8px;
-}
-
-#net input[type="checkbox"] {
-  width: auto;
-}
-
 #net .teams button.on {
   outline: 2px solid #f2c94c;
 }
@@ -862,8 +910,8 @@ body[data-net="in-room"] #hud .solo-only {
 #net .hint,
 #net-msg {
   margin: 8px 0 0;
-  color: #bbb;
-  font-size: 0.85rem;
+  color: var(--hud-label);
+  font-size: var(--font-label);
 }
 
 #net-msg:empty {
@@ -943,4 +991,104 @@ body[data-net="in-room"] #hud .solo-only {
   padding: 4px;
   font: inherit;
   color: #111;
+}
+
+/* 설정 (기획서 4-8): 가운데 판. 열려 있는 동안 첫 화면 글자는 숨긴다 */
+body.settings-open #overlay,
+body.settings-open #net {
+  display: none !important;
+}
+#settings {
+  z-index: 5;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 32px));
+  padding: 0 0 16px;
+  border: 1px solid rgba(242, 234, 216, 0.35);
+  border-radius: 2px;
+  background: rgba(8, 8, 8, 0.92);
+  color: var(--hud-text);
+  font-size: max(14px, 2vh);
+}
+#settings h3 {
+  margin: 0 0 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid rgba(242, 234, 216, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hud-label);
+  font-size: inherit;
+  letter-spacing: 0.3em;
+  text-align: center;
+}
+#settings .row {
+  display: grid;
+  grid-template-columns: 7.5em 1fr 8em;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 18px;
+}
+#settings .row b {
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#settings input[type="range"] {
+  width: 100%;
+  accent-color: #f0b45a;
+}
+#settings input[type="checkbox"] {
+  justify-self: start;
+  width: 20px;
+  height: 20px;
+  accent-color: #f0b45a;
+}
+#settings .buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px 18px 0;
+}
+#settings button {
+  padding: 7px 14px;
+  border: 1px solid rgba(242, 234, 216, 0.3);
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hud-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+/* 기다림 (기획서 4-8): 혼자 연 폭탄전 방, 상대 팀이 없는 동안 */
+#waiting {
+  position: fixed;
+  left: 50%;
+  top: 16vh;
+  transform: translateX(-50%);
+  padding: 1vh 2.4vh 1.2vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#waiting b {
+  color: var(--hud-bomb);
+  font-size: max(18px, 3vh);
+}
+#waiting p {
+  margin: 0.6vh 0 0;
+  font-size: var(--font-text);
+}
+#waiting code {
+  display: block;
+  margin-top: 0.6vh;
+  color: var(--hud-wolf);
+  font-size: var(--font-text);
+}
+#waiting .small {
+  color: var(--hud-label);
+  font-size: var(--font-label);
 }

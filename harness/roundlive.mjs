@@ -146,11 +146,18 @@ try {
       await A.bringToFront();
       await A.keyboard.press("Escape");
       await wait(400);
+      // 4-8 부터 피해 표시 칸은 설정 판에 있다 (방 판의 '설정' 을 눌러 연다). 4-7 판은 방 판에 칸이 바로 있다
+      const opener = await A.$("#room .open-settings");
+      if (opener) {
+        await opener.click();
+        await wait(300);
+      }
       rec.toggle = await A.$("#opt-dmg").then(async (el) => {
         if (!el) return "칸 없음";
         await el.click();
         return (await el.isChecked()) ? "켜짐" : "꺼짐";
       });
+      if (opener) await A.click("#opt-close");
       marks.offT = await A.evaluate(() => performance.now());
       await A.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
       mouse.get(A).y = VIEWPORT.height / 2;

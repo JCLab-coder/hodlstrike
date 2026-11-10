@@ -323,13 +323,25 @@ function limiterCurve() {
   return c;
 }
 
+// 소리 크기 (설정, 기획서 4-8): 0 ~ 1. 막음 곡선(limiter) 뒤의 마지막 자리에서 곱한다. 처음에는 막음 곡선 앞에 걸어, 큰 총소리가
+// 100% 에서는 눌리고 70% 에서는 덜 눌려 한 발의 크기가 0.9 배밖에 줄지 않았다 (harness/setlive.mjs, 2026-11-10)
+let volume = 1;
+let master = null;
+export function setVolume(v) {
+  volume = Math.max(0, Math.min(1, v));
+  if (master) master.gain.value = volume;
+}
+
 export function unlock() {
   if (!ctx) {
     ctx = new AudioContext({ latencyHint: "interactive" });
     const limit = ctx.createWaveShaper();
     limit.curve = limiterCurve();
     limit.oversample = "4x";
-    limit.connect(ctx.destination);
+    master = ctx.createGain();
+    master.gain.value = volume;
+    master.connect(ctx.destination);
+    limit.connect(master);
     out = ctx.createGain();
     out.connect(limit);
     muffle = ctx.createBiquadFilter();

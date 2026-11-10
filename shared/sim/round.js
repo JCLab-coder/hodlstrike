@@ -92,7 +92,8 @@ export function stepMatch(m, tick, alive) {
   if (m.phase === "prep") {
     if (tick - m.since < ruleTicks("prepSeconds")) return null;
     // 사람이 모자라면 준비를 처음부터 다시 (기획서 4-4: 따로 기다림 상태를 두지 않는다)
-    if (!present(alive[m.attack]) || !present(alive[m.defend])) return openPrep(m, tick);
+    // 사람이 모자라 다시 연 준비는 표시해 둔다: 방이 시선을 되돌리지 않는 welcome 을 보낸다 (기획서 4-8)
+    if (!present(alive[m.attack]) || !present(alive[m.defend])) return (m.reprep = true), openPrep(m, tick);
     m.phase = "fight";
     m.since = tick;
     m.changed = true;

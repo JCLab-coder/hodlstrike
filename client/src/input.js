@@ -39,6 +39,7 @@ export function createInputState(startYaw) {
     cycleGrenadeQueued: false, // G 를 눌렀다
     wheelQueued: 0, // 휠을 굴린 쪽 (+ 다음 무기, - 앞 무기)
     sensitivityScale: 1, // 조준경으로 확대하면 main.js 가 줄인다
+    userSensitivity: 1, // 설정의 마우스 감도 (배, 기획서 4-8)
     yaw: startYaw,
     pitch: 0,
     locked: false,
@@ -76,7 +77,7 @@ export function inputKey(state, code, down) {
 // 마우스가 움직였다 (잠긴 동안의 movementX, movementY 픽셀)
 export function inputMouseMove(state, dx, dy) {
   if (!state.locked) return;
-  const k = VIEW.mouseSensitivity * state.sensitivityScale;
+  const k = VIEW.mouseSensitivity * state.userSensitivity * state.sensitivityScale;
   state.yaw -= dx * k;
   state.pitch -= dy * k;
   state.pitch = Math.max(-VIEW.pitchLimit, Math.min(VIEW.pitchLimit, state.pitch));

@@ -187,7 +187,7 @@ function beepOnsets(mono, rate, from, to) {
     for (let j = i - 11; j < i - 1; j++) m += pow[j];
     if (pow[i] > (4 * m) / 10) onsets.push((from + i * win) / rate), (last = i);
   }
-  return { onsets, top };
+  return { onsets, top, pow, th, from, win };
 }
 
 const record = { gold: GOLD, label: LABEL, root: SRC, spot: P, B: Bspot };
@@ -285,16 +285,53 @@ try {
   } else {
     const boom = ended.t; // 폭발 소식을 받은 때 (페이지)
     const plantT = planted.t;
-    const { onsets, top } = beepOnsets(mono, rec.rate, idx(plantT + 100), idx(boom - 60));
-    const boomS = idx(boom) / rec.rate;
-    const bins = (lo, hi) => Array.from({ length: hi - lo }, (_, k) => onsets.filter((o) => o >= boomS - (hi - k) && o < boomS - (hi - k - 1)).length);
+    // 똑딱임은 화면이 낸 때(녹음 대역이 적은 버퍼 시작, tap.starts)마다 그 자리 녹음에 2.3kHz 띠가 솟았는지로 센다 (들림).
+    // 2026-11-10 4-8 에서 고침: 처음에는 녹음에서 아무 솟음이나 '앞 50ms 평균의 4배' 로 셌다. 지붕 덮인 골목의 울림 꼬리와 되튐이
+    // 0.15초 간격의 똑딱임 사이 바닥을 올려, 진짜 똑딱임의 비가 판마다 3.1 ~ 6.0 으로 흩어지고 문턱 4 에 걸려 판마다 하나 둘이 빠졌다
+    // (진단 열두 판: 화면은 67 을 모두 149ms 넘는 간격으로 냈고, 녹음 셈이 64 ~ 66). 바탕을 '앞 골' 로 바꾸면 되튐 솟음을 더 셌다.
+    // 낸 때를 알면 되튐을 셀 일이 없다. 녹음 시각과의 어긋남은 1초 간격의 느린 똑딱임들의 가운데 값으로 한 번 맞춘다. 금은 그대로
+    const from = idx(plantT + 100);
+    const bo = beepOnsets(mono, rec.rate, from, idx(boom - 60));
+    const { top } = bo;
+    const emitted = (await B.evaluate(() => window.__tap.starts.filter((s) => s.made && s.kind.startsWith("버퍼")).map((s) => s.t))).filter((t) => t > plantT + 100 && t < boom - 60);
+    const kOf = (t) => (idx(t) - from) / bo.win;
+    const lonely = emitted.filter((t, i) => (emitted[i + 1] ?? Infinity) - t > 600 && t - (emitted[i - 1] ?? -Infinity) > 600);
+    const shifts = lonely.map((t) => {
+      const k = Math.round(kOf(t));
+      let best = k;
+      for (let j = Math.max(0, k - 30); j <= Math.min(bo.pow.length - 1, k + 30); j++) if (bo.pow[j] > bo.pow[best]) best = j;
+      return best - k;
+    }).sort((x, y) => x - y);
+    const shift = shifts[Math.floor(shifts.length / 2)] ?? 0;
+    const ratios = [];
+    const heard = emitted.filter((t) => {
+      const k0 = Math.round(kOf(t)) + shift;
+      const peak = Math.max(...bo.pow.slice(Math.max(0, k0 - 4), k0 + 5));
+      const before = bo.pow.slice(Math.max(0, k0 - 14), Math.max(1, k0 - 5));
+      const base = before.reduce((x, y) => x + y, 0) / Math.max(1, before.length);
+      ratios.push(peak / Math.max(base, 1e-12));
+      return peak > bo.th && peak > 2 * base;
+    });
+    // 칸은 똑딱임마다 화면이 적은 방 시각(data-bomb-beeps 의 예정 틱)과 터질 틱(설치 틱 + bombSeconds)으로 나눈다.
+    // 2026-11-10 4-8 에서 고침: 처음에는 페이지 시각으로 나눴다. 느린 똑딱임은 설치 틱부터 정확히 60틱마다라 터지기 정확히 11.000초,
+    // 12.000초 전에 나고 칸 경계도 그 초에 있어, 소식 도착과 화면 장의 흔들림(몇십 ms)에 따라 판마다 앞 칸이나 뒤 칸으로 갈렸다
+    // (다섯 판 가운데 한 판의 느린 칸이 1, 2, 1, 0, 2). 금은 그대로
+    const beepDom = trB.dom.filter((d) => d.beeps).map((d) => ({ t: d.t, rt: Number(d.beeps.split(":")[1]) }));
+    const rtOf = (t) => beepDom.find((d) => d.t >= t - 1)?.rt ?? null;
+    const explodeRt = planted.planted + DOC.bombSeconds * 60;
+    const before = (t) => {
+      const rt = rtOf(t);
+      return rt == null ? (boom - t) / 1000 : (explodeRt - rt) / 60;
+    };
+    const bins = (lo, hi) => Array.from({ length: hi - lo }, (_, k) => heard.filter((t) => before(t) <= hi - k && before(t) > hi - k - 1).length);
     // 마지막 칸은 폭발 소식 60ms 전까지만 센다 (폭발 소리를 빼려고). 그 칸은 0.94초다
     const fast = bins(0, 10);
     const slow = bins(10, 20);
     const madeAll = trB.dom.filter((d) => d.beeps).map((d) => ({ t: d.t, n: Number(d.beeps.split(":")[0]) }));
     const made = (madeAll.filter((d) => d.t < boom - 60).at(-1)?.n ?? 0) - (madeAll.filter((d) => d.t < plantT + 100).at(-1)?.n ?? 0);
-    record.beeps = { onsets, top, fast, slow, total: onsets.length, made };
-    row("재는 법: 녹음에서 센 똑딱임 = 화면이 낸 똑딱임 (설치 +0.1초 ~ 폭발 소식 -60ms)", `${onsets.length} / ${made}`, "± 2", Math.abs(onsets.length - made) <= 2);
+    const sortedR = [...ratios].sort((x, y) => x - y);
+    record.beeps = { top, fast, slow, heard: heard.length, emitted: emitted.length, made, shiftMs: (shift * bo.win * 1000) / rec.rate, ratioMin: sortedR[0], ratioMedian: sortedR[Math.floor(sortedR.length / 2)] };
+    row("재는 법: 녹음에서 들린 똑딱임 = 화면이 낸 똑딱임 (설치 +0.1초 ~ 폭발 소식 -60ms)", `들림 ${heard.length} / 낸 것 ${emitted.length} (화면 기록 ${made}), 가장 작은 솟음 비 ${sortedR[0]?.toFixed(1)}`, "± 2", Math.abs(heard.length - made) <= 2 && Math.abs(emitted.length - made) <= 2);
     row("터지기 전 10초의 1초 칸마다 똑딱임 (먼 칸부터)", fast.join(", "), `모두 ${GOLD.fastMin}번 이상`, fast.every((n) => n >= GOLD.fastMin));
     row("그 앞 10초의 1초 칸마다 똑딱임 (대조)", slow.join(", "), `모두 ${GOLD.slowMin} ~ ${GOLD.slowMax}번`, slow.every((n) => n >= GOLD.slowMin && n <= GOLD.slowMax));
   }

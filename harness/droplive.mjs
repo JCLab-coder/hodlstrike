@@ -137,6 +137,11 @@ async function screencast(page, dir) {
   await cdp.send("Page.startScreencast", { format: "jpeg", quality: 85, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 });
   return { shots, stop: () => cdp.send("Page.stopScreencast") };
 }
+// 견주는 네모 [x, y, 너비, 높이]: 발밑을 내려다본 A 화면에서 떨어진 폭탄이 놓이는 조준점 둘레 (가로 520 ~ 760, 세로 300 ~ 480).
+// 2026-11-10 4-8 에서 고침: 처음 네모(가로 480 ~ 800, 세로 360 ~ 720)는 오른쪽 끝에 1인칭 왼팔 소매 가장자리가 걸쳐, 가만히 서 있어도
+// 숨쉬기 흔들림으로 그 가장자리가 오가며 잡음이 판마다 8 ~ 66px 로 흔들렸다 (금 50px 아래를 넘나듦. 다섯 판을 칠해 보니 바뀐 픽셀이
+// 모두 가로 760 ~ 800, 세로 600 ~ 720 의 소매 끝이었다). 폭탄은 조준점 바로 아래에 눕는다 (4-3 의 그림). 금은 그대로
+const BOX = [520, 300, 240, 180];
 // 두 장의 같은 네모에서 RGB 차이가 40 넘는 픽셀 수
 function changedPx(a, b, x, y, w, h) {
   const crop = (f) => ffmpegSync(["-v", "error", "-i", f, "-vf", `crop=${w}:${h}:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]).stdout;
@@ -244,14 +249,15 @@ try {
   const frameAt = (shots, ms) => shots.find((s) => s.t * 1000 >= ms) ?? shots.at(-1);
   const beforeA = frameAt(castA.shots, gAt - 200);
   const afterA = frameAt(castA.shots, afterDropAt - 100);
-  const px = changedPx(beforeA.file, afterA.file, 480, 360, 320, 360);
+  const px = changedPx(beforeA.file, afterA.file, ...BOX);
   // 재는 법: 떨어뜨리기 전 두 장(1초 사이)의 같은 네모의 차이가 잡음이다. 금의 4분의 1 아래여야 그 금이 폭탄을 잰다
-  const noise = changedPx(frameAt(castA.shots, quietAt).file, beforeA.file, 480, 360, 320, 360);
+  const noise = changedPx(frameAt(castA.shots, quietAt).file, beforeA.file, ...BOX);
   row("재는 법: 떨어뜨리기 전 두 장(1초 사이)의 같은 네모 차이", `${noise}px`, `${GOLD.changedPx / 4}px 아래`, noise < GOLD.changedPx / 4);
+  ffmpegSync(["-v", "error", "-y", "-i", frameAt(castA.shots, quietAt).file, join(out, "A_잡음앞장.png")]);
   // 견준 두 장을 통째로 남긴다 (사람이 연다)
   ffmpegSync(["-v", "error", "-y", "-i", beforeA.file, join(out, "A_떨어뜨리기전.png")]);
   ffmpegSync(["-v", "error", "-y", "-i", afterA.file, join(out, "A_떨어뜨린뒤.png")]);
-  row("A 화면 아래 가운데 320×360 이 떨어뜨리기 전보다 바뀐 픽셀", `${px}px`, `${GOLD.changedPx}px 넘게`, !!dropMsg && px > GOLD.changedPx);
+  row(`A 화면 조준점 둘레 ${BOX[2]}×${BOX[3]} 이 떨어뜨리기 전보다 바뀐 픽셀`, `${px}px`, `${GOLD.changedPx}px 넘게`, !!dropMsg && px > GOLD.changedPx);
 
   // 사진과 영상
   makeVideo(join(dir, "A"), castA.shots.map((s) => s.t), join(out, "A화면.webm"));

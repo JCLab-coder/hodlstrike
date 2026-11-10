@@ -91,7 +91,9 @@
     "loadout": "node loadout.mjs",
     "picklive": "node picklive.mjs",
     "roundlive": "node roundlive.mjs",
-    "hudlook": "node hudlook.mjs"
+    "hudlook": "node hudlook.mjs",
+    "setlive": "node setlive.mjs",
+    "firstlive": "node firstlive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

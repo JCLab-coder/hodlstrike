@@ -30,7 +30,7 @@ const toPlan = (v) => [v.x, -v.z, v.y];
 
 // scene: 세상 장면, views: viewmodels.views (무기마다 1인칭 묶음 view 와 그 안의 무기 item),
 // fx: { muzzle: [텍스처 4장], smoke: 텍스처, holes: { stone, wood, metal: 텍스처 }, blood: 핏자국 텍스처 }, shells: { rifle|pistol|sniper: 탄피 glb 장면 }, worldCamera, viewCamera
-export function createEffects({ scene, views, fx, shells, worldCamera, viewCamera }) {
+export function createEffects({ scene, views, fx, shells, worldCamera, viewCamera, baseFov }) {
   const m4 = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
@@ -286,6 +286,7 @@ export function createEffects({ scene, views, fx, shells, worldCamera, viewCamer
   camS.rotation.order = "YXZ";
   function placeCam(eye, aim) {
     camS.aspect = worldCamera.aspect;
+    camS.fov = baseFov?.() ?? VIEW.fov; // 설정의 시야각 (기획서 4-8)
     camS.updateProjectionMatrix();
     camS.position.copy(toThree(eye));
     camS.rotation.set(aim.pitch, aim.yaw, 0);

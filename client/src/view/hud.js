@@ -15,7 +15,6 @@ const FEED_MS = 6000; // 킬 알림 한 줄이 떠 있는 시간
 const FEED_MAX = 5;
 const DMG_MS = 1200; // 피해 표시 한 줄
 const DMG_MAX = 2;
-const DMG_KEY = "hodlstrike.damageNumbers";
 
 export const reasonText = (reason, attack) =>
   ({ exploded: "폭탄이 터졌다", defendersDown: `${TEAM_NAME[OTHER[attack]]} 모두 쓰러짐`, defused: "폭탄을 풀었다", timeUp: "시간이 다 됐다", attackersDown: `${TEAM_NAME[attack]} 모두 쓰러짐` })[reason] ?? "";
@@ -42,6 +41,12 @@ export function bombText(r, me, team, nameOf) {
   return null;
 }
 
+// 기다림인가: 폭탄전 방의 준비이고 상대 팀에 붙어 있는 사람이 없다 (기획서 4-8). players: roster 의 [{ team, connected }]
+export function isWaiting(r, team, players) {
+  if (!r || r.phase !== "prep" || !team) return false;
+  return !(players ?? []).some((p) => p.team !== team && p.connected);
+}
+
 // online: net/online.js (me, team, nameOf, players, active, roomNow)
 export function createHud(online) {
   const $ = (id) => document.getElementById(id);
@@ -63,25 +68,13 @@ export function createHud(online) {
     feed: $("killfeed"),
     dmg: $("dmg"),
     board: $("board"),
-    opt: $("opt-dmg"),
+    waiting: $("waiting"),
+    waitingLink: $("waiting-link"),
   };
   let round = null;
   let lastBoard = null;
-  let dmgOn = true;
-  try {
-    dmgOn = localStorage.getItem(DMG_KEY) !== "0";
-  } catch {}
-  if (el.opt) {
-    el.opt.checked = dmgOn;
-    el.opt.addEventListener("change", () => {
-      dmgOn = el.opt.checked;
-      try {
-        localStorage.setItem(DMG_KEY, dmgOn ? "1" : "0");
-      } catch {}
-      if (!dmgOn) el.dmg.replaceChildren();
-      el.opt.blur(); // 게임 키가 칸으로 가지 않게
-    });
-  }
+  let dmgOn = true; // 피해 표시 (설정, 기획서 4-8 의 settings.js)
+  let waiting = false;
   const set = (e, text) => {
     if (e && e.textContent !== text) e.textContent = text;
   };
@@ -101,9 +94,15 @@ export function createHud(online) {
     while (box.children.length > max) box.firstElementChild.remove();
   };
 
+  // 기다림 (기획서 4-8): 폭탄전 방의 준비인데 상대 팀에 붙어 있는 사람이 없다. 준비를 다시 셀 때마다 8초를 되풀이하지 않고 '기다림'
+  const drawWaiting = () => {
+    waiting = isWaiting(round, online.team, online.players);
+    el.waiting.hidden = !waiting;
+    if (waiting) set(el.waitingLink, document.getElementById("room-link")?.value ?? "");
+  };
   const drawClock = (roomNow) => {
     if (!round) return;
-    const t = roundClock(round, roomNow);
+    const t = waiting ? "기다림" : roundClock(round, roomNow);
     set(el.time, t);
     el.time.classList.toggle("bomb", t === "폭탄");
   };
@@ -176,6 +175,7 @@ export function createHud(online) {
         set(el.endReason, reasonText(r.result.reason, r.attack));
       }
       if (!el.board.hidden) drawBoard();
+      drawWaiting();
       // 남은 시간도 소식을 받은 그 자리에서 (화면 한 장을 기다리지 않는다. 2026-11-10: 창이 뒤에 있어 장이 늦게 돌 때 상태는 '끝' 인데
       // 시간이 남아 보인 장이 있었다, harness/roundlive.mjs)
       drawClock(online.roomNow(performance.now()));
@@ -202,6 +202,15 @@ export function createHud(online) {
       const line = document.createElement("div");
       line.append(span(PART_NAME[part] ?? part, "part"), " ", span(String(Math.round(damage)), "num"));
       push(el.dmg, line, DMG_MS, DMG_MAX, now);
+    },
+    // 방 사람 목록이 바뀌었다 (상대가 들어오거나 나감)
+    roster() {
+      drawWaiting();
+      drawClock(online.roomNow(performance.now()));
+    },
+    setDamage(on) {
+      dmgOn = on;
+      if (!on) el.dmg.replaceChildren();
     },
     board(msg) {
       lastBoard = msg;

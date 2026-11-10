@@ -114,10 +114,13 @@ export function pickPrimary(room, seat, weapon) {
 function startRound(room) {
   const m = room.match;
   if (m.newMatch) (room.stats = new Map()), (m.newMatch = false);
+  // 사람이 모자라 다시 연 준비 (기획서 4-8): 혼자 둘러보던 시선을 8초마다 되돌리지 않는다 (자리와 규칙 틱은 그대로)
+  const keep = m.reprep ? { keepView: true } : {};
+  m.reprep = false;
   for (const seat of room.seats.values()) {
     const tick = seat.game.tick;
     startGame(room, seat, seat.testSpawn, tick, withPrimary(seat, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true, noTargets: true }));
-    if (seat.conn) seat.conn.send(welcome(room, seat, false));
+    if (seat.conn) seat.conn.send(welcome(room, seat, false, keep));
     else seat.restarted = true;
   }
 }
