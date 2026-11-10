@@ -17,7 +17,17 @@
     <div id="scope" hidden><i></i><i></i><i></i><i></i></div>
     <div id="hurt"></div>
     <div id="hurt-arrow" hidden></div>
-    <div id="down" hidden>쓰러졌다 <span id="down-time">3</span>초 뒤 다시 시작</div>
+    <div id="down" hidden><span id="down-respawn">쓰러졌다 <span id="down-time">3</span>초 뒤 다시 시작</span><span id="down-round" hidden>쓰러졌다. 다음 라운드에 다시 시작</span></div>
+    <div id="result" hidden>
+      <h2>판 끝</h2>
+      <p id="result-winner"></p>
+      <p id="result-score"></p>
+      <table id="result-table">
+        <thead><tr><th>이름</th><th>팀</th><th>쓰러뜨림</th><th>쓰러짐</th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <p id="result-next">곧 새 판이 시작됩니다</p>
+    </div>
     <div id="blast-light" hidden></div>
     <div id="blind" hidden></div>
     <div id="hud">

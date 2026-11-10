@@ -84,7 +84,7 @@ export function stepBomb(m, tick, people, sites) {
   const b = m.bomb;
   // E 를 뗀 사람은 다시 누르면 센다
   for (const id of Object.keys(b.blocked)) if (!people.find((p) => p.id === Number(id))?.use) delete b.blocked[id];
-  if (m.phase === "end") return;
+  if (m.phase === "end" || m.phase === "over") return;
   if (m.plantTick === null) carry(m, tick, people);
   if (m.phase !== "fight" || m.result) return;
   const cut = (kind, p) => {

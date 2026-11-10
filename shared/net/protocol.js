@@ -12,7 +12,9 @@
 //   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
 //   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)
 // 서버 → 클라이언트
-//   { t: "welcome", protocol, id, token, resumed, room, mode, name, team, map, seed, spawn, tickRate, tick, ack, digest, round? }
+//   { t: "welcome", protocol, id, token, resumed, room, mode, name, team, map, seed, spawn, tickRate, tick, ack, digest, round?,
+//     frozenUntil?, noRespawn?, spectate? }  폭탄전 방의 라운드 규칙 (4-4, shared/sim/game.js 의 setRoundRules): 이 판의 틱 frozenUntil 전까지
+//                                             멈춤, 다시 태어나지 않음, 쓰러진 채 시작(구경). 준비가 열릴 때마다 서버가 자리를 새 판으로 시작하며 새 welcome
 //                                             이 판의 시드와 시작 자리 (같은 sim 을 돌리려면 필요하다). token 은 다시 붙을 때 쓰는 비밀.
 //                                             resumed 면 끊기 전 자리로 돌아온 것: tick 은 다음에 돌 틱, ack 는 서버가 마지막으로 쓴 입력 번호,
 //                                             digest 는 끊기 전 마지막 틱 보고의 지문 (끊긴 동안 그 판은 멈춰 있다)
@@ -32,14 +34,16 @@
 //                                             phase 는 prep, fight, end. since 는 그 상태가 시작된 방 시각, attack 은 공격팀, score 는 팀마다 점수,
 //                                             planted 는 폭탄이 설치된 방 시각(없으면 null), result 는 { winner, side, reason } (끝일 때).
 //                                             bomb 은 { at: 설치된 자리 [x, y, z], planting: { id, since }, defusing: { id, since } } (4-2).
-//                                             공격팀에게만 carrier: 주인 id, dropped: { at, since } 떨어진 폭탄 (4-3, 상대에게 알리지 않는다)
+//                                             공격팀에게만 carrier: 주인 id, dropped: { at, since } 떨어진 폭탄 (4-3, 상대에게 알리지 않는다).
+//                                             phase 가 over (판 끝, 4-4) 이면 final: { winner, score, players: [{ id, name, team, kills, deaths }] }
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
 //   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
 //   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 9; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3)
+export const PROTOCOL = 10; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+// 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)

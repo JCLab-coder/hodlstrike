@@ -48,6 +48,7 @@ import { floorMaterialAt } from "../../shared/sim/collision.js";
 import { hitDirection } from "../../shared/sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
 import { createBombView } from "./view/bomb.js";
+import { showResult } from "./view/result.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -115,6 +116,8 @@ const hud = {
   hurtArrow: document.querySelector("#hurt-arrow"),
   down: document.querySelector("#down"),
   downTime: document.querySelector("#down-time"),
+  downRespawn: document.querySelector("#down-respawn"),
+  downRound: document.querySelector("#down-round"),
 };
 let lastHeadshotTick = null; // 마지막으로 머리를 맞힌 틱
 let slotHintUntil = -Infinity; // 무기 칸 안내를 이 틱까지 보인다
@@ -245,6 +248,7 @@ const online = createOnline({
   // 폭탄전 방의 판 (기획서 4-2, view/bomb.js): 폭탄을 그리고 소리를 낸다
   onRound(r) {
     bombView.onRound(r);
+    showResult(r);
   },
 });
 // 폭탄 (기획서 4-2): 설치된 자리에 그리고, 설치 중, 똑딱임, 해체 중 소리. 터지면 천둥과 같은 폭발의 겉모습과 소리 (handleEvent 의 burst)
@@ -694,7 +698,10 @@ function updateHud(tick) {
   }
   // 쓰러짐
   hud.down.hidden = !h.dead;
-  if (h.dead) hud.downTime.textContent = Math.max(0, Math.ceil((h.downTick + HEALTH.respawnTicks - tick) * TICK_SECONDS));
+  // 폭탄전 방은 쓰러지면 다음 라운드에 다시 시작한다 (기획서 4-4, sim 의 noRespawn)
+  hud.downRespawn.hidden = !!game.noRespawn;
+  hud.downRound.hidden = !game.noRespawn;
+  if (h.dead && !game.noRespawn) hud.downTime.textContent = Math.max(0, Math.ceil((h.downTick + HEALTH.respawnTicks - tick) * TICK_SECONDS));
 
   // 폭발로 둘레가 순간 밝아짐: 화면 전체를 따뜻한 한 겹으로 덮는다 (구운 빛 맵에는 실시간 광원이 들지 않는다,
   // docs/화풍.md 2.5). 섬광탄의 하얀 화면과 달리 짧고 옅다

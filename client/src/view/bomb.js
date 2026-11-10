@@ -52,7 +52,8 @@ export function createBombView({ scene, load, sounds, positionOf, onExplode }) {
     onRound(r) {
       st.round = r;
       const note = document.getElementById("bomb-note");
-      if (note) note.hidden = !(r.bomb?.dropped && r.phase !== "end");
+      // 준비와 싸움 동안만 (라운드의 끝과 판 끝에는 숨긴다)
+      if (note) note.hidden = !(r.bomb?.dropped && (r.phase === "prep" || r.phase === "fight"));
       if (r.planted == null) (st.nextBeep = null), (st.shownAt = null);
       if (r.result?.reason === "exploded" && st.explodedRound !== r.round && r.bomb?.at) {
         st.explodedRound = r.round;

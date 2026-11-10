@@ -174,6 +174,59 @@ body.menu #crosshair {
 }
 
 /* 쓰러졌을 때 안내 */
+/* 판 끝의 결과 화면 (기획서 4-4). 꾸밈의 기준은 4-7 에서 */
+#result {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 420px;
+  padding: 18px 26px;
+  border-radius: 6px;
+  background: rgba(10, 10, 10, 0.82);
+  color: #f2ead8;
+  text-align: center;
+  pointer-events: none;
+}
+.result-open #down {
+  display: none;
+}
+#result h2 {
+  margin: 0 0 8px;
+  font-size: 1.5rem;
+}
+#result-winner {
+  margin: 4px 0;
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: #f0b45a;
+}
+#result-score {
+  margin: 4px 0 12px;
+  font-size: 1.1rem;
+}
+#result-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95rem;
+}
+#result-table th,
+#result-table td {
+  padding: 3px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+}
+#result-table tr[data-team="wolf"] td:nth-child(2) {
+  color: #8fb8ff;
+}
+#result-table tr[data-team="tiger"] td:nth-child(2) {
+  color: #ff9a7a;
+}
+#result-next {
+  margin: 12px 0 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
 #down {
   position: fixed;
   left: 50%;

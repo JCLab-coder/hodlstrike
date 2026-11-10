@@ -4,7 +4,7 @@
 // (3-1 의 같은 입력 같은 상태): 그것이 '확인된 판'(confirmed)이다. 내가 먼저 돌린 판의 그 입력 뒤 지문이 확인된 판과 다르면(서버가
 // 들고 간 틱이 끼었다) 확인된 판에 아직 확인되지 않은 입력을 다시 얹어 내 판을 바꾼다. 그때 내 몸이 1cm 넘게 옮겨지면 '맞춘 일' 로 센다.
 
-import { blindByOther, createGame, hurtByOther, stepGame } from "../sim/game.js";
+import { blindByOther, createGame, hurtByOther, setRoundRules, stepGame } from "../sim/game.js";
 import { tickDigest } from "../sim/digest.js";
 import { foldDropped, heldInput, neutralInput, wireInput } from "./protocol.js";
 import * as dm from "../sim/dmath.js";
@@ -40,6 +40,7 @@ export function assignGame(dst, src) {
 export function createPredictor({ plan, welcome, game = null, smooth = true }) {
   const confirmed = createGame(plan, welcome.seed, welcome.spawn, game?.boxes);
   confirmed.tick = welcome.tick ?? 0;
+  setRoundRules(confirmed, welcome); // 폭탄전의 준비 멈춤, 부활 없음, 구경 (기획서 4-4)
   const predicted = game ?? cloneGame(confirmed);
   let last = neutralInput(confirmed.player.yaw);
   const offset = [0, 0, 0]; // 보이는 자리 덧값 (화면의 내 몸 = 내 판의 몸 + 이것)

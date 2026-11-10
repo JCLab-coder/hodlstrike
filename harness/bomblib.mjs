@@ -33,16 +33,22 @@ export const atSpawn = (x, y, yawDeg) => `at:${x.toFixed(2)},${y.toFixed(2)},${y
 // 사람마다 ctrl(누르고 있는 키와 시점)과 once(한 틱만)를 두고 틱마다 입력 하나를 전선 모양으로 넣는다. 받은 것: rounds, hits, judged,
 // blinds, seqRt (입력 번호 → 그 입력을 쓴 방 시각, snap 의 applied 로 셈한다). s.log 는 틱마다 서버 판의 자리 (그 틱을 돈 방 시각 t)
 export const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false };
-export function createBombSession(R, P, plan, people, { mode = "bomb", seed = 4300 } = {}) {
+// delay: { ms, jitter } 이면 들어간 뒤의 메시지를 두 방향 모두 한 방향 ms ± jitter 밀리초 늦게 넘긴다 (가상 시계의 메모리 안 통로,
+// 차례는 지킨다. 기획서 4-4 의 지연 아래 대본). 늦음은 틱으로 올림한다
+export function createBombSession(R, P, plan, people, { mode = "bomb", seed = 4300, delay = null } = {}) {
   const lobby = R.createLobby({ plan, map: "byeotgol", seed });
   const s = { lobby, t: 0, bots: [], log: [] };
+  let rnd = (seed * 2654435761) >>> 0;
+  const rand = () => ((rnd = (Math.imul(rnd ^ (rnd >>> 15), 2246822519) + 0x9e3779b9) >>> 0) / 4294967296);
+  const lag = () => (delay ? Math.ceil(((delay.ms + (rand() * 2 - 1) * delay.jitter) / 1000) * 60) : 0);
+  const toServer = []; // { at, me, text }
+  const toClient = []; // { at, me, msg }
   const rad = (d) => (d * Math.PI) / 180;
   for (const [k, spec] of people.entries()) {
     const yawDeg = spec.yawDeg ?? Number(spec.spawn?.match(/^at:[^,]+,[^,]+,(.+)$/)?.[1] ?? 0);
-    const me = { ...spec, welcome: null, rounds: [], hits: [], judged: [], blinds: [], errors: [], seq: 0, seqRt: new Map(), ctrl: { ...NEUTRAL, yaw: rad(yawDeg), pitch: spec.pitch ?? 0 }, once: {}, conn: null, gone: false };
-    me.conn = R.connect(lobby, (msg) => {
-      const m = JSON.parse(JSON.stringify(msg));
-      if (m.t === "welcome") (me.welcome = m), m.round && me.rounds.push(m.round);
+    const me = { ...spec, welcome: null, welcomes: [], rounds: [], hits: [], judged: [], blinds: [], spawns: [], snapRts: [], errors: [], seq: 0, seqRt: new Map(), ctrl: { ...NEUTRAL, yaw: rad(yawDeg), pitch: spec.pitch ?? 0 }, once: {}, conn: null, gone: false };
+    me.take = (m) => {
+      if (m.t === "welcome") (me.welcome = m), me.welcomes.push({ t: s.t, m }), m.round && me.rounds.push(m.round);
       else if (m.t === "round") me.rounds.push(m);
       else if (m.t === "snap") {
         const n = m.applied.length;
@@ -50,13 +56,29 @@ export function createBombSession(R, P, plan, people, { mode = "bomb", seed = 43
         for (const h of m.hits ?? []) me.hits.push(h);
         for (const j of m.judged ?? []) me.judged.push(j);
         for (const b of m.blinds ?? []) me.blinds.push({ rt: m.rt - (n - 1) + b[0], b });
+        for (const x of m.spawns ?? []) me.spawns.push(x);
+        me.snapRts.push(m.rt);
       } else if (m.t === "error") me.errors.push(m);
-    });
-    me.send = (o) => R.receive(lobby, me.conn, JSON.stringify(o));
+    };
+    me.joined = false;
+    me.connect = () => {
+      me.conn = R.connect(lobby, (msg) => {
+        const m = JSON.parse(JSON.stringify(msg));
+        if (delay && me.joined) toClient.push({ at: Math.max(s.t + lag(), toClient.filter((x) => x.me === me).at(-1)?.at ?? 0), me, m });
+        else me.take(m);
+      });
+    };
+    me.connect();
+    me.send = (o) => {
+      const text = JSON.stringify(o);
+      if (delay && me.joined) toServer.push({ at: Math.max(s.t + lag(), toServer.filter((x) => x.me === me).at(-1)?.at ?? 0), me, text });
+      else R.receive(lobby, me.conn, text);
+    };
     const where = k === 0 ? { create: true, ...(mode ? { mode } : {}) } : { room: s.bots[0].welcome?.room };
     me.send({ t: "hello", protocol: P.PROTOCOL, name: spec.name, team: spec.team, spawn: spec.spawn, ...where });
     me.last = () => me.rounds.at(-1) ?? null;
     me.id = me.welcome?.id;
+    me.joined = true;
     s.bots.push(me);
     s[spec.name] = me;
   }
@@ -75,8 +97,17 @@ export function createBombSession(R, P, plan, people, { mode = "bomb", seed = 43
       me.send({ t: "input", seq: me.seq++, input: { ...me.ctrl, ...me.once } });
       me.once = {};
     }
+    // 통로: 때가 된 것만 넘긴다
+    for (let i = 0; i < toServer.length; ) if (toServer[i].at <= s.t) {
+      const x = toServer.splice(i, 1)[0];
+      if (!x.me.gone) R.receive(lobby, x.me.conn, x.text);
+    } else i++;
     R.stepLobby(lobby);
     s.t += 1;
+    for (let i = 0; i < toClient.length; ) if (toClient[i].at <= s.t) {
+      const x = toClient.splice(i, 1)[0];
+      x.me.take(x.m);
+    } else i++;
     s.log.push({ t: s.t, pos: Object.fromEntries(s.bots.map((b) => [b.name, s.pos(b)])) });
     if (s.log.length > 6000) s.log.shift();
     return sent;

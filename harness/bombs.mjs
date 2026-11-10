@@ -244,13 +244,15 @@ function partPlant() {
   }
   const [x, y] = plantSpot();
   // 가 공격 (지점 안, 남쪽을 봄), 나 수비 (가의 4m 북쪽, 남쪽을 보며 가의 등을 겨눔), 다 공격 (멀리, 전멸로 끝나지 않게)
-  const people = () => [
+  // 쓰러지기 판의 다 는 가 의 1.5m 옆에서 가 를 본다 (4-4 부터 쓰러지면 다시 태어나지 않아, 떨어진 폭탄을 다 가 주워 다시 누른다)
+  const side = [[-1.5, -90], [1.5, 90]].find(([dx]) => free(x + dx, y)) ?? [-1.5, -90];
+  const people = (kind) => [
     { name: "가", team: "wolf", spawn: at(x, y, 180) },
     { name: "나", team: "tiger", spawn: at(x, y + 4, 180), pitch: -0.12 },
-    { name: "다", team: "wolf", spawn: "attack_1" },
+    { name: "다", team: "wolf", spawn: kind === "die" ? at(x + side[0], y, side[1]) : "attack_1" },
   ];
-  const plantAfter = (s, q) => {
-    const rt0 = s.rtOf(s.가, q);
+  const plantAfter = (s, q, who = s.가) => {
+    const rt0 = s.rtOf(who, q);
     s.run(T("plantSeconds") + 30, () => s.planted() != null);
     return { rt0, planted: s.planted() };
   };
@@ -269,7 +271,7 @@ function partPlant() {
   // 끊기 셋
   for (const kind of ["release", "move", "die"]) {
     try {
-      const s = createSession(people());
+      const s = createSession(people(kind));
       if (!s.room) throw new Error("방을 열지 못함");
       s.toFight();
       s.run(10);
@@ -294,17 +296,27 @@ function partPlant() {
         s.run(600, () => downs(s.가).length > 0);
         s.나.fireEvery = 0;
         cut = downs(s.가)[0]?.[7] ?? null;
-        // 다시 태어날 때까지 (4-2 에서는 다시 태어난다)
-        s.run(200);
       }
       const stop = s.stopAfter("planting", start + 1);
       // 끊긴 뒤 누른 채(떼기 판은 뗀 채) 5초: 설치 0
       s.run(300);
       const after = s.planted();
-      // 떼었다 다시 누른다
-      s.release(s.가);
-      s.run(10);
-      const { rt0, planted } = plantAfter(s, s.press(s.가));
+      // 떼었다 다시 누른다 (쓰러지기 판은 다 가 떨어진 폭탄까지 걸어가 주워 누른다)
+      let again;
+      if (kind === "die") {
+        s.다.ctrl.forward = true;
+        s.다.ctrl.walk = true;
+        s.run(200, () => s.bomb()?.carrier === s.다.welcome.id);
+        s.다.ctrl.forward = false;
+        s.다.ctrl.walk = false;
+        s.run(10);
+        again = plantAfter(s, s.press(s.다), s.다);
+      } else {
+        s.release(s.가);
+        s.run(10);
+        again = plantAfter(s, s.press(s.가));
+      }
+      const { rt0, planted } = again;
       const bad = [];
       if (cut == null) bad.push("끊은 틱을 모름");
       if (stop !== cut) bad.push(`끊긴 소식 ${stop} (끊은 틱 ${cut})`);
@@ -513,6 +525,10 @@ async function liveGate(label, url, P) {
     };
     await until(() => me.welcome || me.error, 8000, "welcome");
     if (!me.welcome) throw new Error(`거절 ${me.error?.code}`);
+    // 상대 한 명 (4-4 부터 한 팀만 있는 방은 준비를 되풀이해 싸움이 오지 않는다)
+    const foe = new WebSocket(url);
+    foe.onerror = () => {};
+    foe.onopen = () => foe.send(JSON.stringify({ t: "hello", protocol: P.PROTOCOL, name: "상대", room: me.welcome.room, team: "tiger" }));
     const pump = setInterval(() => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: "input", seq: me.seq++, input: { ...NEUTRAL } })), 1000 / 60);
     try {
       await until(() => me.rounds.at(-1)?.phase === "fight", (DOC.prepSeconds + 5) * 1000, "싸움");
@@ -527,6 +543,8 @@ async function liveGate(label, url, P) {
       clearInterval(pump);
       ws.send(JSON.stringify({ t: "bye" }));
       ws.close();
+      if (foe.readyState === WebSocket.OPEN) foe.send(JSON.stringify({ t: "bye" }));
+      foe.close();
     }
   } catch (e) {
     cantMeasure(name, gold, e.message.replace(/\d+\.\d+\.\d+\.\d+/g, "<서버>"));

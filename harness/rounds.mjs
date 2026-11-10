@@ -119,6 +119,8 @@ function partRuleSpots() {
     const p = join(SRC, f);
     if (!existsSync(p)) continue;
     readFileSync(p, "utf8").split("\n").forEach((line, i) => {
+      // '규칙 숫자 아님' 표시를 단 줄은 건너뛴다 (2026-11-10 4-4: 결과 화면 600틱이 서버 기록의 '600줄마다' 와 숫자만 같았다)
+      if (line.includes("규칙 숫자 아님")) return;
       const code = line.replace(/\/\/.*$/, "");
       // 틱으로 바꾼 값 그대로, 또는 초를 ticks() 에 바로 넣은 것
       const lit = [...code.matchAll(/\b\d[\d_]*\b/g)].map((m) => Number(m[0].replace(/_/g, "")));
@@ -155,6 +157,7 @@ function createSession({ mode = "bomb", a, b }) {
       else if (m.t === "snap") {
         me.snaps += 1;
         if (m.round) me.snapRounds += 1;
+        me.snapJudged = (me.snapJudged ?? 0) + (m.judged?.length ?? 0);
         // applied 의 k 번째는 방 시각 rt - (길이 - 1) + k 에 쓴 입력
         m.applied.forEach((seq, i) => seq != null && me.seqRt.set(seq, m.rt - (m.applied.length - 1) + i));
         for (const h of m.hits ?? []) me.hits.push(h);
@@ -336,11 +339,13 @@ function partVirtual() {
     try {
       const s = createSession({ a: { team: "wolf", spawn: NORTH }, b: { team: "tiger", spawn: SOUTH } });
       if (!s.room) throw new Error("방을 열지 못함");
+      // 준비에 쏜다 (4-4 부터 준비 동안은 쏘지 못한다: 쓰러뜨림 대신 쏜 발 0 을 본다)
       s.A.fireEvery = 20;
       s.A.firing = true;
       s.run(T("prepSeconds") / 2, () => downs(s.B).length > 0);
       s.A.firing = false;
       const prepKill = downs(s.B).length > 0;
+      const prepShots = s.A.snapJudged - (s.A.snapJudged0 ?? 0);
       // 남은 준비 동안 E (E 를 누르면 쏘지 못하므로 쏜 뒤에)
       s.A.use = true;
       s.B.use = true;
@@ -366,7 +371,7 @@ function partVirtual() {
       const after = s.A.last();
       if (JSON.stringify(after) !== atEnd) bad.push("끝 동안 소식이 바뀜");
       if (s.match()?.score && s.match().score.wolf + s.match().score.tiger !== 1) bad.push("점수 합이 1 이 아님");
-      row(name, `${bad.length} (준비에 쓰러뜨림 ${prepKill ? "있음" : "없음"})${bad.length ? `: ${bad.join(", ")}` : ""}`, "0 (준비에 쓰러뜨림 있음)", bad.length === 0 && prepKill);
+      row(name, `${bad.length} (준비에 쓰러뜨림 ${prepKill ? "있음" : "없음"}, 쏜 발 ${prepShots})${bad.length ? `: ${bad.join(", ")}` : ""}`, "0 (준비에 쏜 발 0, 4-4)", bad.length === 0 && !prepKill && prepShots === 0);
     } catch (e) {
       cantMeasure(name, "0", e.message);
     }

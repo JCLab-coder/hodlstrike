@@ -100,7 +100,9 @@ function hello(lobby, conn, msg) {
     seat.goneTick = null;
     Object.assign(conn, { seat, room });
     room.rosterDirty = true;
-    conn.send(welcome(room, seat, true));
+    // 끊긴 동안 라운드가 넘어가 자리가 새 판으로 시작했으면 새 welcome (기획서 4-4), 아니면 끊기기 전 판을 잇는다
+    conn.send(welcome(room, seat, !seat.restarted));
+    seat.restarted = false;
     return "ok";
   }
   const name = validName(msg.name);

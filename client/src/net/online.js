@@ -12,7 +12,7 @@ import { createConnection } from "../../../shared/net/connection.js";
 import { PROTOCOL, ROOM_NAME, decodeOther, validName, wireInput } from "../../../shared/net/protocol.js";
 import { createInterp } from "../../../shared/net/interp.js";
 import { assignGame, createPredictor } from "../../../shared/net/predict.js";
-import { createGame } from "../../../shared/sim/game.js";
+import { createGame, setRoundRules } from "../../../shared/sim/game.js";
 import { eyeHeight } from "../../../shared/sim/player.js";
 import { judgeAttack, nearBodies, shownHitboxes } from "../../../shared/sim/versus.js";
 import { createChat } from "./chat.js";
@@ -99,6 +99,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       if (!msg.resumed || !st.pred) {
         const fresh = createGame(plan, msg.seed, msg.spawn, game.boxes);
         fresh.tick = msg.tick;
+        setRoundRules(fresh, msg); // 폭탄전의 준비 멈춤, 부활 없음, 구경 (기획서 4-4. 서버의 판과 같은 값)
         assignGame(game, fresh);
         // 맞춤을 몇 장에 나눠 보인다. VITE_HARNESS_NO_SMOOTH 는 하네스가 '고치기 전' 빌드를 만들 때만 넣는다 (harness/pauselive.mjs)
         st.pred = createPredictor({ plan, welcome: msg, game, smooth: import.meta.env.VITE_HARNESS_NO_SMOOTH !== "1" });

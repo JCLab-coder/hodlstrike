@@ -12,7 +12,7 @@
 // 그 자리로 돌아간다. 'bye' 나 장난으로 끊긴 자리는 바로 지운다.
 
 import { TICK_RATE, ticks } from "../../shared/config.js";
-import { aimAngles, aimDirection, blindByOther, bodyPoints, createGame, eyePosition, hurtByOther, stepGame } from "../../shared/sim/game.js";
+import { aimAngles, aimDirection, blindByOther, bodyPoints, createGame, eyePosition, hurtByOther, setRoundRules, stepGame } from "../../shared/sim/game.js";
 import { rawDamage } from "../../shared/sim/damage.js";
 import { blastOn, flashStrength } from "../../shared/sim/grenade.js";
 import { playerHitboxes } from "../../shared/sim/health.js";
@@ -21,7 +21,7 @@ import * as dm from "../../shared/sim/dmath.js";
 import { weaponDef } from "../../shared/weapons.js";
 import { createMatch, roundMessage, stepMatch } from "../../shared/sim/round.js";
 import { stepBomb } from "../../shared/sim/bomb.js";
-import { BOMB } from "../../shared/rules.js";
+import { BOMB, ruleTicks } from "../../shared/rules.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
@@ -34,7 +34,7 @@ const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
 export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
   const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
-  if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [] });
+  if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [], stats: new Map() });
   return room;
 }
 
@@ -53,7 +53,9 @@ function pickSpawn(room, team, seatId, want) {
   const all = room.plan.spawns;
   // 시험 자리 (하네스 길이 켜졌을 때만 들어온다): 평면도의 자리 id, 또는 'at:x,y,yaw' (기획서 4-2, shared/sim/game.js 의 spawnPoint)
   if (want && (all.some((s) => s.id === want) || /^at:-?[\d.]+,-?[\d.]+,-?[\d.]+$/.test(want))) return want;
-  const mine = all.filter((s) => s.team === TEAM_SPAWNS[team]);
+  // 폭탄전 방은 그 라운드에 맡은 쪽의 시작 자리 (전반 후반에 바뀐다, 기획서 4-4). 자유 방은 팀마다 정해진 쪽
+  const side = room.match ? (team === room.match.attack ? "attack" : "defend") : TEAM_SPAWNS[team];
+  const mine = all.filter((s) => s.team === side);
   const used = new Set([...room.seats.values()].filter((s) => s.team === team && s.id !== seatId).map((s) => s.spawn));
   return (mine.find((s) => !used.has(s.id)) ?? mine[0] ?? all[0]).id;
 }
@@ -61,10 +63,14 @@ function pickSpawn(room, team, seatId, want) {
 // 자리 하나를 그 팀의 시작 자리에 새 판으로 (들어올 때, 팀을 바꿀 때)
 // tick: 판을 시작할 게임 틱 (클라이언트 화면의 틱을 되돌리지 않게. 팀을 바꾸면 지금 판의 틱을 잇는다)
 // wantSpawn 이 없으면 들어올 때 받은 시험 자리(harness/testseat.mjs 가 켜졌을 때만 있다)를 지킨다 (팀을 바꿔도)
-function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tick ?? 0) {
+// rules: 폭탄전 방의 라운드 규칙 (setRoundRules, welcome 에 실어 클라이언트도 같은 값으로 판을 연다. 기획서 4-4)
+function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tick ?? 0, rules = joinRules(room, tick)) {
   seat.spawn = pickSpawn(room, seat.team, seat.id, wantSpawn);
   seat.game = createGame(room.plan, seat.seed, seat.spawn, room.boxes);
   seat.game.tick = tick;
+  seat.rules = rules;
+  setRoundRules(seat.game, rules);
+  seat.wasDead = seat.game.health.dead;
   seat.queue.length = 0;
   seat.buffering = true;
   seat.started = false;
@@ -76,6 +82,38 @@ function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tic
   seat.blinds = [];
   seat.last = neutralInput(seat.game.player.yaw);
   seat.lastDigest = null;
+}
+
+// 판 중간에 들어오거나 팀을 바꾼 자리의 라운드 규칙 (기획서 4-4): 준비면 남은 준비 동안 멈춘 채로 살고, 싸움, 끝, 판 끝이면 쓰러진 채(구경)로
+// 다음 준비를 기다린다. 자유 방은 규칙 없음. tick: 그 자리 판의 지금 틱
+function joinRules(room, tick) {
+  const m = room.match;
+  if (!m) return {};
+  if (m.phase === "prep") return { frozenUntil: tick + Math.max(0, m.since + ruleTicks("prepSeconds") - room.tick), noRespawn: true };
+  return { noRespawn: true, spectate: true };
+}
+
+// 준비가 열린 틱: 모든 자리를 그 라운드에 맡은 쪽의 시작 자리에서 새 판으로, 준비 동안 멈춤. 붙어 있는 사람에게 새 welcome,
+// 끊겨 비워 둔 자리는 돌아올 때 새 welcome (restarted). 판이 새로 열렸으면 쓰러뜨린 수와 쓰러진 수를 새로 센다
+function startRound(room) {
+  const m = room.match;
+  if (m.newMatch) (room.stats = new Map()), (m.newMatch = false);
+  for (const seat of room.seats.values()) {
+    const tick = seat.game.tick;
+    startGame(room, seat, seat.testSpawn, tick, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true });
+    if (seat.conn) seat.conn.send(welcome(room, seat, false));
+    else seat.restarted = true;
+  }
+}
+
+// 쓰러뜨린 수와 쓰러진 수 (판마다, 기획서 4-4)
+const statOf = (room, id) => room.stats.get(id) ?? room.stats.set(id, { kills: 0, deaths: 0 }).get(id);
+function countDeaths(room) {
+  for (const s of room.seats.values()) {
+    const dead = s.game.health.dead;
+    if (dead && !s.wasDead) statOf(room, s.id).deaths += 1;
+    s.wasDead = dead;
+  }
 }
 
 export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0 }) {
@@ -106,7 +144,7 @@ export function pushInput(seat, seq, input) {
 }
 
 export function welcome(room, seat, resumed) {
-  const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest };
+  const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest, ...seat.rules };
   if (room.match) w.round = roundMessage(room.match, room.tick, seat.team);
   return w;
 }
@@ -125,17 +163,25 @@ function stepRoundOf(room, rt) {
       return { id: s.id, team: s.team, connected: !!s.conn, live: !!s.conn && !s.game.health.dead, dead: s.game.health.dead, use: !!s.conn && !!s.last?.use, drop, grounded: p.grounded, x: p.x, y: p.y, z: p.z, yaw: p.yaw, hurt: s.hurtTick === rt };
     });
   stepBomb(m, rt, people, room.plan.sites ?? []);
+  countDeaths(room);
   const alive = {};
   for (const s of room.seats.values()) {
-    const t = (alive[s.team] ??= { members: 0, alive: 0 });
+    const t = (alive[s.team] ??= { members: 0, alive: 0, connected: 0 });
     t.members += 1;
+    if (s.conn) t.connected += 1;
     if (s.conn && !s.game.health.dead) t.alive += 1;
   }
   const ended = m.result;
-  stepMatch(m, rt, alive);
+  const ev = stepMatch(m, rt, alive);
+  if (ev === "prep") startRound(room);
   if (m.result && m.result !== ended) {
     room.roundLog.push({ round: m.round, winner: m.result.winner, reason: m.result.reason, rt, score: { ...m.score } });
     if (m.result.reason === "exploded") explode(room, m, rt);
+    // 판 끝: 사람마다 이름, 팀, 쓰러뜨린 수, 쓰러진 수 (폭발로 쓰러진 것까지 센 뒤)
+    if (m.phase === "over") {
+      countDeaths(room);
+      m.final.players = [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, ...statOf(room, s.id) }));
+    }
   }
   if (m.changed) {
     m.changed = false;
@@ -210,6 +256,8 @@ function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, poin
   const [hit, down] = hurtByOther(victim.game, part, raw, penetration, from);
   if (!hit) return;
   victim.hurtTick = rt; // 해체가 끊긴다 (기획서 4-2)
+  // 쓰러뜨린 수 (폭탄전 방, 판마다. 쓰러진 수는 countDeaths 가 무엇으로든 쓰러진 것을 센다)
+  if (down && room.stats && shooter.id && shooter.id !== victim.id) statOf(room, shooter.id).kills += 1;
   victim.hurts.push([victim.applied.length - 1, part, raw, penetration, ...from]);
   room.hits.push([shooter.id, victim.id, shownPart, r3(raw), hit.damage, hit.hp, down ? 1 : 0, rt, victim.game.tick, seq, ...point.map(r3), ...dir.map(r3)]);
 }

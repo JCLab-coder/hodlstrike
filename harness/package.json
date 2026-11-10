@@ -83,7 +83,9 @@
     "bombs": "node bombs.mjs",
     "bomblive": "node bomblive.mjs",
     "bombteam": "node bombteam.mjs",
-    "droplive": "node droplive.mjs"
+    "droplive": "node droplive.mjs",
+    "roundflow": "node roundflow.mjs",
+    "resultlive": "node resultlive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

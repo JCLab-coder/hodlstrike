@@ -184,7 +184,8 @@ function partDrop() {
 // ------------------------------------------------------------ 같은 팀
 
 // 한 무기의 판: same 이면 맞는 사람이 쏘는 사람과 같은 팀. 돌려주는 것: 맞힘마다 { reached, hpDrop, raw, want }
-function gunCase(weapon, same) {
+// attacks: 쏘는 번. 상대 팀 대조는 판마다 한 번 (4-4 부터 폭탄전 방에서 쓰러진 사람은 그 라운드에 다시 태어나지 않는다)
+function gunCase(weapon, same, attacks = GOLD.attacks, seed = 4300) {
   const near = weapon === "knife";
   const dist = near ? 1.0 : 4;
   const victimTeam = same ? "wolf" : "tiger";
@@ -193,7 +194,7 @@ function gunCase(weapon, same) {
     { name: "맞", team: victimTeam, spawn: at(P[0], P[1], 180) },
     { name: "곁공", team: "wolf", spawn: "attack_1" },
     { name: "곁수", team: "tiger", spawn: "defend_1" },
-  ]);
+  ], { seed });
   if (!s.room) throw new Error("방을 열지 못함");
   toFight(s);
   // 무기 꺼내기: 소총 1, 저격총 1 을 한 번 더, 권총 2, 칼 3
@@ -205,7 +206,7 @@ function gunCase(weapon, same) {
   if (s.seat(s.쏘).game.weapon.id !== weapon) throw new Error(`${weapon} 을 꺼내지 못함`);
   const out = [];
   const wait = { rifle: 30, sniper: 100, pistol: 30, knife: 60 }[weapon];
-  for (let i = 0; i < GOLD.attacks; i++) {
+  for (let i = 0; i < attacks; i++) {
     // 맞는 사람이 쓰러져 있으면 다시 태어날 때까지
     s.run(400, () => !s.seat(s.맞).game.health.dead);
     // 탄창이 비었으면 장전 (수리는 5발)
@@ -304,7 +305,7 @@ function partTeam() {
       cantMeasure(`같은 팀 ${name[w]}`, gold1, e.message);
     }
     try {
-      const e = gunCase(w, false);
+      const e = Array.from({ length: GOLD.attacks }, (_, i) => gunCase(w, false, 1, 4300 + i)).flat();
       const hit = e.filter((x) => x.hpDrop && x.raw > 0).length;
       const off = e.filter((x) => x.want != null && Math.abs(x.raw - x.want) > GOLD.rawTol).length;
       row(`대조: 상대 팀 ${name[w]} (${GOLD.attacks}번)`, `맞음 ${hit}, 셈과 다름 ${off}`, gold2, hit >= GOLD.attacks && off === 0);

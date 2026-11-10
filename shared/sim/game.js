@@ -43,7 +43,17 @@ export function createGame(plan, seed = 1, spawnId = null, boxes = buildCollider
     shooterRng: (SHOOTER.seed + seed) >>> 0, // 되쏘는 과녁이 쓰는 난수 (플레이어 퍼짐과 따로)
     hurtRng: (0x5eed + seed) >>> 0, // 맞았을 때 시점이 좌우 어느 쪽으로 튈지 (퍼짐과 따로)
     slowUntilTick: 0, // 맞은 뒤 이 틱 전까지 걷는 빠르기가 HURT.slowScale 배
+    frozenUntil: 0, // 이 틱 전까지 멈춤: 시점과 무기 고르기만 (폭탄전의 준비, 기획서 4-4)
+    noRespawn: false, // 쓰러져도 다시 태어나지 않는다 (폭탄전 방, 다음 라운드에 서버가 새 판으로 시작한다)
   };
+}
+
+// 폭탄전 방의 라운드 규칙을 판에 넣는다 (기획서 4-4). 서버가 자리를 새 판으로 시작할 때와 클라이언트가 welcome 을 받을 때 같은 값으로 부른다.
+// frozenUntil: 이 틱 전까지 멈춤, noRespawn: 다시 태어나지 않음, spectate: 쓰러진 채 시작 (판 중간에 들어와 구경)
+export function setRoundRules(g, { frozenUntil = 0, noRespawn = false, spectate = false } = {}) {
+  g.frozenUntil = frozenUntil;
+  g.noRespawn = !!noRespawn;
+  if (spectate) Object.assign(g.health, { dead: true, hp: 0, downTick: g.tick });
 }
 
 // 시작 자리: 평면도 spawns 의 id, 또는 'at:x,y,yaw' (평면도 좌표 m 와 도). 좌표 꼴은 하네스의 시험 자리 길(harness/testseat.mjs)이
@@ -66,11 +76,13 @@ export function stepGame(g, input) {
   const h = g.health;
 
   // 쓰러졌으면 respawnTicks 뒤 시작 자리에서 다시 시작한다. 쓰러져 있는 동안은 움직이거나 쏘지 못하고 둘러보기만 한다.
-  if (respawnDue(h, tick)) {
+  if (respawnDue(h, tick) && !g.noRespawn) {
     respawn(g);
     events.push({ type: "playerRespawn", at: [g.player.x, g.player.y] });
   }
   if (h.dead) input = { yaw: input.yaw, pitch: input.pitch };
+  // 준비 동안 멈춤: 시점과 무기 고르기(숫자키, 휠, G)만 (기획서 4-4)
+  else if (tick < g.frozenUntil) input = { yaw: input.yaw, pitch: input.pitch, slot: input.slot, wheel: input.wheel, cycleGrenade: input.cycleGrenade };
 
   // 서 있는 과녁과 가까이 있는 다른 사람의 몸도 벽처럼 몸을 막는다
   const p = g.player;

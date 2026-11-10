@@ -183,7 +183,7 @@ const STATS_MAX = 8 * 1024 * 1024;
 let statsLines = 0;
 const writeStat = (line) => {
   if (!STATS) return;
-  if (++statsLines % 600 === 0) {
+  if (++statsLines % 600 === 0) { // 규칙 숫자 아님: 기록 600줄마다 파일 크기를 본다 (harness/rounds.mjs 의 그물이 건너뛴다)
     try {
       if (statSync(STATS).size > STATS_MAX) renameSync(STATS, `${STATS}.1`);
     } catch {}
