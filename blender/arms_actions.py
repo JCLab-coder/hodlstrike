@@ -215,6 +215,14 @@ ACTIONS = {
         "reload": (SNIPER_RELOAD, 41, SNIPER_RELOAD_SOUNDS),
         "reloadEmpty": (SNIPER_RELOAD_E, 49, SNIPER_RELOAD_E_SOUNDS),
     },
+    # 기관단총 '제비' (4-6): 소총의 동작 그대로, 쏘기 반동은 가볍게 (빠른 연사라 한 발이 짧다)
+    "smg": {
+        "draw": (draw_two_hands(0.26, 35, 25), 11, {}),
+        "fire": (fire(0.008, 1.0), 5, {}),
+        "dry": (DRY, 9, {}),
+        "reload": (RIFLE_RELOAD, 41, RIFLE_RELOAD_SOUNDS),
+        "reloadEmpty": (RIFLE_RELOAD_E, 41, RIFLE_RELOAD_E_SOUNDS),
+    },
     "pistol": {
         "draw": (draw_two_hands(0.22, 40, 15), 11, {}),
         "fire": (fire(0.012, 3, bolt=1.0, peak=0.33), 10, {}),

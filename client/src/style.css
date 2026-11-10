@@ -310,6 +310,63 @@ body.menu #crosshair {
   opacity: 0.85;
 }
 
+/* 무기 고르기 메뉴 (기획서 4-6). 꾸밈의 기준은 4-7 에서 */
+body.picking #overlay,
+body.picking #net {
+  display: none !important;
+}
+#pick {
+  z-index: 2;
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 14px 20px;
+  border-radius: 6px;
+  background: rgba(10, 10, 10, 0.85);
+  color: #f2ead8;
+  text-align: center;
+}
+#pick h3 {
+  margin: 0 0 10px;
+  font-size: 1.2rem;
+}
+#pick-list {
+  display: flex;
+  gap: 10px;
+}
+#pick-list button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 110px;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+#pick-list button.on {
+  border-color: #f0b45a;
+  background: rgba(240, 180, 90, 0.18);
+}
+#pick-list button i {
+  font-style: normal;
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+#pick-list button b {
+  font-size: 1.15rem;
+}
+#pick p {
+  margin: 10px 0 0;
+  font-size: 0.85rem;
+  opacity: 0.8;
+}
+
 /* 폭탄이 떨어져 있다 (기획서 4-3, 공격팀 화면에만). 화면 정보의 기준은 4-7 에서 */
 #bomb-note {
   position: fixed;

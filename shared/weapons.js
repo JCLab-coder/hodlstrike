@@ -142,6 +142,55 @@ export const WEAPONS = {
   },
 
   // 권총: 반자동, 보조 무기. 빨리 꺼내고 가까이서 쓸 만하다.
+  // 기관단총: 빠른 연사, 짧은 거리 (거리 감소가 크다). 가까이 몰려 들어갈 때의 주무기. 이름은 빠르게 나는 새 (기획서 4-6)
+  smg: {
+    name: "제비",
+    role: "기관단총",
+    kind: "gun",
+    slot: 1,
+    damage: 26, // 몸통 한 발 (참매 34)
+    partMultiplier: { head: 4, body: 1, arms: 0.8, legs: 0.75 },
+    fireIntervalTicks: ticks(0.07), // 4틱, 1초에 15발 (참매 10발). 화면 반동은 이 4틱에 나눠 그린다 (view/viewkick.js, 기획서 4-6)
+    magSize: 25,
+    reloadTicks: ticks(1.8),
+    drawTicks: ticks(0.5),
+    semiAuto: false,
+    scope: null,
+    range: 120,
+    armorPenetration: 0.6, // 참매 0.8
+    // 첫 발은 참매보다 넓지만, 걷고 뛸 때는 덜 벌어진다 (몰려 들어가며 쏘는 무기)
+    spread: {
+      base: deg(0.25),
+      perShot: deg(0.12),
+      max: deg(1.8),
+      recoverPerTick: deg(0.06),
+      posture: {
+        stand: { scale: 1, add: 0 },
+        walk: { scale: 1, add: deg(0.35) },
+        run: { scale: 1, add: deg(1.6) },
+        jump: { scale: 1.4, add: deg(3.6) },
+        crouch: { scale: 0.6, add: 0 },
+      },
+      moveGrowPerTick: deg(0.35),
+      moveRecoverPerTick: deg(0.15),
+    },
+    // 한 발은 참매보다 작게 들리지만 빨리 쌓인다. 10발이면 6.5° 남짓, 그 뒤 좌우로 흔들린다
+    recoil: {
+      pattern: [
+        [0, deg(0.6)], [0, deg(0.4)], [0, deg(0.5)], [0, deg(0.6)], [0, deg(0.7)],
+        [0, deg(0.7)], [0, deg(0.8)], [0, deg(0.8)], [0, deg(0.7)], [0, deg(0.6)],
+        ...times(5, [deg(0.35), deg(0.15)]),
+        ...times(6, [deg(-0.4), deg(0.1)]),
+        ...times(6, [deg(0.4), deg(0.05)]),
+      ],
+      recoverPerTick: 0.0018,
+    },
+    viewPunch: deg(0.3),
+    // 거리 감소: 10m 마다 0.85 (참매 0.98). 5m 24.0, 20m 18.8 (참매 33.7, 32.7)
+    falloff: 0.85,
+    moveSpeedMultiplier: 0.97, // 참매보다 가볍다
+  },
+
   pistol: {
     name: "물총새",
     role: "권총",
@@ -265,6 +314,8 @@ export const DEFAULT_WEAPON = "rifle";
 
 // 휠로 넘기는 차례
 export const WEAPON_ORDER = Object.keys(WEAPONS);
+// 주무기 (칸 1 의 총): 폭탄전 방은 이 가운데 하나만 든다 (기획서 4-6)
+export const PRIMARY_WEAPONS = WEAPON_ORDER.filter((id) => WEAPONS[id].slot === 1 && WEAPONS[id].kind === "gun");
 
 // 무기 id 로 표의 한 줄을 찾는다. 없는 id 면 바로 알 수 있게 오류를 낸다.
 export function weaponDef(id) {

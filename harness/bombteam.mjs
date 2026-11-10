@@ -196,8 +196,10 @@ function gunCase(weapon, same, attacks = GOLD.attacks, seed = 4300) {
     { name: "곁수", team: "tiger", spawn: "defend_1" },
   ], { seed });
   if (!s.room) throw new Error("방을 열지 못함");
+  // 주무기(참매, 수리)는 준비에 고른다 (4-6 부터 폭탄전 판은 고른 주무기 하나만 든다)
+  if (weapon === "sniper") s.쏘.send({ t: "pick", weapon });
   toFight(s);
-  // 무기 꺼내기: 소총 1, 저격총 1 을 한 번 더, 권총 2, 칼 3
+  // 무기 꺼내기: 소총 1, 저격총 1 (고른 주무기), 권총 2, 칼 3
   const slot = { rifle: 1, sniper: 1, pistol: 2, knife: 3 }[weapon];
   for (let k = 0; k < 3 && s.seat(s.쏘).game.weapon.id !== weapon; k++) {
     s.쏘.once = { slot };

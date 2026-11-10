@@ -12,6 +12,7 @@ import blockPlan from "../../maps/map_block.json";
 import blockMapUrl from "../../assets/map_block.glb?url";
 import rifleUrl from "../../assets/rifle_v1.glb?url";
 import sniperUrl from "../../assets/sniper_v1.glb?url";
+import smgUrl from "../../assets/smg_v1.glb?url";
 import pistolUrl from "../../assets/pistol_v1.glb?url";
 import knifeUrl from "../../assets/knife_v1.glb?url";
 import fragUrl from "../../assets/frag_v1.glb?url";
@@ -50,6 +51,7 @@ import { createGrenadeViews } from "./view/grenades.js";
 import { createBombView } from "./view/bomb.js";
 import { showResult } from "./view/result.js";
 import { createSpectate } from "./view/spectate.js";
+import { createPickMenu } from "./view/pickmenu.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -89,6 +91,7 @@ const DEAD_EYE_HEIGHT = 0.35; // 쓰러졌을 때 눈높이 (바닥에 누운 �
 const WEAPON_MODELS = {
   rifle: { url: rifleUrl, root: "rifle_v1" },
   sniper: { url: sniperUrl, root: "sniper_v1" },
+  smg: { url: smgUrl, root: "smg_v1" },
   pistol: { url: pistolUrl, root: "pistol_v1" },
   knife: { url: knifeUrl, root: "knife_v1" },
   frag: { url: fragUrl, root: "frag_v1" },
@@ -222,8 +225,12 @@ const online = createOnline({
   onWelcome(msg) {
     loadMoves();
     if (msg.resumed) return;
-    input.yaw = player.yaw;
-    input.pitch = 0;
+    if (msg.primary) primaryNow = msg.primary;
+    // 무기를 고른 welcome 은 시선을 그대로 둔다 (sim 의 시선은 다음 입력에서 따라온다, 기획서 4-6)
+    if (!msg.keepView) {
+      input.yaw = player.yaw;
+      input.pitch = 0;
+    }
     Object.assign(prev, { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 });
   },
   // 다른 사람의 발소리: 그 사람이 밟은 바닥 재질의 녹음을 그 자리에서 (방향과 거리, 공간 울림은 audio.js 의 play 가)
@@ -250,7 +257,18 @@ const online = createOnline({
   onRound(r) {
     bombView.onRound(r);
     showResult(r);
+    roundNow = r;
+    pickMenu?.update();
   },
+});
+// 무기 고르기 (기획서 4-6, view/pickmenu.js): 폭탄전 방의 준비 동안 B
+let roundNow = null;
+let primaryNow = null;
+const pickMenu = createPickMenu({
+  canPick: () => online.active && roundNow?.phase === "prep",
+  send: (w) => online.pick(w),
+  lock: () => canvas.requestPointerLock()?.catch?.(() => {}),
+  current: () => primaryNow,
 });
 // 폭탄 (기획서 4-2): 설치된 자리에 그리고, 설치 중, 똑딱임, 해체 중 소리. 터지면 천둥과 같은 폭발의 겉모습과 소리 (handleEvent 의 burst)
 const bombView = createBombView({
@@ -344,7 +362,7 @@ async function loadAssets() {
     scene,
     views: viewmodels.views,
     fx: { muzzle: fxTex.slice(0, 4), smoke: fxTex[4], holes: { stone: fxTex[5], wood: fxTex[6], metal: fxTex[7], dirt: fxTex[8], tile: fxTex[9] }, blood: fxTex[10] },
-    shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper },
+    shells: { rifle: shellRifle, pistol: shellPistol, sniper: shellSniper, smg: shellPistol }, // 기관단총은 권총 탄피 (기획서 4-6)
     worldCamera: camera,
     viewCamera,
   });
@@ -794,7 +812,7 @@ function runTick() {
   stepImpacts(impacts, tick);
   stepBlastFx(blastFx, tick);
   // 시점 반동을 화면에만 나눠 그리려고 이 틱에 튄 양을 적어 둔다 (sim 을 읽기만 한다)
-  noteViewKick(viewKick, recoilBefore, game.recoil, tick, weaponDef(game.weapon.id).viewPunch);
+  noteViewKick(viewKick, recoilBefore, game.recoil, tick, weaponDef(game.weapon.id).viewPunch, weaponDef(game.weapon.id).fireIntervalTicks);
   // 흔들림은 sim 을 읽기만 한다 (화면에만 있다)
   stepSway(sway, player, game.recoil, tick);
   control.afterTick?.(events, tick);

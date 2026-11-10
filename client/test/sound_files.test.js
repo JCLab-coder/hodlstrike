@@ -6,15 +6,20 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 
 import { WEAPONS } from "../src/weapons.js";
+import { SOUND_ALIAS, resolveSound } from "../src/soundalias.js";
 
 const dir = new URL("../../assets/sounds/", import.meta.url);
 const files = new Set(readdirSync(dir).filter((f) => f.endsWith(".m4a")).map((f) => f.replace(/\.m4a$/, "")));
-const has = (name) => files.has(name) || [...files].some((f) => f.startsWith(`${name}_`) && /_\d+$/.test(f));
+// 별칭(soundalias.js)이 있는 무기는 그 녹음 이름으로 찾는다 (기획서 4-6)
+const has = (raw) => {
+  const name = resolveSound(raw).name;
+  return files.has(name) || [...files].some((f) => f.startsWith(`${name}_`) && /_\d+$/.test(f));
+};
 
 test("총마다 한 발 변주가 둘 이상, 꺼내기와 빈 방아쇠가 있다", () => {
   for (const [id, def] of Object.entries(WEAPONS)) {
     if (def.kind !== "gun") continue;
-    const shots = [...files].filter((f) => f.startsWith(`shot_${id}_`));
+    const shots = [...files].filter((f) => f.startsWith(`shot_${SOUND_ALIAS[id]?.as ?? id}_`));
     assert.ok(shots.length >= 2, `${id} 한 발 변주 ${shots.length}`);
     assert.ok(has(`draw_${id}`), `draw_${id}`);
     assert.ok(has(`dry_${id}`), `dry_${id}`);

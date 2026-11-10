@@ -58,7 +58,7 @@ BLEND_OUT = project_path("assets", "weapons_v1.blend")
 
 OWNER = "weapons_v1"
 PREFIX = "w1_"
-WEAPON_IDS = ("rifle", "pistol", "sniper", "knife", "frag", "flash", "smoke")
+WEAPON_IDS = ("rifle", "pistol", "sniper", "smg", "knife", "frag", "flash", "smoke")
 SMOOTH_ANGLE = 40  # 이보다 많이 꺾인 모서리는 각지게, 덜 꺾이면 부드럽게 보인다
 
 
@@ -83,6 +83,9 @@ VIEW_OFFSET = {
     # (손 자리 사진의 소매 4.1% → 3.4%). 그 전 (0.08, -0.16, -0.66), 숙임 -9, 돌림 0, 비틀기 0)
     "pistol": (0.24, -0.21, -0.74),
     "sniper": (0.25, -0.19, -0.55),
+    # 기관단총 '제비' (4-6): 총이 짧아 소총 자리 (0.35, -0.17, -0.74) 에 두면 총구가 가로 72%, 세로 64% 로 구석에 작게 앉았다.
+    # 왼쪽 가까이로 옮겨 총구가 소총처럼 가로 63% 언저리에 오게 (Blender 의 눈 그림 harness-output/arms_v1/smg_eye.png 로 맞춤)
+    "smg": (0.27, -0.16, -0.70),
     # 칼과 수류탄은 세상 시야각(75도)에서 맞춘 자리에서 앞뒤 거리만 tan(37.5°)/tan(20°) = 2.11배 늘린다 (수류탄은 넓이가 4% 아래로 줄어 조금 당긴 0.72m).
     # 옆과 아래 자리는 그대로 두어야 좁은 시야각에서도 화면 자리와 크기가 그대로다
     "knife": (0.17, -0.2, -0.759),
@@ -94,14 +97,14 @@ VIEW_OFFSET = {
 
 # 1인칭 화면에서 무기 앞을 들어 올리는 각도 (도, x 축 둘레). 칼은 날이 앞위로 서게 쥔다.
 # 총은 거의 앞을 보고 총구가 조준점 아래쪽을 향하게 조금 숙인다 (음수).
-VIEW_TILT = {"knife": 37.0, "rifle": -2.0, "sniper": -2.0, "pistol": -2.0}
+VIEW_TILT = {"knife": 37.0, "rifle": -2.0, "sniper": -2.0, "pistol": -2.0, "smg": -2.0}
 # 1인칭 화면에서 총구를 돌리는 각도 (도, 위 축 둘레, 양수가 왼쪽). 조금 바깥(오른쪽)으로 돌려 총이 화면을
 # 대각선으로 가로질러 왼쪽 위를 겨누는 것처럼 보이지 않게 한다.
-VIEW_YAW = {"rifle": 12.0, "sniper": 12.0, "pistol": -2.0}  # 권총은 바깥(오른쪽)으로 조금: 총구가 조준점 아래 오른쪽을 겨눈다
+VIEW_YAW = {"rifle": 12.0, "sniper": 12.0, "pistol": -2.0, "smg": 12.0}  # 권총은 바깥(오른쪽)으로 조금: 총구가 조준점 아래 오른쪽을 겨눈다
 # 1인칭 화면에서 총을 앞뒤 축 둘레로 비트는 각도 (도, 양수면 윗면이 오른쪽 바깥으로). 왼쪽 위에서 보는 눈에
 # 총몸 왼쪽 옆면과 탄창이 보인다. 돌리는 순서: viewRoll, viewTilt, viewYaw (Blender Rz·Rx·Ry,
 # three.js Euler(tilt, yaw, -roll, 'YXZ'). three.js 의 z 축은 뒤를 보므로 부호가 바뀐다)
-VIEW_ROLL = {"rifle": 16.0, "sniper": 16.0, "pistol": -10.0}  # 권총은 윗면을 안쪽으로 조금 비틀어 손잡이 밑이 오른쪽 아래로 빠진다
+VIEW_ROLL = {"rifle": 16.0, "sniper": 16.0, "pistol": -10.0, "smg": 16.0}  # 권총은 윗면을 안쪽으로 조금 비틀어 손잡이 밑이 오른쪽 아래로 빠진다
 
 
 def three(v):
@@ -261,6 +264,11 @@ def make_materials():
         "polymer": textured_material("polymer", polymer, (1.0, 1.0, 1.0), metallic_scale=0.0, tile=0.25),
         "walnut": textured_material("walnut", walnut, (0.5, 0.34, 0.24), metallic_scale=0.0, normal_strength=0.9, tile=0.7),
     }
+    # 기관단총 제비는 색 텍스처도 256 (2026-11-10 기획서 4-6: 첫 로딩 10MB 안에 들게. 화면에서 소총보다 작다)
+    polymer_s = make_textures("polymer", 256)
+    gun["s_steel"] = textured_material("s_steel", steel_s, (0.42, 0.43, 0.46))
+    gun["s_dark"] = textured_material("s_dark", steel_s, (0.16, 0.16, 0.17), roughness_scale=1.1)
+    gun["s_polymer"] = textured_material("s_polymer", polymer_s, (1.0, 1.0, 1.0), metallic_scale=0.0, tile=0.25)
     # 수류탄은 256 텍스처만 쓴다 (화풍 기준표). 칠한 쇠는 금속성을 낮춘다.
     nade = {
         "olive": textured_material("n_olive", steel_s, (0.26, 0.3, 0.16), metallic_scale=0.25),
@@ -547,6 +555,85 @@ def build_rifle(coll, g):
     return root, parts, marker
 
 
+# ---------------------------------------------------------------- 기관단총 "제비" (4-6)
+# 길이 0.6m (개머리 포함). 총열 축 z=0.08. 쇠 몸통(손잡이 둘레는 소총과 같은 폭 5cm, 엄지가 닿는 자리) 위에 굵은 둥근 등줄기,
+# 짧은 구멍 뚫린 총열 덮개와 고분자 앞 덮개, 곧은 긴 탄창, 접는 쇠 개머리.
+# 손잡이, 방아쇠울, 쥐는 점, 부품 이름(magazine_, bolt_, trigger_)과 장전 손잡이 자리는 소총과 같은 규칙이라 1인칭 동작이 그대로 걸린다.
+# 어느 실제 총이나 게임 총을 본뜨지 않았다: 상자 몸통 위에 둥근 등줄기를 얹은 우리 모양이다.
+
+
+def build_smg(coll, g):
+    AX = 0.08
+    body = Part()
+    # 몸통 (쇠): 상자에 위가 둥근 등줄기. 앞이 조금 높다
+    body.hull([(-0.1, 0.05), (0.17, 0.05), (0.17, 0.112), (0.15, 0.118), (-0.08, 0.118), (-0.1, 0.105)], 0.05, g["s_steel"])
+    body.tube(-0.08, 0.15, 0.021, g["s_steel"], z=0.112, seg=10)
+    # 탄창 목 (쇠)
+    body.hull([(0.09, 0.05), (0.158, 0.05), (0.156, 0.026), (0.094, 0.026)], 0.05, g["s_steel"])
+    # 오른쪽 탄피 구멍과 장전 손잡이 홈 (검은 쇠)
+    body.box((0.0255, 0.04, 0.09), (0.002, 0.05, 0.02), g["s_dark"])
+    body.box((0.0255, 0.075, 0.104), (0.002, 0.09, 0.006), g["s_dark"])
+    # 가늠자 (뒤 위, 낮은 귀 둘)
+    body.box((-0.008, -0.06, 0.134), (0.005, 0.012, 0.018), g["s_steel"])
+    body.box((0.008, -0.06, 0.134), (0.005, 0.012, 0.018), g["s_steel"])
+    # 앞 덮개 (고분자, 왼손이 받친다) 와 구멍 뚫린 총열 덮개 (쇠)
+    body.tube(0.17, 0.255, 0.03, g["s_polymer"], z=AX - 0.006, seg=8, squash_x=1.0)
+    body.tube(0.255, 0.3, 0.02, g["s_steel"], z=AX, seg=10)
+    for y in (0.265, 0.282):
+        for a in range(0, 360, 60):
+            r = math.radians(a)
+            body.box((0.0205 * math.cos(r), y, AX + 0.0205 * math.sin(r)), (0.004, 0.008, 0.004), g["s_dark"], rot_y=-a)
+    # 총열 끝과 총구 (검은 쇠), 가늠쇠 기둥
+    body.tube(0.3, 0.335, 0.009, g["s_steel"], z=AX)
+    body.tube(0.335, 0.35, 0.012, g["s_dark"], z=AX, seg=8)
+    body.box((0.0, 0.285, AX + 0.028), (0.004, 0.006, 0.016), g["s_steel"])
+    # 손잡이 (고분자, 소총과 같은 모양)
+    body.hull([(0.026, 0.05), (0.02, 0.02), (0.014, -0.005), (0.016, -0.03), (0.006, -0.065), (-0.03, -0.075),
+               (-0.036, -0.04), (-0.026, 0.0), (-0.024, 0.05)], lambda y, z: 0.03 if z > -0.06 else 0.028, g["s_polymer"])
+    # 방아쇠울 (쇠, 소총과 같은 크기)
+    guard = guard_loop(0.022, 0.09, 0.03, -0.002, 0.018)
+    body.ring(guard, offset_loop(guard, 0.007), 0.014, g["s_steel"])
+    # 탄창 멈치 단추 (오른쪽), 몸통 이음 줄
+    body.box((0.027, 0.1, 0.04), (0.004, 0.01, 0.01), g["s_dark"])
+    for sx in (-1, 1):
+        body.box((sx * 0.0252, 0.035, 0.072), (0.001, 0.25, 0.002), g["s_dark"])
+    # 접는 쇠 개머리: 몸통 뒤에서 위아래 쇠막대 둘이 뒤로 뻗고 끝에 개머리판
+    body.box((0.0, -0.105, 0.075), (0.03, 0.012, 0.05), g["s_steel"])  # 접이 경첩 받침
+    for z in (0.098, 0.05):
+        for sx in (-1, 1):
+            body.box((sx * 0.012, -0.17, z), (0.006, 0.13, 0.008), g["s_steel"])
+    body.box((0.0, -0.24, 0.07), (0.036, 0.012, 0.075), g["s_steel"])
+    body.box((0.0, -0.247, 0.07), (0.04, 0.004, 0.08), g["s_polymer"])
+    root = body.finish("smg_v1", coll)
+    mark_root(root, "smg")
+    parts = [root]
+
+    # 탄창 (고분자, 곧은 긴 상자형)
+    top = (0.0, 0.124, 0.026)
+    mag = Part(origin=top)
+    mag.hull([(0.097, 0.026), (0.151, 0.026), (0.153, -0.15), (0.099, -0.15)], 0.024, g["s_polymer"])
+    mag.hull([(0.095, -0.148), (0.157, -0.148), (0.157, -0.16), (0.095, -0.16)], 0.028, g["s_dark"])
+    parts.append(mag.finish("magazine_smg", coll, root, role="magazine", travel=three((0.0, 0.02, -0.25))))
+
+    # 장전 손잡이 (오른쪽 홈 앞쪽, 뒤로 당긴다)
+    knob = (0.03, 0.11, 0.104)
+    bolt = Part(origin=knob)
+    bolt.box((0.03, 0.11, 0.104), (0.012, 0.014, 0.008), g["s_steel"])
+    bolt.xtube(0.034, 0.056, 0.0075, g["s_steel"], y=0.11, z=0.104)
+    parts.append(bolt.finish("bolt_smg", coll, root, role="charging handle", travel=three((0.0, -0.07, 0.0))))
+
+    # 방아쇠 (축이 위)
+    pivot = (0.0, 0.05, 0.046)
+    trig = Part(origin=pivot)
+    trig.hull([(0.046, 0.046), (0.054, 0.046), (0.052, 0.03), (0.046, 0.016), (0.04, 0.018), (0.045, 0.031)], 0.006, g["s_steel"])
+    parts.append(trig.finish("trigger_smg", coll, root, role="trigger", turn=-12))
+
+    empty("grip_r_smg", coll, root, (0.017, -0.02, -0.005), "right palm (right side of the grip)")
+    empty("grip_l_smg", coll, root, (-0.01, 0.215, 0.044), "left palm (under the front cover)")
+    marker = empty("muzzle_smg", coll, root, (0.0, 0.35, AX), "muzzle")
+    return root, parts, marker
+
+
 # ---------------------------------------------------------------- 권총 "물총새"
 # 길이 0.19m, 높이 0.135m. 고분자 몸체, 쇠 슬라이드. 총열 축 z=0.088.
 
@@ -815,6 +902,7 @@ BUILDERS = {
     "rifle": build_rifle,
     "pistol": build_pistol,
     "sniper": build_sniper,
+    "smg": build_smg,
     "knife": build_knife,
     "frag": build_frag,
     "flash": build_flash,

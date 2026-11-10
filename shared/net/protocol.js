@@ -8,6 +8,8 @@
 //                                             resume 은 지난 welcome 의 token: 끊겼다 다시 붙으면 그 자리로 돌아간다 (3-3).
 //                                             tick 은 클라이언트 화면의 지금 게임 틱: 서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다 (3-6)
 //   { t: "team", team }                       팀 바꾸기. 그 팀의 시작 자리에서 새로 시작한다 (새 welcome)
+//   { t: "pick", weapon }                     무기 고르기 (4-6): 주무기 하나 (PRIMARY_WEAPONS). 폭탄전 방의 준비일 때만 받는다.
+//                                             받으면 그 자리를 그 주무기로 다시 시작한 새 welcome (keepView: 시선은 그대로)
 //   { t: "chat", text, team }                 채팅 한 줄 (3-5). team 이 참이면 같은 팀에게만. 틱을 기다리지 않고 바로 보낸다
 //   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
 //   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)
@@ -42,8 +44,9 @@
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 10; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
-// 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4)
+export const PROTOCOL = 11; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+// 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
+// noTargets, keepView, 4-5 와 4-6)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)

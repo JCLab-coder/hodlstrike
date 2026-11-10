@@ -46,7 +46,7 @@ function equip(g, slotOrWheel) {
 
 // ------------------------------------------------------------ 바꾸기
 
-test("숫자키 2 는 권총, 3 은 칼, 1 은 주무기. 주무기를 든 채 1 을 다시 누르면 소총과 저격총이 번갈아 나온다", () => {
+test("숫자키 2 는 권총, 3 은 칼, 1 은 주무기. 주무기를 든 채 1 을 다시 누르면 소총, 저격총, 기관단총 차례로 돈다 (4-6)", () => {
   const g = setup();
   assert.equal(g.weapon.id, "rifle");
   const ev = once(g, { slot: 2 });
@@ -58,6 +58,8 @@ test("숫자키 2 는 권총, 3 은 칼, 1 은 주무기. 주무기를 든 채 1
   assert.equal(g.weapon.id, "rifle");
   once(g, { slot: 1 });
   assert.equal(g.weapon.id, "sniper");
+  once(g, { slot: 1 });
+  assert.equal(g.weapon.id, "smg");
   once(g, { slot: 1 });
   assert.equal(g.weapon.id, "rifle");
   // 칸에 하나뿐인 무기는 다시 눌러도 그대로이고 다시 꺼내지 않는다
@@ -73,7 +75,7 @@ test("휠은 수치표 차례로 넘기고 끝에서 처음으로 돈다. 반대
     seen.push(g.weapon.id);
   }
   assert.deepEqual(seen, [...WEAPON_ORDER.slice(1), "rifle"]);
-  assert.deepEqual(WEAPON_ORDER.slice(0, 4), ["rifle", "sniper", "pistol", "knife"]);
+  assert.deepEqual(WEAPON_ORDER.slice(0, 5), ["rifle", "sniper", "smg", "pistol", "knife"]);
   once(g, { wheel: -1 });
   assert.equal(g.weapon.id, WEAPON_ORDER.at(-1));
 });

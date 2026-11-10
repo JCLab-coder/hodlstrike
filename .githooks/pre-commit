@@ -30,7 +30,9 @@
 #     지연 아래 대본 다섯. docs/하네스.md 51.4, 25초쯤. 배포 빌드 두 창의 resultlive.mjs 는 편 마무리)
 # 18) 죽은 뒤 구경 (harness 의 npm run spectate, 기획서 4-5, 구경하는 사람이 받은 상대 자리 ⊆ 산 같은 팀, 고르기 50번. 1초쯤.
 #     배포 빌드 세 창의 spectatelive.mjs 는 편 마무리)
-# 19) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
+# 19) 무기 고르기와 기관단총 (harness 의 npm run loadout, 기획서 4-6, 수치표, 서버 판정의 20m 와 5m 피해, 연사, 준비에만 고르기. 1초쯤.
+#     배포 빌드에서 메뉴를 누르는 picklive.mjs 는 편 마무리)
+# 20) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
 #     150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)와 사진, 한 판, 실제 크롬 프레임은 편을 마무리할 때
 #     harness 의 npm run finish 로 돈다 (docs/하네스.md 17).
 #
@@ -52,7 +54,7 @@ fail() {
 GLOBAL_HOOKS="$(git config --global --get core.hooksPath 2>/dev/null || true)"
 GLOBAL_HOOKS="${GLOBAL_HOOKS/#\~/$HOME}"
 if [ -n "$GLOBAL_HOOKS" ] && [ -x "$GLOBAL_HOOKS/pre-commit" ] && [ "$(cd "$GLOBAL_HOOKS" && pwd)" != "$ROOT/.githooks" ]; then
-  echo "[커밋 전 검사 1/19] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
+  echo "[커밋 전 검사 1/20] 전역 훅 ($GLOBAL_HOOKS/pre-commit)" >&2
   "$GLOBAL_HOOKS/pre-commit" || fail "전역 pre-commit 훅이 실패했다"
 fi
 
@@ -60,10 +62,10 @@ fi
 [ -d harness/node_modules ] || fail "harness/node_modules 가 없다. cd harness && npm install"
 [ -d server/node_modules ] || fail "server/node_modules 가 없다. cd server && npm install"
 
-echo "[커밋 전 검사 2/19] 비밀값 모양" >&2
+echo "[커밋 전 검사 2/20] 비밀값 모양" >&2
 (cd harness && node secretscan.mjs) >&2 || fail "비밀값 모양이 있다 (위 표의 파일. 값은 찍지 않았다. 지우고, 이미 커밋에 들어갔으면 저자에게 알리고 그 키를 버린다. CLAUDE.md 9번)"
 
-echo "[커밋 전 검사 3/19] 단위 시험" >&2
+echo "[커밋 전 검사 3/20] 단위 시험" >&2
 LOG="$(mktemp)"
 (cd client && npm test --silent >"$LOG" 2>&1) || {
   grep -A40 "failing tests" "$LOG" >&2 || tail -40 "$LOG" >&2
@@ -72,52 +74,55 @@ LOG="$(mktemp)"
 }
 rm -f "$LOG"
 
-echo "[커밋 전 검사 4/19] 화풍 검사" >&2
+echo "[커밋 전 검사 4/20] 화풍 검사" >&2
 (cd harness && node art.mjs) >&2 || fail "화풍 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 의 기준표를 본다)"
 
-echo "[커밋 전 검사 5/19] 평면도 검사" >&2
+echo "[커밋 전 검사 5/20] 평면도 검사" >&2
 (cd harness && node mapplan.mjs --no-png) >&2 || fail "평면도 검사가 실패했다 (위 표의 '넘음' 줄과 docs/맵.md 의 목표 표를 본다)"
 
-echo "[커밋 전 검사 6/19] 조각 검사" >&2
+echo "[커밋 전 검사 6/20] 조각 검사" >&2
 (cd harness && node kit.mjs) >&2 || fail "조각 검사가 실패했다 (위 표의 '넘음' 줄과 docs/화풍.md 2.3 의 기준표를 본다. 조각을 고쳤으면 blender/kit_byeotgol.py 를 다시 돌린다)"
 
-echo "[커밋 전 검사 7/19] 세우기 검사" >&2
+echo "[커밋 전 검사 7/20] 세우기 검사" >&2
 (cd harness && node mapbuild.mjs) >&2 || fail "세우기 검사가 실패했다 (세운 맵이 평면도와 다르다. 평면도를 고쳤으면 blender/build_byeotgol.py 를 다시 돌린다)"
 
-echo "[커밋 전 검사 8/19] 충돌 검사" >&2
+echo "[커밋 전 검사 8/20] 충돌 검사" >&2
 (cd harness && node mapsolid.mjs) >&2 || fail "충돌 검사가 실패했다 (맵 그림과 게임의 충돌이 어긋난다. docs/맵.md 3.12)"
 
-echo "[커밋 전 검사 9/19] 같은 입력 같은 상태" >&2
+echo "[커밋 전 검사 9/20] 같은 입력 같은 상태" >&2
 (cd harness && node simsync.mjs) >&2 || fail "같은 입력 같은 상태 검사가 실패했다 (위 표의 × 줄. 어긋난 틱이면 처음 어긋난 틱과 다른 칸을 본다. docs/하네스.md 49.1)"
 
-echo "[커밋 전 검사 10/19] 가짜 플레이어 짧은 판" >&2
+echo "[커밋 전 검사 10/20] 가짜 플레이어 짧은 판" >&2
 (cd harness && node netbots.mjs) >&2 || fail "가짜 플레이어 검사가 실패했다 (위 표의 × 줄과 harness-output/netbots-*/서버기록.jsonl. docs/하네스.md 49.2)"
 
-echo "[커밋 전 검사 11/19] 방 짧은 판" >&2
+echo "[커밋 전 검사 11/20] 방 짧은 판" >&2
 (cd harness && node rooms.mjs) >&2 || fail "방 검사가 실패했다 (위 표의 × 줄. docs/하네스.md 49.5)"
 
-echo "[커밋 전 검사 12/19] 채팅" >&2
+echo "[커밋 전 검사 12/20] 채팅" >&2
 (cd harness && node chat.mjs) >&2 || fail "채팅 검사가 실패했다 (위 표의 × 줄. docs/하네스.md 49.6)"
 
-echo "[커밋 전 검사 13/19] 위치 동기화" >&2
+echo "[커밋 전 검사 13/20] 위치 동기화" >&2
 (cd harness && node sync.mjs) >&2 || fail "위치 동기화 검사가 실패했다 (위 표의 × 줄. docs/하네스.md 49.7)"
 
-echo "[커밋 전 검사 14/19] 폭탄전 규칙" >&2
+echo "[커밋 전 검사 14/20] 폭탄전 규칙" >&2
 (cd harness && node rounds.mjs) >&2 || fail "폭탄전 규칙 검사가 실패했다 (위 표의 × 줄. 기획서 4-1 의 규칙 표와 '됐다', docs/하네스.md 51.1)"
 
-echo "[커밋 전 검사 15/19] 폭탄 설치와 해체" >&2
+echo "[커밋 전 검사 15/20] 폭탄 설치와 해체" >&2
 (cd harness && node bombs.mjs) >&2 || fail "폭탄 설치와 해체 검사가 실패했다 (위 표의 × 줄. 기획서 4-2 의 '됐다', docs/하네스.md 51.2)"
 
-echo "[커밋 전 검사 16/19] 폭탄 줍기와 같은 팀 사격" >&2
+echo "[커밋 전 검사 16/20] 폭탄 줍기와 같은 팀 사격" >&2
 (cd harness && node bombteam.mjs) >&2 || fail "폭탄 줍기와 같은 팀 사격 검사가 실패했다 (위 표의 × 줄. 기획서 4-3 의 '됐다', docs/하네스.md 51.3)"
 
-echo "[커밋 전 검사 17/19] 라운드 흐름과 전반 후반" >&2
+echo "[커밋 전 검사 17/20] 라운드 흐름과 전반 후반" >&2
 (cd harness && node roundflow.mjs) >&2 || fail "라운드 흐름 검사가 실패했다 (위 표의 × 줄. 기획서 4-4 의 '됐다', docs/하네스.md 51.4)"
 
-echo "[커밋 전 검사 18/19] 죽은 뒤 구경" >&2
+echo "[커밋 전 검사 18/20] 죽은 뒤 구경" >&2
 (cd harness && node spectate.mjs) >&2 || fail "죽은 뒤 구경 검사가 실패했다 (위 표의 × 줄. 기획서 4-5 의 '됐다', docs/하네스.md 51.5)"
 
-echo "[커밋 전 검사 19/19] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
+echo "[커밋 전 검사 19/20] 무기 고르기와 기관단총" >&2
+(cd harness && node loadout.mjs) >&2 || fail "무기 고르기 검사가 실패했다 (위 표의 × 줄. 기획서 4-6 의 '됐다', docs/하네스.md 51.6)"
+
+echo "[커밋 전 검사 20/20] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
 (cd harness && node verify.mjs --quick) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
 
 echo "커밋 전 검사 통과" >&2

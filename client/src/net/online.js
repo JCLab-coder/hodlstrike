@@ -222,6 +222,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       return [...s.others.values()];
     },
     stats: () => st.pred?.stats ?? null,
+    // 무기 고르기 (기획서 4-6): 서버가 준비일 때만 받는다
+    pick: (weapon) => st.conn?.send({ t: "pick", weapon }),
     get me() {
       return st.me;
     },

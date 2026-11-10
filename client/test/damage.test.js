@@ -229,8 +229,8 @@ function fireAt(weaponId, part, gear, distance) {
   const aimAt = aimPoint(t, part, part === "arms" ? 1 : 0, [ex, ey, ez]);
   const look = { yaw: Math.atan2(-(aimAt[0] - ex), aimAt[1] - ey), pitch: Math.atan2(aimAt[2] - ez, Math.hypot(aimAt[0] - ex, aimAt[1] - ey)) };
   const slot = WEAPONS[weaponId].slot;
-  stepGame(g, { ...look, slot });
-  if (g.weapon.id !== weaponId) stepGame(g, { ...look, slot }); // 주무기 칸의 둘째 (저격총)
+  // 그 무기가 될 때까지 같은 칸을 누른다 (주무기 칸은 참매, 수리, 제비 셋, 기획서 4-6)
+  for (let k = 0; k < 4 && g.weapon.id !== weaponId; k++) stepGame(g, { ...look, slot });
   while (g.tick < g.weapon.drawEndTick) stepGame(g, look);
   if (WEAPONS[weaponId].scope) stepGame(g, { ...look, aim: true });
   stepGame(g, look);

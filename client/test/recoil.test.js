@@ -187,8 +187,8 @@ function fireGun(id, shots, inputFor = () => ({})) {
   const g = setup(6.5, 10.05);
   const def = WEAPONS[id];
   const base = { yaw: Math.PI, pitch: 0 };
-  stepGame(g, { ...base, slot: def.slot });
-  if (g.weapon.id !== id) stepGame(g, { ...base, slot: def.slot });
+  // 그 무기가 될 때까지 같은 칸을 누른다 (주무기 칸은 참매, 수리, 제비 셋, 기획서 4-6)
+  for (let k = 0; k < 4 && g.weapon.id !== id; k++) stepGame(g, { ...base, slot: def.slot });
   while (g.tick < g.weapon.drawEndTick) stepGame(g, base);
   const kicks = [];
   const waits = [];
@@ -209,7 +209,7 @@ function fireGun(id, shots, inputFor = () => ({})) {
 const GUNS = Object.entries(WEAPONS).filter(([, d]) => d.kind === "gun").map(([id]) => id);
 
 test("총마다: 쏜 발마다 튄 양이 수치표 패턴의 그 칸과 같고, 놓은 틱마다 recoverPerTick 만큼 돌아온다", () => {
-  assert.deepEqual(GUNS.sort(), ["pistol", "rifle", "sniper"]);
+  assert.deepEqual(GUNS.sort(), ["pistol", "rifle", "smg", "sniper"]);
   for (const id of GUNS) {
     const { def, kicks, waits } = fireGun(id, Math.min(WEAPONS[id].magSize, 12));
     const pattern = def.recoil.pattern;

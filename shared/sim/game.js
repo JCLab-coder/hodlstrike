@@ -3,7 +3,7 @@
 // 좌표는 평면도와 같다: x 동쪽, y 북쪽, z 위. yaw 0 은 북쪽, pitch 는 위가 양수.
 
 import { GRENADE, HURT, PLAYER, SHOOTER, TARGET, VIEW, ticks } from "../config.js";
-import { DEFAULT_WEAPON, WEAPON_ORDER, weaponDef } from "../weapons.js";
+import { DEFAULT_WEAPON, PRIMARY_WEAPONS, WEAPON_ORDER, weaponDef } from "../weapons.js";
 import { buildColliders, floorMaterialAt, groundMaterialAt, rayBoxes } from "./collision.js";
 import { rawDamage } from "./damage.js";
 import { blastHits, blastOn, createGrenade, flashStrength, flashWhite, smokeState, stepGrenade } from "./grenade.js";
@@ -50,11 +50,16 @@ export function createGame(plan, seed = 1, spawnId = null, boxes = buildCollider
 
 // 폭탄전 방의 라운드 규칙을 판에 넣는다 (기획서 4-4). 서버가 자리를 새 판으로 시작할 때와 클라이언트가 welcome 을 받을 때 같은 값으로 부른다.
 // frozenUntil: 이 틱 전까지 멈춤, noRespawn: 다시 태어나지 않음, spectate: 쓰러진 채 시작 (판 중간에 들어와 구경),
-// noTargets: 연습 과녁(서 있는 과녁, 되쏘는 과녁)을 뺀다 (폭탄전 방, 기획서 4-5)
-export function setRoundRules(g, { frozenUntil = 0, noRespawn = false, spectate = false, noTargets = false } = {}) {
+// noTargets: 연습 과녁(서 있는 과녁, 되쏘는 과녁)을 뺀다 (폭탄전 방, 기획서 4-5),
+// primary: 고른 주무기 하나만 들고 그것을 든 채 시작한다 (칸 1 의 다른 주무기는 가진 것에서 뺀다, 기획서 4-6)
+export function setRoundRules(g, { frozenUntil = 0, noRespawn = false, spectate = false, noTargets = false, primary = null } = {}) {
   g.frozenUntil = frozenUntil;
   g.noRespawn = !!noRespawn;
   if (noTargets) g.targets = [];
+  if (primary && PRIMARY_WEAPONS.includes(primary)) {
+    for (const id of PRIMARY_WEAPONS) if (id !== primary) delete g.inventory[id];
+    g.weapon = g.inventory[primary];
+  }
   if (spectate) Object.assign(g.health, { dead: true, hp: 0, downTick: g.tick });
 }
 
@@ -100,7 +105,7 @@ export function stepGame(g, input) {
     events.push({ type: "targetUp", targetId: id });
   }
 
-  const next = h.dead ? g.weapon.id : chooseWeapon(g.weapon.id, input);
+  const next = h.dead ? g.weapon.id : chooseWeapon(g.weapon.id, input, g.inventory);
   if (next !== g.weapon.id) {
     holsterWeapon(g.weapon);
     g.weapon = g.inventory[next];
@@ -265,20 +270,22 @@ export function burst(g, gr, tick, events) {
 // 숫자키와 휠로 고른 무기 id. 고르지 않았으면 지금 무기 그대로.
 // 숫자키: 그 칸의 첫 무기. 이미 그 칸의 무기를 들고 있으면 같은 칸의 다음 무기 (주무기 칸의 소총과 저격총).
 // 휠: 수치표 차례(WEAPON_ORDER)로 앞뒤.
-export function chooseWeapon(current, input) {
+// inventory: 가진 무기 (없으면 모두). 가지지 않은 무기로는 넘어가지 않는다 (폭탄전 방의 주무기 하나, 기획서 4-6)
+export function chooseWeapon(current, input, inventory = null) {
+  const order = inventory ? WEAPON_ORDER.filter((id) => inventory[id]) : WEAPON_ORDER;
   if (input.cycleGrenade && weaponDef(current).kind === "grenade") {
-    const grenades = WEAPON_ORDER.filter((id) => weaponDef(id).kind === "grenade");
+    const grenades = order.filter((id) => weaponDef(id).kind === "grenade");
     return grenades[(grenades.indexOf(current) + 1) % grenades.length];
   }
   if (input.slot) {
-    const inSlot = WEAPON_ORDER.filter((id) => weaponDef(id).slot === input.slot);
+    const inSlot = order.filter((id) => weaponDef(id).slot === input.slot);
     if (inSlot.length === 0) return current;
     const at = inSlot.indexOf(current);
     return at < 0 ? inSlot[0] : inSlot[(at + 1) % inSlot.length];
   }
   if (input.wheel) {
-    const n = WEAPON_ORDER.length;
-    return WEAPON_ORDER[(WEAPON_ORDER.indexOf(current) + Math.sign(input.wheel) + n) % n];
+    const n = order.length;
+    return order[(order.indexOf(current) + Math.sign(input.wheel) + n) % n];
   }
   return current;
 }

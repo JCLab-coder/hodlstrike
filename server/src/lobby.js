@@ -7,7 +7,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
 import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
-import { addSeat, createRoom, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
+import { addSeat, createRoom, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
 const EMPTY_TICKS = ticks(ROOM_EMPTY_SECONDS);
@@ -70,6 +70,8 @@ export function receive(lobby, conn, text) {
     return "ok";
   }
   if (msg.t === "chat") return chat(lobby, conn, msg);
+  // 무기 고르기 (기획서 4-6): 폭탄전 방의 준비일 때만 받는다. 그 밖에는 읽지 않는다
+  if (msg.t === "pick") return pickPrimary(room, seat, msg.weapon) ? "ok" : "ignored";
   if (msg.t === "bye") {
     disconnect(lobby, conn, { drop: true });
     return "ok";

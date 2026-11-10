@@ -313,7 +313,7 @@ export const SHOTFX = {
   flash: {
     ticks: 2, // 총구 불꽃이 보이는 시간 (60Hz 두 장). 그동안 70% 크기로 줄고 옅어진다
     variants: 4, // assets/fx/muzzle_0~3.png 가운데 발마다 하나
-    size: { rifle: 0.42, pistol: 0.28, sniper: 0.5 }, // 1인칭 장면에서 한 변 (m)
+    size: { rifle: 0.42, pistol: 0.28, sniper: 0.5, smg: 0.34 }, // 1인칭 장면에서 한 변 (m)
     ahead: 0.3, // 불꽃 가운데를 총구에서 한 변의 이만큼 앞에 둔다
     sizeJitter: 0.15, // 발마다 크기를 ±15%
   },
@@ -329,10 +329,10 @@ export const SHOTFX = {
     restSpeed: 0.35,
     maxStep: 0.03,
     // 배출구: 총 좌표 (m, three.js: +x 오른쪽, +y 위, +z 뒤). 1인칭 묶음의 총 자리에서 세상으로 옮긴다
-    port: { rifle: [0.026, 0.088, -0.11], pistol: [0.014, 0.092, -0.045], sniper: [0.022, 0.104, 0.02] },
+    port: { rifle: [0.026, 0.088, -0.11], pistol: [0.014, 0.092, -0.045], sniper: [0.022, 0.104, 0.02], smg: [0.026, 0.088, -0.08] },
     // 나가는 방향 (총 좌표, 위로 튀며 오른쪽으로)과 빠르기 (m/s, 발마다 ±jitter)
     dir: [0.4, 1, 0.1],
-    speed: { rifle: 2.3, pistol: 1.9, sniper: 1.7 },
+    speed: { rifle: 2.3, pistol: 1.9, sniper: 1.7, smg: 2.1 },
     scale: 1.6, // 그리는 크기 배율. 실제 크기(소총 45mm)로는 2m 앞 바닥에서 10px 남짓이라 그 시절 게임처럼 키워 그린다
     speedJitter: 0.2,
     spin: 25, // 날아가며 도는 빠르기 (rad/s, 발마다 ±40%)

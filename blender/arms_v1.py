@@ -60,7 +60,7 @@ GLB_OUT = project_path("assets", "arms_v1.glb")
 BLEND_OUT = project_path("assets", "arms_v1.blend")
 TEX_OUT = project_path("assets", "textures", "arms_soldier_512.jpg")
 RENDER_DIR = project_path("harness-output", "arms_v1")
-WEAPON_IDS = ("rifle", "pistol", "sniper", "knife", "frag", "flash", "smoke")
+WEAPON_IDS = ("rifle", "pistol", "sniper", "smg", "knife", "frag", "flash", "smoke")
 
 SLEEVE_THICKNESS = 0.006  # 소매 천 두께 (m)
 ARM_STRETCH = {"upper_arm": 1.25, "forearm": 1.5}  # 팔 늘이기 배율
@@ -85,6 +85,8 @@ GRIPS = {
     "pistol": {"R": ((-1, 0, 0), RAKE), "L": ((1, 0, 0), RAKE)},
     # 저격총 손목도 권총 손잡이처럼 손가락이 앞아래(20도)로 감싼다
     "sniper": {"R": ((-1, 0, 0), (0.0, 0.34, 0.94)), "L": SUPPORT_L},
+    # 기관단총 '제비' (4-6): 소총과 같은 손잡이와 앞 덮개 받침
+    "smg": {"R": ((-1, 0, 0), RAKE), "L": SUPPORT_L},
     "knife": {"R": ((-1, 0, 0), (0, 1, 0))},
     "frag": {"R": ((-1, 0, 0), (0, 0, 1))},
     "flash": {"R": ((-1, 0, 0), (0, 0, 1))},
@@ -109,6 +111,7 @@ ARMS_FROM_HANDS = {
     },
 }
 ARMS_FROM_HANDS["sniper"] = ARMS_FROM_HANDS["rifle"]
+ARMS_FROM_HANDS["smg"] = ARMS_FROM_HANDS["rifle"]
 # 팔꿈치가 향하는 쪽 (눈 좌표, ARMS_FROM_HANDS 에 없는 무기)
 POLE = {"R": Vector((0.35, -0.15, -0.92)), "L": Vector((-0.45, 0.0, -0.89))}
 # 한 손 무기일 때 쉬는 손: 어깨에서 이만큼 (화면 아래 밖)
@@ -858,6 +861,9 @@ MODE_FRAMES = {
                     "bolt": ("bolt", (-0.03, 0.0, 0.03), (0, 0, -1), (0, -1, 0))}},
     "sniper": {"L": {"mag": ("magazine", (-0.019, 0.0, -0.025), (1, 0, 0), (0, 0, 1))},
                "R": {"bolt": ("bolt", (0.085, -0.004, -0.026), (-1, 0, 0), (0, 0, 1))}},
+    # 기관단총: 소총과 같은 자리 규칙 (탄창은 곧고 길어 손바닥이 탄창 위끝에서 9cm 아래)
+    "smg": {"L": {"mag": ("magazine", (-0.016, 0.0, -0.09), (1, 0, 0), (0, 0, 1)),
+                  "bolt": ("bolt", (-0.03, 0.0, 0.03), (0, 0, -1), (0, -1, 0))}},
     "pistol": {"L": {"mag": ("magazine", (-0.017, -0.015, -0.05), (1, 0, 0), (0, 0, 1)),
                      "bolt": ("bolt", (0.0, -0.08, 0.03), (0, 0, -1), (0, -1, 0))}},
 }
@@ -1110,8 +1116,8 @@ def render_views(cam, weapon_id, root):
     c = bpy.data.objects[f"grip_r_{weapon_id}"].matrix_world.translation
     cam.data.type = "ORTHO"
     cam.data.sensor_fit = "AUTO"
-    cam.data.ortho_scale = 0.6 if weapon_id in ("rifle", "sniper") else 0.3
-    cam.location = c + Vector((1.0, 0.1 if weapon_id in ("rifle", "sniper") else 0.0, 0.0))
+    cam.data.ortho_scale = 0.6 if weapon_id in ("rifle", "sniper", "smg") else 0.3
+    cam.location = c + Vector((1.0, 0.1 if weapon_id in ("rifle", "sniper", "smg") else 0.0, 0.0))
     cam.rotation_euler = Euler((math.radians(90), 0, math.radians(90)))
     scene.render.resolution_x, scene.render.resolution_y = 800, 600
     scene.render.filepath = os.path.join(RENDER_DIR, f"{weapon_id}_side.png")

@@ -479,7 +479,7 @@ async function run(plainPage) {
     const seq = [
       ["휠 아래", { wheel: 1 }, "knife"],
       ["휠 위", { wheel: -1 }, "pistol"],
-      ["휠 위", { wheel: -1 }, "sniper"],
+      ["휠 위", { wheel: -1 }, "smg"], // 휠 차례는 참매, 수리, 제비, 물총새 (기획서 4-6 에서 제비를 더함)
       ["숫자키 1", { slot: 1 }, "rifle"],
       ["숫자키 1 다시", { slot: 1 }, "sniper"],
       ["숫자키 3", { slot: 3 }, "knife"],

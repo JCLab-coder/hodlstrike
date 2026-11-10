@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { VIEW } from "../src/config.js";
 import { WEAPONS } from "../src/weapons.js";
 import { aimAngles, createGame, stepGame } from "../../shared/sim/game.js";
-import { createViewKick, noteViewKick, viewKickOffset } from "../src/view/viewkick.js";
+import { createViewKick, kickSpan, noteViewKick, viewKickOffset } from "../src/view/viewkick.js";
 
 const plan = JSON.parse(readFileSync(new URL("../../maps/map_block.json", import.meta.url), "utf8"));
 
@@ -38,11 +38,15 @@ function run(n, inputs, { slot = null, sub = 4 } = {}) {
   return { g, s, frames, shots };
 }
 
-test("나누는 틱 수는 반동이 있는 무기의 가장 짧은 연사 간격 이하다", () => {
-  const withRecoil = Object.values(WEAPONS).filter((d) => d.recoil?.pattern?.length);
+test("나누는 틱 수는 반동이 있는 무기마다 그 무기의 연사 간격 이하이고 2 이상이다 (기획서 4-6 에서 무기마다로)", () => {
+  const withRecoil = Object.entries(WEAPONS).filter(([, d]) => d.recoil?.pattern?.length);
   assert.ok(withRecoil.length >= 3);
-  const shortest = Math.min(...withRecoil.map((d) => d.fireIntervalTicks));
-  assert.ok(VIEW.kickTicks >= 2 && VIEW.kickTicks <= shortest, `kickTicks ${VIEW.kickTicks}, 가장 짧은 연사 간격 ${shortest}`);
+  for (const [id, d] of withRecoil) {
+    const span = kickSpan(d.fireIntervalTicks);
+    assert.ok(span >= 2 && span <= d.fireIntervalTicks && span <= VIEW.kickTicks, `${id}: 나누는 틱 ${span}, 연사 간격 ${d.fireIntervalTicks}`);
+  }
+  // 다른 총은 1단계 그대로 6틱
+  assert.equal(kickSpan(WEAPONS.rifle.fireIntervalTicks), VIEW.kickTicks);
 });
 
 test("쏜 탄은 늘 쏘기 직전 장의 조준점 그대로 나간다 (소총 연사, 권총, 저격총)", () => {

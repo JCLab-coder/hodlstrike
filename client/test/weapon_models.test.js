@@ -11,6 +11,7 @@ import { WEAPONS } from "../src/weapons.js";
 const MODELS = {
   rifle: ["rifle_v1.glb", "rifle_v1"],
   sniper: ["sniper_v1.glb", "sniper_v1"],
+  smg: ["smg_v1.glb", "smg_v1"], // 기관단총 제비 (기획서 4-6, blender/weapons_v1.py 의 build_smg)
   pistol: ["pistol_v1.glb", "pistol_v1"],
   knife: ["knife_v1.glb", "knife_v1"],
   frag: ["frag_v1.glb", "frag_v1"],

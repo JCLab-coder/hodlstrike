@@ -5,6 +5,7 @@
 // 브라우저는 사용자가 누르기 전에는 소리를 막으므로, 처음 클릭할 때 unlock() 을 부른다.
 // 목표와 까닭은 docs/기획서.md '2-1 더함. 총과 손의 소리', 재는 검사는 harness/soundtap.mjs, harness/soundscene.mjs.
 
+import { resolveSound } from "./soundalias.js";
 import { FAR, SLAP, SOUND_SPEED, farMix, slapTaps } from "./view/acoustics.js";
 
 let ctx = null;
@@ -281,7 +282,12 @@ function pickVariant(name, n) {
 
 // 파일 소리 하나를 튼다. 변주가 여럿이면 자루에서 꺼내 고르고, 빠르기(높이)를 rate 만큼 흔든다.
 // opts: at(난 자리), wet(공간 꼬리로 보내는 몫), bypass(먹먹함을 거치지 않음), speed(빠르기 가운데, 기본 1), after(늦출 초)
-function play(name, gain, rate = 0, opts = {}) {
+function play(raw, gain, rate = 0, opts = {}) {
+  // 녹음이 따로 없는 무기는 다른 무기의 녹음을 빠르기와 크기를 바꿔 낸다 (soundalias.js, 기획서 4-6)
+  const alias = resolveSound(raw);
+  const name = alias.name;
+  if (alias.speed !== 1) opts = { ...opts, speed: (opts.speed ?? 1) * alias.speed };
+  gain *= alias.gain;
   const set = clips[name];
   if (!ctx || !set) return false;
   const k = pickVariant(name, set.length);
@@ -377,7 +383,7 @@ function ringing(freq, gain, seconds) {
 }
 
 // 탄피 소리의 빠르기 (같은 녹음을 권총은 높게, 저격총은 낮게)
-const SHELL_SPEED = { pistol: 1.25, rifle: 1, sniper: 0.82 };
+const SHELL_SPEED = { pistol: 1.25, rifle: 1, sniper: 0.82, smg: 1.2 };
 // 쓰러지는 몸이 바닥에 닿기까지 (config.js 의 SOLDIER fallTicks 0.35초 가운데쯤)
 const FALL_AFTER = 0.3;
 

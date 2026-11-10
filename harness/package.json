@@ -87,7 +87,9 @@
     "roundflow": "node roundflow.mjs",
     "resultlive": "node resultlive.mjs",
     "spectate": "node spectate.mjs",
-    "spectatelive": "node spectatelive.mjs"
+    "spectatelive": "node spectatelive.mjs",
+    "loadout": "node loadout.mjs",
+    "picklive": "node picklive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -18,7 +18,7 @@ import { blastOn, flashStrength } from "../../shared/sim/grenade.js";
 import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
 import * as dm from "../../shared/sim/dmath.js";
-import { weaponDef } from "../../shared/weapons.js";
+import { DEFAULT_WEAPON, PRIMARY_WEAPONS, weaponDef } from "../../shared/weapons.js";
 import { createMatch, roundMessage, stepMatch } from "../../shared/sim/round.js";
 import { stepBomb } from "../../shared/sim/bomb.js";
 import { BOMB, ruleTicks } from "../../shared/rules.js";
@@ -64,7 +64,7 @@ function pickSpawn(room, team, seatId, want) {
 // tick: 판을 시작할 게임 틱 (클라이언트 화면의 틱을 되돌리지 않게. 팀을 바꾸면 지금 판의 틱을 잇는다)
 // wantSpawn 이 없으면 들어올 때 받은 시험 자리(harness/testseat.mjs 가 켜졌을 때만 있다)를 지킨다 (팀을 바꿔도)
 // rules: 폭탄전 방의 라운드 규칙 (setRoundRules, welcome 에 실어 클라이언트도 같은 값으로 판을 연다. 기획서 4-4)
-function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tick ?? 0, rules = joinRules(room, tick)) {
+function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tick ?? 0, rules = withPrimary(seat, joinRules(room, tick))) {
   seat.spawn = pickSpawn(room, seat.team, seat.id, wantSpawn);
   seat.game = createGame(room.plan, seat.seed, seat.spawn, room.boxes);
   seat.game.tick = tick;
@@ -93,6 +93,21 @@ function joinRules(room, tick) {
   return { noRespawn: true, spectate: true, noTargets: true };
 }
 
+// 그 자리의 라운드 규칙에 고른 주무기를 더한다 (기획서 4-6. 고르지 않았으면 참매)
+const withPrimary = (seat, rules) => (rules.noRespawn ? { ...rules, primary: seat.primary ?? DEFAULT_WEAPON } : rules);
+
+// 무기 고르기 (기획서 4-6): 폭탄전 방의 준비일 때만. 그 자리를 그 주무기로 새 판에서 다시 시작하고(준비 동안은 멈춰 있어 자리가 그대로다)
+// 시선은 그대로 두라는 welcome 을 보낸다. 받았으면 true
+export function pickPrimary(room, seat, weapon) {
+  const m = room.match;
+  if (!m || m.phase !== "prep" || !PRIMARY_WEAPONS.includes(weapon)) return false;
+  seat.primary = weapon;
+  const tick = seat.game.tick;
+  startGame(room, seat, seat.testSpawn, tick, withPrimary(seat, joinRules(room, tick)));
+  seat.conn?.send(welcome(room, seat, false, { keepView: true }));
+  return true;
+}
+
 // 준비가 열린 틱: 모든 자리를 그 라운드에 맡은 쪽의 시작 자리에서 새 판으로, 준비 동안 멈춤. 붙어 있는 사람에게 새 welcome,
 // 끊겨 비워 둔 자리는 돌아올 때 새 welcome (restarted). 판이 새로 열렸으면 쓰러뜨린 수와 쓰러진 수를 새로 센다
 function startRound(room) {
@@ -100,7 +115,7 @@ function startRound(room) {
   if (m.newMatch) (room.stats = new Map()), (m.newMatch = false);
   for (const seat of room.seats.values()) {
     const tick = seat.game.tick;
-    startGame(room, seat, seat.testSpawn, tick, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true, noTargets: true });
+    startGame(room, seat, seat.testSpawn, tick, withPrimary(seat, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true, noTargets: true }));
     if (seat.conn) seat.conn.send(welcome(room, seat, false));
     else seat.restarted = true;
   }
@@ -143,10 +158,11 @@ export function pushInput(seat, seq, input) {
   if (seat.queue.length > MAX_QUEUE) seat.queue.shift();
 }
 
-export function welcome(room, seat, resumed) {
+// extra: 더 실을 것 (무기 고르기의 keepView)
+export function welcome(room, seat, resumed, extra = {}) {
   const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest, ...seat.rules };
   if (room.match) w.round = roundMessage(room.match, room.tick, seat.team);
-  return w;
+  return { ...w, ...extra };
 }
 
 // 폭탄전 판 한 틱 (기획서 4-1): 이 틱을 모두 돌고 판정까지 마친 뒤의 산 사람으로. rt 는 이 틱을 돌고 난 방 시각
