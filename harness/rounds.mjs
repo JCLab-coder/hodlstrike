@@ -3,8 +3,9 @@
 //
 //  - 규칙 표 (rules): 기획서 4-1 의 표를 읽어 shared/rules.js 와 견주고, 판정 코드와 서버에 규칙 숫자를 따로 적은 곳을 찾는다.
 //  - 가상 시계 (virtual): 서버 로비(server/src/lobby.js)를 이 Node 안에서 부르고 틱을 이 스크립트가 넘긴다 (simsync 와 같은 길).
-//    가짜 플레이어 둘이 전선 모양(JSON 글자) 그대로 입력을 넣는다. 쓰러뜨리기는 진짜 쏘기로 (참매, 4m 앞 등). 설치와 해체는 4-1 에서는
-//    하네스만 켜는 시험 길(testbomb.mjs)로. 같은 틱의 동시 전멸과 같은 틱 해체와 폭발은 판정 코드(shared/sim/round.js)를 바로 부른다.
+//    가짜 플레이어 둘이 전선 모양(JSON 글자) 그대로 입력을 넣는다. 쓰러뜨리기는 진짜 쏘기로 (참매, 4m 앞 등). 설치와 해체는 지점 안에
+//    서서 E 를 누르고 있어 한다 (4-2. 4-1 에서는 하네스만 켜는 시험 길 testbomb.mjs 였고 4-2 에서 지웠다). 둘은 시험 자리 길로 장터 안에 선다.
+//    같은 틱의 동시 전멸과 같은 틱 해체와 폭발은 판정 코드(shared/sim/round.js)를 바로 부른다.
 //  - 실제 서버 (live): server/src/main.js 를 실제 프로세스로 띄우고 Node 웹소켓으로 붙어 실제 시계로 '해체' 대본 하나.
 // 금은 기획서 4-1 의 '됐다' 에 먼저 적었다. 끝나야 할 틱의 정답은 코드가 아니라 기획서의 규칙 표에서 셈한다.
 // 판정 코드나 서버가 없어 잴 수 없는 줄은 '못 잼' 으로 떨어뜨린다 (통과로 치지 않는다).
@@ -21,7 +22,7 @@ import { pathToFileURL } from "node:url";
 import { exitWith, makeOutDir, onShutdown, ROOT, table, TEST_SEAT } from "./lib.mjs";
 // 같은 프로세스 안의 로비도 시험 자리와 폭탄 시험 길을 받게
 import "./testseat.mjs";
-import "./testbomb.mjs";
+import { atSpawn, plantSpot } from "./bomblib.mjs";
 
 const ARGS = process.argv.slice(2);
 const arg = (name, dflt) => (ARGS.includes(name) ? ARGS[ARGS.indexOf(name) + 1] : dflt);
@@ -29,7 +30,6 @@ const PART = arg("--part", "all");
 const SRC = resolve(arg("--root", ROOT)); // 잴 작업 사본 (shared, server, maps)
 const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SRC);
 const PLAN = JSON.parse(readFileSync(join(SRC, "maps", "byeotgol.json"), "utf8"));
-const BOMB_FLAG = Symbol.for("hodlstrike.harness.testBomb");
 
 // ------------------------------------------------------------ 금 (기획서 4-1)
 
@@ -48,7 +48,7 @@ const CASES = [
   { id: "timeUp", name: "시간 종료", side: "defend" },
   { id: "attackersDown", name: "설치 전 공격팀 전멸", side: "defend" },
 ];
-const RULE_KEYS = ["plantSeconds", "defuseSeconds", "bombSeconds", "roundSeconds", "prepSeconds", "endSeconds", "winRounds", "halfRounds"];
+// 기획서 표의 열쇠 모두 (4-1 의 여덟에 4-2 에서 폭발 피해, 반지름, 해체 거리, 시선을 더했다)
 
 const rows = [];
 const row = (name, value, gold, ok) => rows.push({ name, value: String(value), gold: String(gold), ok });
@@ -70,6 +70,7 @@ function docRules() {
   return out;
 }
 const DOC = docRules();
+const RULE_KEYS = Object.keys(DOC);
 const T = (key) => Math.round(DOC[key] * TICK_RATE); // 기획서 표의 초를 틱으로
 
 // ------------------------------------------------------------ 모듈 (잴 작업 사본에서)
@@ -87,19 +88,21 @@ const L = {
   lobby: await load("server/src/lobby.js"),
   protocol: await load("shared/net/protocol.js"),
   rules: await load("shared/rules.js"),
+  collision: await load("shared/sim/collision.js"),
   round: await load("shared/sim/round.js"),
 };
 
 // ------------------------------------------------------------ 규칙 표
 
 function partRules() {
-  const name = "규칙 숫자 여덟이 기획서 표와 shared/rules.js 에서 같다";
+  const name = "규칙 숫자가 기획서 표와 shared/rules.js 에서 같다";
   const missing = RULE_KEYS.filter((k) => !Number.isFinite(DOC[k]));
   if (missing.length) return cantMeasure(name, "다른 것 0", `기획서 표에 없는 열쇠 ${missing.join(", ")}`);
   if (!L.rules.mod) return cantMeasure(name, "다른 것 0", L.rules.why);
   const table = L.rules.mod.BOMB ?? {};
-  const diff = RULE_KEYS.filter((k) => table[k] !== DOC[k]).map((k) => `${k} 표 ${DOC[k]} 코드 ${table[k]}`);
-  row(name, diff.length ? `다름 ${diff.length}: ${diff.join(", ")}` : "다른 것 0 (8 열쇠)", "다른 것 0", diff.length === 0);
+  const keys = [...new Set([...RULE_KEYS, ...Object.keys(table)])];
+  const diff = keys.filter((k) => table[k] !== DOC[k]).map((k) => `${k} 표 ${DOC[k]} 코드 ${table[k]}`);
+  row(name, diff.length ? `다름 ${diff.length}: ${diff.join(", ")}` : `다른 것 0 (${keys.length} 열쇠)`, "다른 것 0", diff.length === 0);
 }
 
 function partRuleSpots() {
@@ -128,7 +131,12 @@ function partRuleSpots() {
 // ------------------------------------------------------------ 가상 시계의 가짜 플레이어
 
 const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false };
-const AIM = { yaw: Math.PI, pitch: -0.12 }; // 남쪽, 4m 앞 사람의 몸통 (수비 시작 자리 defend_1 에서 defend_2 를 본다)
+const AIM = { yaw: Math.PI, pitch: -0.12 }; // 남쪽, 4m 앞 사람의 몸통
+// 자리: 장터 안의 빈자리 P (남쪽 자리, 설치하는 곳), 그 4m 북쪽 (쏘는 사람이 남쪽 사람의 등을 본다), 1.1m 북쪽 (해체하는 사람). 모두 남쪽을 본다
+const SPOT = L.collision.mod ? plantSpot(PLAN, L.collision.mod.buildColliders(PLAN)) : [18, 49];
+const SOUTH = atSpawn(SPOT[0], SPOT[1], 180);
+const NORTH = atSpawn(SPOT[0], SPOT[1] + 4, 180);
+const NEAR = atSpawn(SPOT[0], SPOT[1] + 1.1, 180);
 
 // 한 판: 새 로비, 폭탄전 방. a, b: { team, spawn }. 둘 다 남쪽을 본다
 function createSession({ mode = "bomb", a, b }) {
@@ -137,7 +145,7 @@ function createSession({ mode = "bomb", a, b }) {
   const lobby = R.createLobby({ plan: PLAN, map: "byeotgol", seed: 4100 });
   const s = { lobby, t: 0, bots: [] };
   const bot = (name, hello) => {
-    const me = { name, welcome: null, rounds: [], hits: [], errors: [], snaps: 0, snapRounds: 0, seq: 0, fireEvery: 0, firing: false, conn: null };
+    const me = { name, welcome: null, rounds: [], hits: [], errors: [], snaps: 0, snapRounds: 0, seq: 0, seqRt: new Map(), fireEvery: 0, firing: false, use: false, conn: null };
     me.conn = R.connect(lobby, (msg) => {
       const m = JSON.parse(JSON.stringify(msg)); // 전선과 같게
       if (m.t === "welcome") {
@@ -147,6 +155,8 @@ function createSession({ mode = "bomb", a, b }) {
       else if (m.t === "snap") {
         me.snaps += 1;
         if (m.round) me.snapRounds += 1;
+        // applied 의 k 번째는 방 시각 rt - (길이 - 1) + k 에 쓴 입력
+        m.applied.forEach((seq, i) => seq != null && me.seqRt.set(seq, m.rt - (m.applied.length - 1) + i));
         for (const h of m.hits ?? []) me.hits.push(h);
       } else if (m.t === "error") me.errors.push(m);
     });
@@ -164,7 +174,7 @@ function createSession({ mode = "bomb", a, b }) {
   s.step = () => {
     for (const me of s.bots) {
       const fire = me.firing && me.fireEvery > 0 && s.t % me.fireEvery === 0;
-      me.send({ t: "input", seq: me.seq++, input: { ...NEUTRAL, ...AIM, fire } });
+      me.send({ t: "input", seq: me.seq++, input: { ...NEUTRAL, ...AIM, fire, use: !!me.use } });
     }
     R.stepLobby(lobby);
     s.t += 1;
@@ -178,6 +188,15 @@ function createSession({ mode = "bomb", a, b }) {
   };
   s.nextRt = () => s.t + 1; // 다음 stepLobby 가 도는 방 시각 (방은 로비와 같은 틱에 생겼다)
   s.match = () => s.room?.match ?? null;
+  // E 를 누르고 있어 설치한다 (설치된 방 시각을 돌려준다)
+  s.plant = (me) => {
+    me.use = true;
+    s.run(T("plantSeconds") + 60, () => me.last()?.planted != null);
+    me.use = false;
+    s.step();
+    if (me.last()?.planted == null) throw new Error("설치되지 않음");
+    return me.last().planted;
+  };
   s.waitPhase = (phase, max) => s.run(max, () => s.A.last()?.phase === phase);
   return s;
 }
@@ -186,20 +205,14 @@ const downs = (bot) => bot.hits.filter((h) => h[6] === 1); // snap 의 hits: [�
 
 // 대본 하나를 돌려 결과를 돌려준다
 function runCase(id) {
-  const A = { team: "wolf", spawn: "defend_1" }; // 청랑 = 첫 라운드 공격
-  const B = { team: "tiger", spawn: "defend_2" };
-  // 쏘는 사람이 뒤(defend_1)에 선다
-  const s = id === "attackersDown" || id === "afterPlantWipe" ? createSession({ a: { ...A, spawn: "defend_2" }, b: { ...B, spawn: "defend_1" } }) : createSession({ a: A, b: B });
+  // 청랑 = 첫 라운드 공격 (자리 번호가 가장 작아 폭탄 주인). 쏘는 사람이 북쪽에 선다
+  const spots = { defendersDown: [NORTH, SOUTH], defused: [SOUTH, NEAR] }[id] ?? [SOUTH, NORTH];
+  const s = createSession({ a: { team: "wolf", spawn: spots[0] }, b: { team: "tiger", spawn: spots[1] } });
   const out = { s, expectEnd: null, notes: [] };
   if (!s.room) throw new Error(`방을 열지 못함 (${s.A.errors.map((e) => e.code).join(", ") || "welcome 없음"})`);
   if (!s.waitPhase("fight", T("prepSeconds") + 120)) throw new Error("싸움으로 넘어가지 않았다 (round 소식 없음)");
   out.fightAt = s.A.last().since;
-  const plant = () => {
-    const rt = s.nextRt();
-    s.A.send({ t: "testbomb", act: "plant" });
-    s.step();
-    return rt;
-  };
+  const plant = () => s.plant(s.A);
   const kill = (shooter, victim) => {
     shooter.fireEvery = 20;
     shooter.firing = true;
@@ -219,9 +232,11 @@ function runCase(id) {
     s.run(60);
     out.plantAt = plant();
     s.run(120);
-    out.expectEnd = s.nextRt();
-    s.B.send({ t: "testbomb", act: "defuse" });
-    s.step();
+    // 해체: 누른 입력이 쓰인 방 시각 + defuseSeconds (snap 의 applied 로 셈한다)
+    s.B.use = true;
+    const q = s.B.seq;
+    s.run(T("defuseSeconds") + 60, () => s.A.last()?.phase === "end");
+    out.expectEnd = s.B.seqRt.get(q) + T("defuseSeconds");
   } else if (id === "timeUp") {
     out.expectEnd = out.fightAt + T("roundSeconds");
   } else if (id === "attackersDown") {
@@ -315,19 +330,23 @@ function partVirtual() {
     }
   }
 
-  // 준비와 끝에 일어난 일로 라운드가 갈린 일 0: 준비에 쏘아 쓰러뜨리고, 준비와 끝에 설치를 보낸다
+  // 준비와 끝에 일어난 일로 라운드가 갈린 일 0: 준비에 쏘아 쓰러뜨리고, 준비와 끝에 지점 안에서 E 를 누르고 있는다 (공격은 폭탄 주인)
   {
     const name = "준비와 끝의 쓰러짐, 설치, 해체로 갈린 일";
     try {
-      const s = createSession({ a: { team: "wolf", spawn: "defend_1" }, b: { team: "tiger", spawn: "defend_2" } });
+      const s = createSession({ a: { team: "wolf", spawn: NORTH }, b: { team: "tiger", spawn: SOUTH } });
       if (!s.room) throw new Error("방을 열지 못함");
-      s.A.send({ t: "testbomb", act: "plant" });
-      s.B.send({ t: "testbomb", act: "defuse" });
       s.A.fireEvery = 20;
       s.A.firing = true;
-      s.run(T("prepSeconds") - 10, () => downs(s.B).length > 0);
+      s.run(T("prepSeconds") / 2, () => downs(s.B).length > 0);
       s.A.firing = false;
       const prepKill = downs(s.B).length > 0;
+      // 남은 준비 동안 E (E 를 누르면 쏘지 못하므로 쏜 뒤에)
+      s.A.use = true;
+      s.B.use = true;
+      s.run(T("prepSeconds") - 20 - s.t);
+      s.A.use = false;
+      s.B.use = false;
       const bad = [];
       const m = s.A.last();
       if (!m) throw new Error("round 소식 없음");
@@ -335,12 +354,14 @@ function partVirtual() {
       // 끝: 시간 종료까지 보낸 뒤 끝 동안 설치, 해체, 쓰러뜨리기
       s.waitPhase("end", T("prepSeconds") + T("roundSeconds") + 600);
       const atEnd = JSON.stringify(s.A.last());
-      s.A.send({ t: "testbomb", act: "plant" });
-      s.step();
-      s.B.send({ t: "testbomb", act: "defuse" });
+      s.A.use = true;
+      s.B.use = true;
+      s.run(T("endSeconds") / 2);
+      s.A.use = false;
+      s.B.use = false;
       s.A.fireEvery = 20;
       s.A.firing = true;
-      s.run(T("endSeconds") - 5);
+      s.run(T("endSeconds") / 2 - 5);
       s.A.firing = false;
       const after = s.A.last();
       if (JSON.stringify(after) !== atEnd) bad.push("끝 동안 소식이 바뀜");
@@ -453,11 +474,9 @@ function edgesPure() {
 }
 
 function lies() {
-  const name = `거짓 메시지 ${GOLD.lies}개 뒤 바뀐 것 (시험 길을 끈 서버)`;
+  const name = `거짓 메시지 ${GOLD.lies}개 뒤 바뀐 것 (시험 길을 지운 서버)`;
   const gold = `${GOLD.liesChanged}, 그 판은 수비 timeUp`;
-  const was = globalThis[BOMB_FLAG];
   try {
-    globalThis[BOMB_FLAG] = false;
     const s = createSession({ a: { team: "wolf", spawn: "defend_1" }, b: { team: "tiger", spawn: "defend_2" } });
     if (!s.room) throw new Error("방을 열지 못함");
     if (!s.waitPhase("fight", T("prepSeconds") + 120)) throw new Error("싸움으로 넘어가지 않았다 (round 소식 없음)");
@@ -486,8 +505,6 @@ function lies() {
     row(name, `${changed} (설치 ${planted ? "있음" : "없음"}), 끝 ${end?.result?.winner} ${end?.result?.reason} ${end?.score?.wolf}:${end?.score?.tiger}`, gold, ok);
   } catch (e) {
     cantMeasure(name, gold, e.message);
-  } finally {
-    globalThis[BOMB_FLAG] = was;
   }
 }
 
@@ -499,7 +516,7 @@ async function partLive(virtual) {
   if (!L.protocol.mod) return cantMeasure(name, gold, L.protocol.why);
   const P = L.protocol.mod;
   const main = join(SRC, "server", "src", "main.js");
-  const proc = spawn(process.execPath, [...TEST_SEAT, "--import", pathToFileURL(join(ROOT, "harness", "testbomb.mjs")).href, main], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"] });
+  const proc = spawn(process.execPath, [...TEST_SEAT, main], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "pipe"] });
   const kill = () => proc.exitCode == null && proc.kill("SIGTERM");
   onShutdown(kill);
   let stderr = "";
@@ -539,26 +556,27 @@ async function partLive(virtual) {
         await new Promise((r) => setTimeout(r, 10));
       }
     };
-    const A = bot("가", { create: true, mode: "bomb", team: "wolf", spawn: "defend_1" });
+    const A = bot("가", { create: true, mode: "bomb", team: "wolf", spawn: SOUTH });
     await until(() => A.welcome || A.error, 5000, "welcome");
     if (!A.welcome) throw new Error(`방을 열지 못함 (${A.error?.code})`);
-    const B = bot("나", { room: A.welcome.room, team: "tiger", spawn: "defend_2" });
+    const B = bot("나", { room: A.welcome.room, team: "tiger", spawn: NEAR });
     await until(() => B.welcome || B.error, 5000, "두 번째 welcome");
     // 입력은 실제 시계로 1초에 60개
     const pump = setInterval(() => {
-      for (const me of [A, B]) me.send({ t: "input", seq: me.seq++, input: { ...NEUTRAL, ...AIM } });
+      for (const me of [A, B]) me.send({ t: "input", seq: me.seq++, input: { ...NEUTRAL, ...AIM, use: !!me.use } });
     }, 1000 / 60);
     onShutdown(() => clearInterval(pump));
     try {
       const prepSince = (A.rounds.find((r) => r.phase === "prep") ?? A.last())?.since;
       await until(() => A.last()?.phase === "fight", (DOC.prepSeconds + 4) * 1000, "싸움");
       const fightSince = A.last().since;
-      A.send({ t: "testbomb", act: "plant" });
-      await until(() => A.last()?.planted != null, 3000, "설치");
+      A.use = true; // 장터 안에서 E 를 누르고 있다
+      await until(() => A.last()?.planted != null, (DOC.plantSeconds + 3) * 1000, "설치");
       const plantedRt = A.last().planted;
       await until(() => A.rt >= plantedRt + 120, 5000, "설치 뒤 2초");
-      B.send({ t: "testbomb", act: "defuse" });
-      await until(() => A.last()?.phase === "end", 5000, "끝");
+      A.use = false;
+      B.use = true; // 폭탄 1.1m 북쪽에서 남쪽(폭탄)을 보며 E
+      await until(() => A.last()?.phase === "end", (DOC.defuseSeconds + 3) * 1000, "끝");
       const end = A.last();
       await until(() => A.last()?.phase === "prep" && A.last()?.round === 2, (DOC.endSeconds + 4) * 1000, "다음 라운드 준비");
       const next = A.last();

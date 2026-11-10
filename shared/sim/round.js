@@ -25,15 +25,22 @@ export function createMatch(tick, [attack, defend]) {
     defend,
     score: { [attack]: 0, [defend]: 0 },
     plantTick: null, // 폭탄이 설치된 방 시각
+    bomb: freshBomb(), // 폭탄 주인, 설치된 자리, 설치하는 중, 해체하는 중 (sim/bomb.js, 기획서 4-2)
     result: null, // { winner: 팀, side: "attack" | "defend", reason, tick }
     changed: true, // 방이 소식을 보낼 차례인가 (보낸 뒤 방이 내린다)
   };
 }
 
-// 설치: 싸움 중이고 아직 갈리지 않았고 설치되지 않았을 때만. 설치하면 라운드 시계는 멈추고 폭탄 시계가 간다
-export function plantBomb(m, tick) {
+// 라운드마다 새 폭탄 상태. blocked: 끊긴 뒤 아직 E 를 떼지 않은 자리 (다시 누르기 전에는 세지 않는다)
+function freshBomb() {
+  return { carrier: null, planter: null, at: null, planting: null, defusing: null, blocked: {} };
+}
+
+// 설치: 싸움 중이고 아직 갈리지 않았고 설치되지 않았을 때만. 설치하면 라운드 시계는 멈추고 폭탄 시계가 간다. at: 폭탄 자리 [x, y, z]
+export function plantBomb(m, tick, at = null) {
   if (m.phase !== "fight" || m.result || m.plantTick !== null) return false;
   m.plantTick = tick;
+  m.bomb.at = at;
   m.changed = true;
   return true;
 }
@@ -75,6 +82,7 @@ export function stepMatch(m, tick, alive) {
       m.phase = "prep";
       m.since = tick;
       m.plantTick = null;
+      m.bomb = freshBomb();
       m.result = null;
       m.changed = true;
     }
@@ -94,5 +102,7 @@ export function stepMatch(m, tick, alive) {
 
 // 방 사람에게 보내는 소식 (규약 판 7). 남은 시간은 받는 쪽이 방 시각과 규칙 표로 셈한다
 export function roundMessage(m, rt) {
-  return { t: "round", rt, round: m.round, phase: m.phase, since: m.since, attack: m.attack, score: { ...m.score }, planted: m.plantTick, result: m.result ? { winner: m.result.winner, side: m.result.side, reason: m.result.reason } : null };
+  const b = m.bomb;
+  const bomb = { carrier: b.carrier, at: b.at, planting: b.planting && { id: b.planting.id, since: b.planting.since }, defusing: b.defusing && { ...b.defusing } };
+  return { t: "round", rt, round: m.round, phase: m.phase, since: m.since, attack: m.attack, score: { ...m.score }, planted: m.plantTick, bomb, result: m.result ? { winner: m.result.winner, side: m.result.side, reason: m.result.reason } : null };
 }

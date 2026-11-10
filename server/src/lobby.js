@@ -41,8 +41,6 @@ export function disconnect(lobby, conn, { drop = false } = {}) {
 
 // 하네스의 시험 자리 길이 켜졌는가 (harness/testseat.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다)
 export const testSeats = () => globalThis[Symbol.for("hodlstrike.harness.testSeats")] === true;
-// 하네스의 폭탄 시험 길이 켜졌는가 (harness/testbomb.mjs, 같은 길. 기획서 4-1). 꺼져 있으면 testbomb 메시지를 읽지 않는다
-export const testBombs = () => globalThis[Symbol.for("hodlstrike.harness.testBomb")] === true;
 
 function dropSeat(lobby, room, seat) {
   removeSeat(room, seat);
@@ -72,10 +70,6 @@ export function receive(lobby, conn, text) {
     return "ok";
   }
   if (msg.t === "chat") return chat(lobby, conn, msg);
-  if (msg.t === "testbomb" && testBombs() && room.match && (msg.act === "plant" || msg.act === "defuse")) {
-    room.testBomb.push({ seat, act: msg.act });
-    return "ok";
-  }
   if (msg.t === "bye") {
     disconnect(lobby, conn, { drop: true });
     return "ok";

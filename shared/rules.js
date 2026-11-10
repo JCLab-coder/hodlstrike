@@ -13,6 +13,10 @@ export const BOMB = {
   endSeconds: 5, // 라운드가 갈린 뒤 다음 라운드의 준비까지
   winRounds: 8, // 먼저 이만큼 이긴 팀이 판을 이긴다 (4-4)
   halfRounds: 7, // 이만큼 뒤 공격과 수비를 바꾼다 (4-4)
+  bombDamage: 250, // 폭발 피해 (터진 자리, 방어구 전). 수류탄과 같은 셈 (sim/grenade.js 의 blastOn, 4-2)
+  bombRadius: 12, // 폭발 반지름 (m). 이 거리에서 0
+  defuseReach: 1.5, // 해체 거리: 몸 가운데에서 폭탄까지 수평 (m)
+  defuseLookDegrees: 45, // 해체 시선: 보는 쪽과 폭탄 쪽 사이 수평 각 (도)
 };
 
 // 초로 적은 규칙을 틱으로

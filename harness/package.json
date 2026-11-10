@@ -79,7 +79,9 @@
     "secretscan": "node secretscan.mjs",
     "screentext": "node screentext.mjs",
     "seoulplay": "node seoulplay.mjs",
-    "rounds": "node rounds.mjs"
+    "rounds": "node rounds.mjs",
+    "bombs": "node bombs.mjs",
+    "bomblive": "node bomblive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -18,6 +18,7 @@ import fragUrl from "../../assets/frag_v1.glb?url";
 import flashUrl from "../../assets/flash_v1.glb?url";
 import smokeUrl from "../../assets/smoke_v1.glb?url";
 import armsUrl from "../../assets/arms_v1.glb?url";
+import bombUrl from "../../assets/bomb_v1.glb?url";
 import soldierWolfUrl from "../../assets/soldier_wolf.glb?url";
 import soldierTigerUrl from "../../assets/soldier_tiger.glb?url";
 import shellRifleUrl from "../../assets/shell_rifle.glb?url";
@@ -46,6 +47,7 @@ import { clearLine, flashWhite } from "../../shared/sim/grenade.js";
 import { floorMaterialAt } from "../../shared/sim/collision.js";
 import { hitDirection } from "../../shared/sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
+import { createBombView } from "./view/bomb.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -240,6 +242,18 @@ const online = createOnline({
   onHurt(events) {
     for (const ev of events) handleEvent(ev, game.tick);
   },
+  // 폭탄전 방의 판 (기획서 4-2, view/bomb.js): 폭탄을 그리고 소리를 낸다
+  onRound(r) {
+    bombView.onRound(r);
+  },
+});
+// 폭탄 (기획서 4-2): 설치된 자리에 그리고, 설치 중, 똑딱임, 해체 중 소리. 터지면 천둥과 같은 폭발의 겉모습과 소리 (handleEvent 의 burst)
+const bombView = createBombView({
+  scene,
+  load: () => loader.loadAsync(bombUrl),
+  sounds,
+  positionOf: (id) => (id === online.me ? [player.x, player.y, player.z] : online.latestOf(id)),
+  onExplode: (at) => handleEvent({ type: "burst", weapon: "frag", at: [at[0], at[1], at[2] + 0.15] }, game.tick),
 });
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
 // 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
@@ -873,6 +887,7 @@ function placeView(alpha) {
   updateOthers(tickNow);
   updateFootShadows();
   grenadeViews.update(tickNow, game, blastFx, camera);
+  bombView.frame(online.roomNow(performance.now()), performance.now());
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);

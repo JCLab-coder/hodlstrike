@@ -33,6 +33,24 @@ export async function loadSounds() {
       (clips[name] ??= []).push(buf);
     }),
   );
+  // 폭탄 속 전자 장치의 삑 소리 (기획서 4-2): 녹음이 아니라 여기서 만든 짧은 순음이다 (직접 만든 것. tools/sounds.py 의 '순음은 쓰지
+  // 않는다' 는 손과 총의 녹음 소리에 대한 것이다). 똑딱임 하나와 숫자판 버튼 셋(높이가 다른 변주)
+  clips.bomb_beep = [toneBuffer(2300, 0.075)];
+  clips.bomb_key = [toneBuffer(1450, 0.05), toneBuffer(1650, 0.05), toneBuffer(1850, 0.05)];
+}
+
+// 짧은 순음 하나: 2ms 에 커져 seconds 동안 줄어든다. 끝 5ms 는 0 으로 (딸깍 없이)
+export const TONE = { attack: 0.002, release: 0.005, peak: 0.89 };
+function toneBuffer(freq, seconds, rate = 48000) {
+  const n = Math.round(seconds * rate);
+  const buf = new AudioBuffer({ length: n, sampleRate: rate, numberOfChannels: 1 });
+  const x = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    const t = i / rate;
+    const env = Math.min(1, t / TONE.attack) * Math.min(1, (seconds - t) / TONE.release) * Math.exp(-t / (seconds * 0.6));
+    x[i] = TONE.peak * env * Math.sin(2 * Math.PI * freq * t);
+  }
+  return buf;
 }
 
 // 하네스가 재는 소리 파일 정보 (harness/verify.mjs 의 '볕골 바닥 재질'): 이름마다 변주 수, 길이(초), 그리고
@@ -491,6 +509,19 @@ export const sounds = {
   dry(weaponId) {
     if (!ctx) return;
     play(`dry_${weaponId}`, HAND_GAIN);
+  },
+  // 폭탄 (기획서 4-2, view/bomb.js): 똑딱임과 숫자판 버튼은 그 자리의 짧은 삑, 해체 중은 빈 방아쇠 녹음을 낮춰 딸깍. at: 그 자리
+  bombBeep(at) {
+    if (!ctx) return;
+    play("bomb_beep", 0.32, 0, { at });
+  },
+  bombKey(at) {
+    if (!ctx) return;
+    play("bomb_key", 0.16, 0, { at });
+  },
+  bombDefuse(at) {
+    if (!ctx) return;
+    play("dry_pistol", HAND_GAIN * 1.6, 0.05, { at, speed: 1.3 });
   },
   // 손 동작 소리: 손 동작이 그 진행도에 닿는 틱에 낸다 (view/viewmodel.js, 진행도는 blender/arms_actions.py)
   magOut(weaponId) {

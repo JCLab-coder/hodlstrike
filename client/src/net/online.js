@@ -26,7 +26,8 @@ const NICK_KEY = "hodlstrike.nick";
 // onWelcome(msg): 서버가 자리를 주었다 (처음, 팀을 바꿈. 다시 붙어 돌아온 것은 resumed). onStep(재질, 자리): 다른 사람의 발소리.
 // input: 게임의 입력 상태 (채팅을 치는 동안 게임 키를 막는다, net/chat.js)
 // onHit(맞힘, 그리는 방 시각): 서버가 정한 맞힘 (protocol.js 의 hits 한 줄), onHurt(일 목록): 내가 맞아 일어난 일 (playerHit, playerDown)
-export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt }) {
+// onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
+export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
@@ -35,6 +36,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   // 주소의 ?spawn= 은 그대로 싣지만 서버는 하네스가 띄울 때만 받는다 (harness/testseat.mjs, 시작 자리는 서버가 정한다).
   // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
   const testSeat = q.get("spawn") ? { spawn: q.get("spawn") } : {};
+  // 폭탄전 방: 방을 만들 때 주소의 ?mode=bomb 이면 (첫 화면의 고르기는 기획서 4-8. 그때까지는 주소로)
+  const mode = q.get("mode") === "bomb" ? { mode: "bomb" } : {};
   let hurtCount = 0;
   let simShown = 0;
   let hitCount = 0;
@@ -101,6 +104,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
         st.pred = createPredictor({ plan, welcome: msg, game, smooth: import.meta.env.VITE_HARNESS_NO_SMOOTH !== "1" });
       }
       onWelcome(msg);
+      if (msg.round) onRound?.(msg.round);
       // 서버가 정한 시작 자리와 팀 (사람에게는 보이지 않는다. 배포 빌드를 쓰는 하네스가 화면만으로 자리를 알 수 있게, harness/lobby.mjs)
       document.body.dataset.spawn = msg.spawn;
       document.body.dataset.team = msg.team;
@@ -121,6 +125,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
           return li;
         }),
       );
+    } else if (msg.t === "round") {
+      onRound?.(msg);
     } else if (msg.t === "chat") {
       chat.line(msg);
     } else if (msg.t === "error" && CHAT_ERRORS[msg.code]) {
@@ -128,6 +134,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     } else if (msg.t === "snap") {
       const r = st.pred?.onSnap(msg);
       st.view.push(msg, performance.now());
+      st.snapRt = msg.rt;
+      st.snapAt = performance.now();
       // 배포 빌드의 하네스가 읽는 기록: 서버의 상태 지문과 내 확인된 판을 견준 수와 다른 수 (harness/enginesync.mjs, 사람에게는 보이지 않는다)
       if (st.pred && (st.pred.stats.digestChecked % 30 === 0 || st.pred.stats.serverMismatch !== simShown)) {
         simShown = st.pred.stats.serverMismatch;
@@ -158,7 +166,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   // 페이지를 닫거나 떠나면 나가기다 (기획서 3-9): bye 를 보내 서버가 끊김으로 세지 않고 자리를 바로 비우게 한다. 다시 붙기용 token 은
   // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
   addEventListener("pagehide", () => st.conn?.close());
-  el.make.addEventListener("click", () => start({ create: true }));
+  el.make.addEventListener("click", () => start({ create: true, ...mode }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
   el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : el.make).click());
   el.copy.addEventListener("click", () => {
@@ -211,6 +219,16 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       return [...s.others.values()];
     },
     stats: () => st.pred?.stats ?? null,
+    get me() {
+      return st.me;
+    },
+    // 지금 방 시각 (틱, 소수): 받은 가장 새 snap 의 방 시각에서 실제 시간만큼 나아간 값. 소리의 때를 맞추는 데만 쓴다 (규칙은 서버의 틱)
+    roomNow: (now) => (st.snapRt == null ? null : st.snapRt + ((now - st.snapAt) / 1000) * 60),
+    // 다른 사람의 받은 가장 새 자리 [x, y, z] (없으면 null)
+    latestOf: (id) => {
+      const o = st.latest.find((p) => p.id === id);
+      return o ? [o.x, o.y, o.z] : null;
+    },
     // 내 몸을 서버 쪽으로 맞춘 것을 몇 장에 나눠 보이는 덧값 [x, y, z] (방에 없으면 null)
     viewOffset: () => (st.welcomed && st.pred ? st.pred.viewOffset() : null),
     show(visible) {

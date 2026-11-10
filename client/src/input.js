@@ -14,6 +14,7 @@ const KEYS = {
   Space: "jump",
   KeyC: "crouch",
   KeyR: "reload",
+  KeyE: "use", // 폭탄 설치와 해체 (누르고 있기, 기획서 4-2)
 };
 const SLOT_KEYS = { Digit1: 1, Digit2: 2, Digit3: 3, Digit4: 4 };
 
@@ -30,6 +31,7 @@ export function createInputState(startYaw) {
     jump: false,
     crouch: false,
     reload: false,
+    use: false,
     fire: false,
     fireQueued: false,
     aimQueued: false, // 오른쪽 버튼을 눌렀다 (조준경 켜고 끄기)

@@ -20,7 +20,7 @@ import * as dm from "./dmath.js";
 // spawnId: 시작 자리를 고른다 (없으면 첫 자리). 달린 시간을 재는 검사(harness/maprun.mjs)가 팀마다 자리를 골라 쓴다
 // boxes: 같은 평면도로 미리 만든 충돌 상자 (서버가 자리마다 새로 만들지 않고 나눠 쓴다. 판은 상자를 바꾸지 않는다). 없으면 만든다
 export function createGame(plan, seed = 1, spawnId = null, boxes = buildColliders(plan)) {
-  const spawn = plan.spawns.find((s) => s.id === spawnId) ?? plan.spawns[0];
+  const spawn = spawnPoint(plan, spawnId);
   // 수치표의 무기를 모두 들고 시작한다 (라운드 시작 때 고르는 것은 나중에). 무기마다 남은 탄이 따로 있다.
   const inventory = Object.fromEntries(WEAPON_ORDER.map((id) => [id, createWeapon(id)]));
   return {
@@ -46,12 +46,22 @@ export function createGame(plan, seed = 1, spawnId = null, boxes = buildCollider
   };
 }
 
+// 시작 자리: 평면도 spawns 의 id, 또는 'at:x,y,yaw' (평면도 좌표 m 와 도). 좌표 꼴은 하네스의 시험 자리 길(harness/testseat.mjs)이
+// 켜진 서버만 받는다 (기획서 4-2: 지점 안 자리를 고른다). 없거나 읽지 못하면 첫 자리
+export function spawnPoint(plan, spawnId) {
+  const m = typeof spawnId === "string" ? spawnId.match(/^at:(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/) : null;
+  if (m) return { id: spawnId, at: [Number(m[1]), Number(m[2])], yaw: Number(m[3]) };
+  return plan.spawns.find((s) => s.id === spawnId) ?? plan.spawns[0];
+}
+
 // input: { forward, back, left, right, walk, jump, crouch, fire, reload, aim, slot, wheel, cycleGrenade, yaw, pitch }
 //   aim: 이번 틱에 오른쪽 버튼을 눌렀는지, slot: 이번 틱에 누른 숫자키(1, 2, 3, 4) 또는 없음, wheel: 휠 -1, 0, 1,
 //   cycleGrenade: 이번 틱에 G 를 눌렀는지 (수류탄을 들고 있으면 다음 수류탄)
 // 이번 틱에 일어난 일 목록을 돌려준다.
 export function stepGame(g, input) {
   const tick = g.tick;
+  // E(use)를 누르는 동안은 쏘지 못한다 (폭탄 설치와 해체, 기획서 4-2. 폭탄을 들었는지와 상관없이 sim 의 규칙이라 서버와 화면이 같다)
+  if (input.use) input = { ...input, fire: false };
   const events = [];
   const h = g.health;
 
@@ -149,7 +159,7 @@ export function stepGame(g, input) {
 // 다음 틱에 방아쇠를 새로 당기면 총알이 나가는지 (stepGame 을 돌리지 않고 읽기만 한다). 쓰러져 있거나, 같은 틱에 무기를
 // 바꾸는 입력(숫자키, 휠)이 있으면 나가지 않는다고 본다 (그때는 틱에 나간 발의 소리를 그대로 낸다)
 export function wouldShootNow(g, input) {
-  if (g.health.dead || input.slotQueued != null || input.wheelQueued) return false;
+  if (g.health.dead || input.use || input.slotQueued != null || input.wheelQueued) return false;
   return wouldShoot(g.weapon, g.tick, !!input.reload);
 }
 

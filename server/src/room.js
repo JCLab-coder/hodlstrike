@@ -19,7 +19,9 @@ import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
 import * as dm from "../../shared/sim/dmath.js";
 import { weaponDef } from "../../shared/weapons.js";
-import { createMatch, defuseBomb, plantBomb, roundMessage, stepMatch } from "../../shared/sim/round.js";
+import { createMatch, roundMessage, stepMatch } from "../../shared/sim/round.js";
+import { stepBomb } from "../../shared/sim/bomb.js";
+import { BOMB } from "../../shared/rules.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
@@ -32,7 +34,7 @@ const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
 export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
   const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
-  if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), testBomb: [], roundLog: [] });
+  if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [] });
   return room;
 }
 
@@ -49,7 +51,8 @@ export function pickTeam(room, want) {
 // 그 팀의 시작 자리 가운데 같은 팀 다른 사람이 쓰지 않는 첫 자리. spawn 을 주면(시험) 그 자리
 function pickSpawn(room, team, seatId, want) {
   const all = room.plan.spawns;
-  if (want && all.some((s) => s.id === want)) return want;
+  // 시험 자리 (하네스 길이 켜졌을 때만 들어온다): 평면도의 자리 id, 또는 'at:x,y,yaw' (기획서 4-2, shared/sim/game.js 의 spawnPoint)
+  if (want && (all.some((s) => s.id === want) || /^at:-?[\d.]+,-?[\d.]+,-?[\d.]+$/.test(want))) return want;
   const mine = all.filter((s) => s.team === TEAM_SPAWNS[team]);
   const used = new Set([...room.seats.values()].filter((s) => s.team === team && s.id !== seatId).map((s) => s.spawn));
   return (mine.find((s) => !used.has(s.id)) ?? mine[0] ?? all[0]).id;
@@ -111,13 +114,14 @@ export function welcome(room, seat, resumed) {
 // 산 사람: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 맞지도 않으므로 세지 않는다). 사람이 없는 팀은 전멸이 아니다
 function stepRoundOf(room, rt) {
   const m = room.match;
-  // 하네스의 시험 길로 받은 설치와 해체 (harness/testbomb.mjs. 실제 설치와 해체는 기획서 4-2). 보낸 사람이 살아 있는 공격(설치),
-  // 수비(해체)일 때만. 싸움이 아니면 판정 코드가 받지 않는다
-  for (const { seat, act } of room.testBomb.splice(0)) {
-    if (!room.seats.has(seat.id) || !seat.conn || seat.game.health.dead) continue;
-    if (act === "plant" && seat.team === m.attack) plantBomb(m, rt);
-    if (act === "defuse" && seat.team === m.defend) defuseBomb(m, rt);
-  }
+  // 폭탄 주인, 설치, 해체 (기획서 4-2, shared/sim/bomb.js): 이 틱의 입력(E)과 이 틱을 돈 뒤의 자리, 이 틱에 맞았는지로
+  const people = [...room.seats.values()]
+    .sort((a, b) => a.id - b.id)
+    .map((s) => {
+      const p = s.game.player;
+      return { id: s.id, team: s.team, connected: !!s.conn, live: !!s.conn && !s.game.health.dead, use: !!s.conn && !!s.last?.use, grounded: p.grounded, x: p.x, y: p.y, z: p.z, yaw: p.yaw, hurt: s.hurtTick === rt };
+    });
+  stepBomb(m, rt, people, room.plan.sites ?? []);
   const alive = {};
   for (const s of room.seats.values()) {
     const t = (alive[s.team] ??= { members: 0, alive: 0 });
@@ -126,7 +130,10 @@ function stepRoundOf(room, rt) {
   }
   const ended = m.result;
   stepMatch(m, rt, alive);
-  if (m.result && m.result !== ended) room.roundLog.push({ round: m.round, winner: m.result.winner, reason: m.result.reason, rt, score: { ...m.score } });
+  if (m.result && m.result !== ended) {
+    room.roundLog.push({ round: m.round, winner: m.result.winner, reason: m.result.reason, rt, score: { ...m.score } });
+    if (m.result.reason === "exploded") explode(room, m, rt);
+  }
   if (m.changed) {
     m.changed = false;
     const msg = roundMessage(m, rt);
@@ -136,6 +143,25 @@ function stepRoundOf(room, rt) {
 
 export function roster(room) {
   return { t: "roster", room: room.name, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn })) };
+}
+
+// 폭탄이 터진다 (기획서 4-2): 수류탄과 같은 셈(blastOn)에 폭탄 자리와 규칙 표의 피해, 반지름을 넣어 방의 살아 있고 붙어 있는 사람 모두에게.
+// 방탄복은 수류탄처럼 몸통 피해로 막고 관통력은 천둥과 같다. 쏜 사람은 설치한 사람 (나갔으면 0). 같은 팀 가리기는 4-3
+function explode(room, m, rt) {
+  const at = m.bomb.at;
+  if (!at) return;
+  const blast = { damage: BOMB.bombDamage, radius: BOMB.bombRadius };
+  const { armorPenetration } = weaponDef("frag");
+  const shooter = room.seats.get(m.bomb.planter) ?? { id: 0 };
+  for (const s of room.seats.values()) {
+    if (!s.conn || s.game.health.dead) continue;
+    const r = blastOn(room.boxes, bodyPoints(s.game.player), at, blast);
+    if (!r) continue;
+    const p = s.game.player;
+    const away = [p.x - at[0], p.y - at[1], 0];
+    const len = dm.hypot(...away) || 1;
+    hurtSeat(room, shooter, null, s, "body", r.raw, armorPenetration, at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt);
+  }
 }
 
 // 다른 사람에게 보이는 자리와 걸음 (판정에 쓰지 않는다. 그리기만)
@@ -178,6 +204,7 @@ function bodiesOf(room, me) {
 function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, point, dir, shownPart, rt) {
   const [hit, down] = hurtByOther(victim.game, part, raw, penetration, from);
   if (!hit) return;
+  victim.hurtTick = rt; // 해체가 끊긴다 (기획서 4-2)
   victim.hurts.push([victim.applied.length - 1, part, raw, penetration, ...from]);
   room.hits.push([shooter.id, victim.id, shownPart, r3(raw), hit.damage, hit.hp, down ? 1 : 0, rt, victim.game.tick, seq, ...point.map(r3), ...dir.map(r3)]);
 }
