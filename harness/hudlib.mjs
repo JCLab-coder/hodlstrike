@@ -284,3 +284,52 @@ export const REASON_TEXT = (reason, attack) => {
   return { exploded: "폭탄이 터졌다", defendersDown: `${TEAM_NAME[defend]} 모두 쓰러짐`, defused: "폭탄을 풀었다", timeUp: "시간이 다 됐다", attackersDown: `${TEAM_NAME[attack]} 모두 쓰러짐` }[reason] ?? "";
 };
 export const clock = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
+// 화면 요소끼리 겹침 (페이지 안에서 부른다). 보이는 화면 글자와 칸의 상자(getBoundingClientRect)가 서로 1px 넘게 겹치는 짝과, 창 밖으로
+// 1px 넘게 나간 상자. 조준점은 글자나 칸이 아니라 뺀다. 처음에는 chatlive 안에만 있어, 4-9 에서 조작 안내를 넷 늘려 안내 글자와 겹친 것을
+// 첫 화면을 고친 편의 검사(firstlive)가 보지 못했다 (2026-11-10 4-10). 그래서 firstlive 와 chatlive 가 함께 쓴다
+export function overlapsNow() {
+  const items = [];
+  const add = (name, el) => {
+    if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.height > 0) items.push({ name, r });
+  };
+  add("같이 하기 칸", document.getElementById("net"));
+  add("채팅", document.getElementById("chat"));
+  add("기다림 판", document.getElementById("waiting"));
+  add("설정 판", document.getElementById("settings"));
+  // 4단계 화면 정보 (2026-11-10 4-10 더함: 처음 목록에 없어, 방에 선 첫 화면에서 폭탄 상태 줄이 제목에 겹친 것을 사진으로만 알았다).
+  // 화면 전체를 덮는 효과(피격, 섬광, 폭발 빛, 조준경)와 조준점 둘레의 글자(헤드샷, 피해)는 칸이 아니라 뺀다
+  for (const [id, name] of [["roundbar", "라운드 줄"], ["bomb-status", "폭탄 상태"], ["round-end", "라운드 끝 글자"], ["killfeed", "킬 알림"], ["board", "점수판"], ["pick", "무기 고르기"], ["spectate", "구경 글자"], ["down", "쓰러짐 글자"], ["result", "결과 화면"], ["slot-hint", "무기 칸 알림"]])
+    add(name, document.getElementById(id));
+  for (const box of document.querySelectorAll("#hud .box")) add(`${box.querySelector(".label")?.textContent ?? "?"} 칸`, box);
+  add("제목", document.querySelector("#overlay h1"));
+  add("안내", document.getElementById("status"));
+  add("조작 도움말", document.querySelector("#overlay ul"));
+  const out = [];
+  for (let i = 0; i < items.length; i++)
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i].r;
+      const b = items[j].r;
+      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+      if (w > 1 && h > 1) out.push(`${items[i].name} × ${items[j].name}`);
+    }
+  for (const { name, r } of items) if (r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1) out.push(`${name} 창 밖`);
+  return out;
+}
+// 크기마다 창을 바꿔 잰다. 돌려준 뒤 창 크기는 back 으로
+// shot(이름, 크기 글자) 를 주면 크기마다 사진을 찍는다 (사람이 겹침을 눈으로 본다)
+export async function measureOverlaps(page, scene, sizes, back = VIEWPORT, shot = null) {
+  const log = [];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    await new Promise((r) => setTimeout(r, 150));
+    if (shot) await shot(page, `${scene}_${width}x${height}`);
+    for (const pair of await page.evaluate(overlapsNow)) log.push(`${scene} ${width}x${height}: ${pair}`);
+  }
+  await page.setViewportSize(back);
+  await new Promise((r) => setTimeout(r, 150));
+  return log;
+}

@@ -740,13 +740,22 @@ body[data-net="in-room"] #hud .solo-only {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 12vh;
+  padding-top: var(--menu-top);
   box-sizing: border-box;
   background: rgba(0, 0, 0, 0.5);
   color: var(--hud-text);
   cursor: pointer;
   pointer-events: none;
   text-align: center;
+}
+
+/* 첫 화면 글자의 위 끝. 방에 서서 라운드 줄과 폭탄 상태가 가운데 위에 떠 있으면 그 아래로 내린다 (2026-11-10 4-10: 12vh 에서는 '폭탄: 내가
+   들고 있음' 이 이름의 윗선에 겹쳤다. firstlive 의 겹침 사진). 조작 판과 기다림 판은 이 값 + 19vh (안내 글자 아래)에서 시작한다 */
+body {
+  --menu-top: 12vh;
+}
+body:has(#roundbar:not([hidden])) {
+  --menu-top: 17vh;
 }
 
 #overlay[hidden] {
@@ -772,21 +781,22 @@ body[data-net="in-room"] #hud .solo-only {
   font-size: var(--font-text);
 }
 
-/* 조작 안내: 오른쪽 판 */
+/* 조작 안내: 오른쪽 판. 위 끝은 가운데 위의 이름과 안내 글자 아래(--menu-top + 19vh)에서 시작한다. 처음에는 세로 가운데(top 50%)에 두어, 4-9 에서
+   폭탄전 키 넷을 더해 판이 길어지자 위 끝이 '화면을 클릭하면 시작합니다' 상자와 겹쳤다 (2026-11-10 4-10, firstlive 의 겹침 줄).
+   글자 칸의 폭을 정해 긴 줄은 접는다: 1280x720 에서도 왼쪽 메뉴 판과 이 판 사이에 기다림 판이 들어갈 가운데 기둥을 남긴다 */
 #overlay ul {
   position: fixed;
   right: 4vw;
-  top: 50%;
-  transform: translateY(-50%);
+  top: calc(var(--menu-top) + 19vh);
   display: grid;
-  grid-template-columns: auto auto;
+  grid-template-columns: auto minmax(0, 21em);
   column-gap: 1.2em;
   margin: 0;
   padding: 1.4vh 2vh;
   border-radius: 2px;
   background: var(--hud-panel);
   list-style: none;
-  line-height: 1.8;
+  line-height: 1.6;
   color: var(--hud-label);
   font-size: max(12px, 1.8vh);
   text-align: left;
@@ -799,6 +809,7 @@ body[data-net="in-room"] #hud .solo-only {
 #overlay b {
   color: var(--hud-text);
   text-align: right;
+  white-space: nowrap;
 }
 
 /* 같이 하기 (기획서 3-4): 닉네임, 로비, 방. 시작 화면 가운데 클릭(마우스 잠그기)과 화면 글자를 가리지 않게 오른쪽 위에 둔다.
@@ -1073,6 +1084,14 @@ body.settings-open #net {
   text-align: center;
   white-space: nowrap;
   pointer-events: none;
+}
+/* 첫 화면이 떠 있는 동안(클릭하기 전): 가운데 위의 이름과 안내 글자를 덮지 않게 그 아래 가운데 기둥으로 내리고, 좁은 창에서는 줄을 접는다
+   (2026-11-10 4-10, firstlive 의 겹침 줄: 16vh 에 떠서 이름, 안내, 조작 판을 덮었다) */
+body.menu #waiting {
+  top: calc(var(--menu-top) + 19vh);
+  box-sizing: border-box;
+  max-width: 50vh;
+  white-space: normal;
 }
 #waiting b {
   color: var(--hud-bomb);

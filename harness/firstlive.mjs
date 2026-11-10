@@ -17,14 +17,18 @@ import { join, relative, resolve } from "node:path";
 
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, sheet } from "./playlive.mjs";
-import { ruleTable, startServer } from "./hudlib.mjs";
+import { measureOverlaps, ruleTable, startServer } from "./hudlib.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
 const SRC = resolve(opt("--root", ROOT));
 const LABEL = opt("--label", "지금");
 const DOC = ruleTable();
-const GOLD = { fightSec: 30, waitShowMs: 1000, aloneSec: 20, aloneFights: 0, yawTol: 0.01, waitHideMs: 1000 };
+const GOLD = { fightSec: 30, waitShowMs: 1000, aloneSec: 20, aloneFights: 0, yawTol: 0.01, waitHideMs: 1000, overlaps: 0 };
+// 겹침을 재는 창 크기 (화풍 2.7 의 두 크기와 같다. 2026-11-10 4-10 에서 더함, 금은 재기 전에)
+const SIZES = [[1920, 1080], [1280, 720]];
+const overlapLog = [];
+const sizeShot = async (p, name) => shot(p, `겹침_${name.replace(/ /g, "")}.png`, name);
 
 const out = join(makeOutDir("firstlive"), LABEL);
 mkdirSync(out, { recursive: true });
@@ -110,6 +114,7 @@ try {
     record.gpu = await liveGpu(A);
     await loaded(A);
     await shot(A, "첫화면.png", "A 첫 화면");
+    overlapLog.push(...(await measureOverlaps(A, "첫 화면", SIZES, VIEWPORT, sizeShot)));
     await human();
     await typeName(A, "가람");
     const made = await A.$("#make-bomb");
@@ -117,6 +122,7 @@ try {
     await made.click();
     await inRoom(A);
     await human();
+    overlapLog.push(...(await measureOverlaps(A, "방에 선 화면", SIZES, VIEWPORT, sizeShot)));
     await A.click("#copy-link");
     const link = await A.inputValue("#room-link");
     // 친구 B 가 그 링크를 바로 연다 (A 는 그동안 들어간다)
@@ -189,6 +195,7 @@ try {
     record.yawJumps = jumps;
     const worst = jumps.length ? Math.max(...jumps) : null;
     row("준비가 다시 열린 때 앞뒤로 둘러본 시선의 차이 (yaw)", worst == null || Number.isNaN(worst) ? "못 잼" : `가장 크게 ${worst.toFixed(4)} 라디안 (${jumps.length}번)`, `${GOLD.yawTol} 라디안 안`, worst != null && !Number.isNaN(worst) && worst <= GOLD.yawTol);
+    overlapLog.push(...(await measureOverlaps(A, "혼자 기다림", SIZES, VIEWPORT, sizeShot)));
     // B 가 들어온다
     const link = await A.inputValue("#room-link");
     const cB = await context();
@@ -209,6 +216,8 @@ try {
   } catch (e) {
     row("혼자 연 폭탄전 방", `멈춤: ${e.message.split("\n")[0]}`, "끝까지", false);
   }
+  record.overlaps = overlapLog;
+  row(`겹침: 화면 글자와 칸끼리, 창 밖 (첫 화면, 방에 선 화면, 혼자 기다림 × ${SIZES.map((s) => s.join("x")).join(", ")})`, overlapLog.length ? `${overlapLog.length}곳: ${overlapLog.slice(0, 4).join("; ")}${overlapLog.length > 4 ? " …" : ""}` : "0곳", `${GOLD.overlaps}곳`, overlapLog.length === GOLD.overlaps);
   await sheet(browser, pics.map((p) => p[0]), pics.map((p) => p[1]), join(out, "첫화면장면.png"), 3, 560);
 } catch (e) {
   row("돌리기", `멈춤: ${e.message.split("\n")[0]}`, "끝까지", false);

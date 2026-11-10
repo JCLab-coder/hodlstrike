@@ -21,12 +21,18 @@ import { frameStats } from "./frametrace.mjs";
 import { summarize } from "./lanserve.mjs";
 import { ruleTable, startServer, TEAM_NAME, REASON_TEXT } from "./hudlib.mjs";
 import { Worker } from "node:worker_threads";
-import { SPOTS, aimAt, near, roleOf, scriptOf, steer, targetOf } from "./bombplay.mjs";
+import { SPOTS, aimAt, near, roleOf, scriptCheck, scriptOf, steer, targetOf } from "./bombplay.mjs";
 
 const args = process.argv.slice(2);
 const LOCAL = args.includes("--local");
-const GOLD = { people: 10, low1: 50, tickMs: 33, tickOver: 0, rttMean: 50, plantTicks: 180, defuseTicks: 420 };
+const GOLD = { people: 10, low1: 50, tickMs: 33, tickOver: 0, rttMean: 50, plantTicks: 180, defuseTicks: 420, eachReason: 2, maxRounds: 15 };
 const DOC = ruleTable();
+// 판을 돌리기 전에 대본부터 본다: 10분짜리 서울 판을 돌리고 나서 대본이 금에 못 미친 것을 알지 않게
+const PLAN_CHECK = scriptCheck(DOC, GOLD.eachReason, GOLD.maxRounds);
+if (!PLAN_CHECK.ok) {
+  console.error(`대본이 금에 못 미친다 (${GOLD.maxRounds}라운드 안에 다섯 조건이 저마다 ${GOLD.eachReason}번 이상, 맞는 팀이 이김): ${JSON.stringify(PLAN_CHECK)}`);
+  process.exit(1);
+}
 const SERVICE = "hodlstrike";
 const STATS_REMOTE = "/var/lib/hodlstrike/stats.jsonl";
 const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
@@ -377,7 +383,8 @@ try {
   const kinds = {};
   for (const l of rounds) kinds[l.reason] = (kinds[l.reason] ?? 0) + 1;
   const five = ["exploded", "defendersDown", "defused", "timeUp", "attackersDown"];
-  row("승리 조건 다섯이 판 안에서 저마다 한 번 넘게", five.map((k) => `${k} ${kinds[k] ?? 0}`).join(", "), "모두 1 넘게", five.every((k) => (kinds[k] ?? 0) >= 1));
+  // 금 '한 번 넘게' 는 두 번 이상이다 (2026-11-10 4-10 에서 고침: 처음에는 '>= 1' 로 재어, 해체 1 과 시간 종료 1 인 판이 통과로 적혔다)
+  row("승리 조건 다섯이 판 안에서 저마다 한 번 넘게 (두 번 이상)", five.map((k) => `${k} ${kinds[k] ?? 0}`).join(", "), `모두 ${GOLD.eachReason} 이상`, five.every((k) => (kinds[k] ?? 0) >= GOLD.eachReason));
   const scriptOk = rounds.filter((l) => scriptOf(l.round)[0] === l.winner && scriptOf(l.round)[1] === l.reason).length;
   row("재는 법: 서버 기록의 라운드가 대본과 같다", `${scriptOk} / ${rounds.length}`, "모두", scriptOk === rounds.length && rounds.length > 0);
   const attackOf = (round) => (round <= DOC.halfRounds ? "wolf" : "tiger");

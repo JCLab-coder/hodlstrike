@@ -314,6 +314,7 @@ try {
   // 화면 전송의 시각과 페이지 시각 잇기 (hitlive.mjs 와 같다: 조준점 선이 처음 하얘진 장)
   const off0 = await A.evaluate(() => Date.now() - performance.now());
   const frameAt = (ms) => cast.shots.find((s) => s.t * 1000 >= ms) ?? cast.shots.at(-1);
+  const ONE_FRAME_MS = 17;
   const whiteAt = (file) => {
     const r = ffmpegSync(["-v", "error", "-i", file, "-vf", `crop=48:48:${VIEWPORT.width / 2 - 24}:${VIEWPORT.height / 2 - 24}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]);
     let n = 0;
@@ -354,24 +355,30 @@ try {
       let best = { n: 0, de: 0, mask: null, file: null };
       let most = 0;
       let early = 0; // 0.1초 안에 받은 장 수
+      const earlyLags = []; // 그 장들이 그리기 시작에서 몇 ms 뒤인가 (기록)
       for (let i = k; i < cast.shots.length && cast.shots[i].t * 1000 <= drawMs + 500; i++) {
         const now = labCrop(cast.shots[i].file, side);
         const b = bloodOf(base, now);
         most = Math.max(most, b.n);
-        if (cast.shots[i].t * 1000 <= drawMs + 100) {
+        // 그리기 시작한 rAF 의 장면은 다음 vsync 부터 화면 전송 장에 실린다. 그 한 장(17ms) 안에 찍힌 장은 피가 있을 수 없어 0.1초 안의
+        // 장으로 세지 않는다 (2026-11-10 4-10 에서 고침, 금은 그대로: 편 마무리에서 청랑 15m 의 한 맞힘이 0.1초 안 장이 그것 하나뿐이라
+        // 0px 로 세어졌다. 0.05초와 0.1초 그림에는 피가 또렷했다)
+        const lag = cast.shots[i].t * 1000 - drawMs;
+        if (lag > ONE_FRAME_MS && lag <= 100) {
           early += 1;
+          earlyLags.push(Math.round(lag));
           if (b.n > best.n) best = { ...b, now, file: cast.shots[i].file };
         }
       }
       // 화면 전송이 그 0.1초 안에 장을 하나도 보내지 않았으면 '0' 이 아니라 못 잼 (PNG 전송은 느려 장 사이가 벌어질 때가 있다.
       // 처음에는 0px 로 세어, 0.05초와 0.1초 그림에 붉은 덩이가 또렷한 맞힘이 떨어졌다, 2026-11-07)
       if (!early) {
-        skipped.push({ team: cell.team, band: cell.band, dist: h.dist });
+        skipped.push({ team: cell.team, band: cell.band, dist: h.dist, firstLag: Math.round(cast.shots[k].t * 1000 - drawMs) });
         continue;
       }
       const headPx = px2(HEAD_M2, h.dist);
       const bodyPx = px2(BODY_M2, h.dist);
-      const r = { team: cell.team, band: cell.band, dist: h.dist, area: best.n, headShare: best.n / headPx, de: best.de, most, bodyShare: most / bodyPx, minPx: Math.ceil(headPx * T.blood_head_share.min), maxPx: Math.floor(bodyPx * T.blood_body_share.max) };
+      const r = { team: cell.team, band: cell.band, dist: h.dist, earlyLags, area: best.n, headShare: best.n / headPx, de: best.de, most, bodyShare: most / bodyPx, minPx: Math.ceil(headPx * T.blood_head_share.min), maxPx: Math.floor(bodyPx * T.blood_body_share.max) };
       r.ok = r.headShare >= T.blood_head_share.min && r.bodyShare <= T.blood_body_share.max && r.de >= T.blood_de.min;
       cellRows.push(r);
       // 사진: 바탕, 0.05, 0.1, 0.2, 0.3초 장, 그리고 0.1초 안 가장 큰 장의 칠한 그림

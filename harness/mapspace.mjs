@@ -174,6 +174,14 @@ async function runMap(M, dir, dry) {
 
     // 공간 응답은 빈 방아쇠로 잰다 (26ms '딱' 하나라 남는 것이 거의 공간뿐이다, docs/소리.md 3.2)
     Object.assign(s, mid.r);
+    // 이른 되울림과 울림의 몫은 세 발 저마다의 가운데값으로 (2026-11-10 4-10 에서 고침, 금은 그대로): 처음에는 꼬리가 가운데인
+    // 한 발의 몫을 그대로 써서, 소리마다 흔드는 높이에 따라 같은 코드의 마당이 판마다 +2.44, +2.20, +1.95dB 로 갈렸다
+    // (금 2dB 이상, 편 마무리에서 떨어짐). 세 발의 값도 남긴다
+    const med = (k) => tries.map((t) => t.r[k]).sort((a, b) => a - b)[tries.length >> 1];
+    s.earlyDb = med("earlyDb");
+    s.reverbDb = med("reverbDb");
+    s.earlyTries = tries.map((t) => t.r.earlyDb);
+    s.reverbTries = tries.map((t) => t.r.reverbDb);
     // 한 발은 0.60초 창으로 재어 실제 바깥 가까운 총소리(0.244초)와 바로 견준다. 그 뒤로는 탄피가
     // 바닥에 떨어지는 소리가 섞인다 (0.7~1.6초에 -30dB 쯤으로 솟아 2초 창에서는 꼬리가 1.6초로 재졌다, 2026-11-02)
     const sf = Math.max(0, Math.round((rec.ctxOf(shotMarks[s.id]) - rec.t0) * rate));

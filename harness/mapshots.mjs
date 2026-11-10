@@ -18,6 +18,9 @@ const { page, consoleErrors } = await launch();
 try {
   await openHarness(page, server.url, { map: "byeotgol" });
   await page.evaluate(() => window.__harness.setShooting(false));
+  // 첫 화면의 메뉴 판(#net)은 숨긴다: 맵을 보는 그림이다. 4-8 에서 메뉴 판이 커져 왼쪽 가운데로 오자 열 장 모두 맵의 한 쪽을 가렸다
+  // (2026-11-10 4-10, 편 마무리가 다시 그린 그림에서 알았다). 손과 총, 군인, 화면 숫자는 그대로 둔다
+  await page.addStyleTag({ content: "#net { display: none !important; }" });
   const files = [];
   for (const [name, x, y, yaw] of SHOTS) {
     await page.evaluate(([x, y, yaw]) => window.__harness.placePlayer({ x, y, yaw, pitch: -3 }), [x, y, yaw]);

@@ -29,44 +29,14 @@ import { join, relative } from "node:path";
 import { CLIENT, exitWith, launchLive, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build } from "./playlive.mjs";
 import { PROTOCOL, decodeOther } from "../shared/net/protocol.js";
+import { measureOverlaps as measureSizes } from "./hudlib.mjs";
 
 const GOLD = { lines: 20, p95Ms: 100, stillM: 0.05, moveM: 1, maxLen: 120, overlaps: 0 };
 const SIZES = [[1280, 720], [1366, 768], [1920, 1080]];
 
-// 보이는 화면 글자와 칸의 상자. 서로 겹치는 짝을 돌려준다 (1px 넘게 겹칠 때)
-function overlapsNow() {
-  const items = [];
-  const add = (name, el) => {
-    if (!el || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return;
-    const r = el.getBoundingClientRect();
-    if (r.width > 0 && r.height > 0) items.push({ name, r });
-  };
-  add("같이 하기 칸", document.getElementById("net"));
-  add("채팅", document.getElementById("chat"));
-  for (const box of document.querySelectorAll("#hud .box")) add(`${box.querySelector(".label")?.textContent ?? "?"} 칸`, box);
-  add("제목", document.querySelector("#overlay h1"));
-  add("안내", document.getElementById("status"));
-  add("조작 도움말", document.querySelector("#overlay ul"));
-  const out = [];
-  for (let i = 0; i < items.length; i++)
-    for (let j = i + 1; j < items.length; j++) {
-      const a = items[i].r;
-      const b = items[j].r;
-      const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-      const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-      if (w > 1 && h > 1) out.push(`${items[i].name} × ${items[j].name}`);
-    }
-  return out;
-}
 const overlapLog = [];
 async function measureOverlaps(page, scene) {
-  for (const [width, height] of SIZES) {
-    await page.setViewportSize({ width, height });
-    await wait(150);
-    for (const pair of await page.evaluate(overlapsNow)) overlapLog.push(`${scene} ${width}x${height}: ${pair}`);
-  }
-  await page.setViewportSize(VIEWPORT);
-  await wait(150);
+  overlapLog.push(...(await measureSizes(page, scene, SIZES)));
 }
 
 const out = makeOutDir("chatlive");

@@ -19,9 +19,43 @@ export const BOXES = buildColliders(PLAN);
 NAV_CONST.margin = 0.1;
 export const NAV = createNav(PLAN);
 
-// 라운드 대본 (기획서 4-9): 라운드 번호 → [이길 팀, 까닭]. 청랑이 1 ~ 7 라운드 공격
-export const SCRIPT = { 1: ["wolf", "exploded"], 2: ["wolf", "defendersDown"], 3: ["tiger", "defused"], 4: ["tiger", "timeUp"], 5: ["tiger", "attackersDown"], 6: ["wolf", "defendersDown"], 7: ["wolf", "defendersDown"], 10: ["tiger", "exploded"] };
+// 라운드 대본 (기획서 4-9): 라운드 번호 → [이길 팀, 까닭]. 청랑이 1 ~ 7 라운드 공격, 8 라운드부터 적호가 공격.
+// 다섯 조건이 저마다 두 번 이상 ('한 번 넘게'). 2026-11-10 4-10 에서 고침: 처음 대본은 해체와 시간 종료가 한 번씩이라 금에 못 미쳤는데,
+// seoulbomb 의 판정 줄이 '1 이상' 으로 재어 통과로 적혔다. 금은 그대로 두고 대본에 8라운드 해체와 9라운드 시간 종료를 더했다.
+// 청랑 8 : 3 적호로 11라운드에 판이 끝난다 (15라운드 안)
+export const SCRIPT = {
+  1: ["wolf", "exploded"],
+  2: ["wolf", "defendersDown"],
+  3: ["tiger", "defused"],
+  4: ["tiger", "timeUp"],
+  5: ["tiger", "attackersDown"],
+  6: ["wolf", "defendersDown"],
+  7: ["wolf", "exploded"],
+  8: ["wolf", "defused"],
+  9: ["wolf", "timeUp"],
+  10: ["wolf", "attackersDown"],
+  11: ["wolf", "attackersDown"],
+};
 export const scriptOf = (round) => SCRIPT[round] ?? ["wolf", "attackersDown"];
+// 대본이 스스로 맞는가 (판을 돌리기 전에): 공격팀이 이기는 까닭은 공격팀이, 수비팀이 이기는 까닭은 수비팀이 이기고, 판이 끝나는 라운드까지
+// 다섯 조건이 저마다 min 번 이상. 돌려주는 것: { ok, counts, rounds, score }
+export function scriptCheck({ halfRounds, winRounds }, min = 2, maxRounds = 15) {
+  const score = { wolf: 0, tiger: 0 };
+  const counts = { exploded: 0, defendersDown: 0, defused: 0, timeUp: 0, attackersDown: 0 };
+  let ok = true;
+  let round = 0;
+  while (score.wolf < winRounds && score.tiger < winRounds && round < maxRounds) {
+    round += 1;
+    const [winner, reason] = scriptOf(round);
+    const attack = round <= halfRounds ? "wolf" : "tiger";
+    const attackWins = reason === "exploded" || reason === "defendersDown";
+    if ((winner === attack) !== attackWins) ok = false;
+    score[winner] += 1;
+    counts[reason] += 1;
+  }
+  ok = ok && Math.max(score.wolf, score.tiger) === winRounds && Object.values(counts).every((n) => n >= min);
+  return { ok, counts, rounds: round, score };
+}
 
 // ------------------------------------------------------------ 모이는 자리 (장터 안, 평면도로 고른다)
 export const yawTo = (from, to) => Math.atan2(-(to[0] - from[0]), to[1] - from[1]);
