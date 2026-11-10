@@ -115,6 +115,7 @@ wss.on("connection", (ws) => {
         r[0] += 1;
         r[1] += ms;
         r[2] = Math.max(r[2], ms);
+        conn.seat.ping = Math.round(ms); // 점수판의 핑 (기획서 4-7, room.js 의 board)
       }
       return;
     }

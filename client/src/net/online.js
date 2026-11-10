@@ -27,7 +27,8 @@ const NICK_KEY = "hodlstrike.nick";
 // input: 게임의 입력 상태 (채팅을 치는 동안 게임 키를 막는다, net/chat.js)
 // onHit(맞힘, 그리는 방 시각): 서버가 정한 맞힘 (protocol.js 의 hits 한 줄), onHurt(일 목록): 내가 맞아 일어난 일 (playerHit, playerDown)
 // onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
-export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound }) {
+// onHits(맞힘 목록): snap 을 받은 때 방의 맞힘 모두 (화면 정보의 킬 알림과 피해 표시, 4-7), onBoard(소식): 점수판 (4-7)
+export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound, onHits, onBoard }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
@@ -129,6 +130,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       );
     } else if (msg.t === "round") {
       onRound?.(msg);
+    } else if (msg.t === "board") {
+      onBoard?.(msg);
     } else if (msg.t === "chat") {
       chat.line(msg);
     } else if (msg.t === "error" && CHAT_ERRORS[msg.code]) {
@@ -148,6 +151,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       st.steps.push(...(msg.steps ?? []));
       // 다른 사람이 맞은 것은 이어 그리는 시각에 (내가 맞은 것은 내 화면이 맞은 사람이다)
       st.hits.push(...(msg.hits ?? []).filter((h) => h[1] !== st.me));
+      if (msg.hits?.length) onHits?.(msg.hits);
       if (r?.external.length) {
         onHurt?.(r.external);
         // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/hitlive.mjs): 맞은 일을 받은 수와 그 snap 의 방 시각
@@ -229,6 +233,10 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     },
     get team() {
       return st.team;
+    },
+    // 방 사람 목록 [{ id, name, team, connected }] (점수판, 킬 알림의 팀 색)
+    get players() {
+      return st.players ?? [];
     },
     // 마지막으로 이어 그린 방 시각 (others 를 부른 장의, 구경 시점 기록용)
     get sampleRt() {

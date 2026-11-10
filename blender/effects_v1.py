@@ -19,6 +19,8 @@
     게임은 더하기 섞기로 그려 검은 곳은 보이지 않는다.
   assets/fx/smoke_puff.png (64x64): 총구 연기 한 덩이. 흰 회색, 가장자리로 갈수록 투명. 맞은 자리의 먼지도 색을 곱해 쓴다.
   assets/fx/hole_stone.png, hole_wood.png, hole_metal.png, hole_dirt.png, hole_tile.png (512x512, 2x2 로 촘촘히 계산해 평균): 재질마다 총알 구멍.
+    (2026-11-10 4-7: Blender 의 PNG 는 압축이 약하다. 다시 만들면 python3 tools/pngpack.py assets/fx/hole_*.png 로 그림 그대로 다시 압축한다.
+     첫 로딩 10MB 를 지키는 몫이다, docs/화풍.md 2.2)
     2026-10-11 128 에서 512 로: 저격총 2단계(12°)로 1m 앞 구멍을 보면 텍셀 하나가 화면 2.9px 로 커져 가장자리가 계단처럼 깨졌다. 가운데는 작게 어둡고, 돌은 들쭉날쭉
     깨진 회색 테와 금에 옅은 가루 테, 나무는 결 따라 쪼개진 밝은 생나무 조각, 쇠는 밝게 긁힌 은빛 테와 뻗은 긁힘에 그을음.
   assets/fx/blood_splat.png (128x128): 핏자국. 짙은 붉은 덩어리에 들쭉날쭉한 가장자리, 한쪽으로 튄 방울과 줄기.

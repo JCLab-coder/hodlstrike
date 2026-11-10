@@ -174,58 +174,90 @@ body.menu #crosshair {
 }
 
 /* 쓰러졌을 때 안내 */
-/* 판 끝의 결과 화면 (기획서 4-4). 꾸밈의 기준은 4-7 에서 */
+/* 판 끝의 결과 화면 (기획서 4-4, 꾸밈은 4-7, docs/화풍.md 2.7): 화면 너비의 절반 남짓, 이긴 팀을 팀 색으로 크게, 사람 줄은 팀 색 띠 */
 #result {
+  z-index: 4;
   position: fixed;
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  min-width: 420px;
-  padding: 18px 26px;
-  border-radius: 6px;
-  background: rgba(10, 10, 10, 0.82);
-  color: #f2ead8;
+  box-sizing: border-box;
+  width: 52vw;
+  padding: 0 0 2.2vh;
+  border: 1px solid rgba(242, 234, 216, 0.35);
+  border-radius: 2px;
+  background: rgba(8, 8, 8, 0.86);
+  color: var(--hud-text);
   text-align: center;
   pointer-events: none;
 }
 .result-open #down,
-.result-open #spectate {
+.result-open #spectate,
+.result-open #round-end,
+.board-open #round-end {
   display: none;
 }
 #result h2 {
-  margin: 0 0 8px;
-  font-size: 1.5rem;
+  margin: 0 0 1.2vh;
+  padding: 0.9vh 0;
+  border-bottom: 1px solid rgba(242, 234, 216, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--hud-label);
+  font-size: var(--font-text);
+  font-weight: 700;
+  letter-spacing: 0.3em;
 }
 #result-winner {
-  margin: 4px 0;
-  font-size: 1.3rem;
+  margin: 0.6vh 0;
+  font-size: 5vh;
   font-weight: 800;
   color: #f0b45a;
 }
+#result-winner[data-team="wolf"] {
+  color: var(--hud-wolf);
+}
+#result-winner[data-team="tiger"] {
+  color: var(--hud-tiger);
+}
 #result-score {
-  margin: 4px 0 12px;
-  font-size: 1.1rem;
+  margin: 0 0 1.8vh;
+  font-size: var(--font-big);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 #result-table {
-  width: 100%;
+  width: calc(100% - 4vw);
+  margin: 0 2vw;
   border-collapse: collapse;
-  font-size: 0.95rem;
+  font-size: 2.6vh;
+  font-variant-numeric: tabular-nums;
 }
-#result-table th,
+#result-table th {
+  padding: 0.5vh 1vw;
+  color: var(--hud-label);
+  font-size: var(--font-label);
+  font-weight: 400;
+}
 #result-table td {
-  padding: 3px 8px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 0.6vh 1vw;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+#result-table tr[data-team="wolf"] td:first-child {
+  border-left: 0.6vh solid var(--hud-wolf);
+}
+#result-table tr[data-team="tiger"] td:first-child {
+  border-left: 0.6vh solid var(--hud-tiger);
 }
 #result-table tr[data-team="wolf"] td:nth-child(2) {
-  color: #8fb8ff;
+  color: var(--hud-wolf);
 }
 #result-table tr[data-team="tiger"] td:nth-child(2) {
-  color: #ff9a7a;
+  color: var(--hud-tiger);
 }
 #result-next {
-  margin: 12px 0 0;
-  font-size: 0.85rem;
-  opacity: 0.8;
+  margin: 1.8vh 0 0;
+  color: var(--hud-label);
+  font-size: var(--font-label);
 }
 
 #down {
@@ -238,10 +270,6 @@ body.menu #crosshair {
   font-size: 1.6rem;
   font-weight: 800;
   text-shadow: 0 2px 6px #000;
-}
-
-#hp.low {
-  color: #ff5a4a;
 }
 
 /* 폭발로 둘레가 순간 밝아질 때: 화면 전체를 따뜻한 한 겹으로 덮는다. 짙기는 main.js 가 게임 시계로 정한다
@@ -265,11 +293,6 @@ body.menu #crosshair {
   z-index: 10;
 }
 
-#weapon {
-  font-size: 1.2rem;
-  font-weight: 700;
-}
-
 /* 머리를 맞히면 조준점 아래에 잠깐 뜨는 표시. 보이는 시간과 옅어지기는 main.js 가 게임 시계로 정한다. */
 #headshot {
   position: fixed;
@@ -287,27 +310,31 @@ body.menu #crosshair {
 }
 
 /* 무기 칸 안내: 무기를 바꾸면 1.5초 (view/slothint.js) */
-/* 죽은 뒤 구경 (기획서 4-5). 꾸밈의 기준은 4-7 에서 */
+/* 죽은 뒤 구경 (기획서 4-5, 꾸밈은 4-7) */
 #spectate {
   position: fixed;
   left: 50%;
-  bottom: 120px;
+  bottom: 12vh;
   transform: translateX(-50%);
-  padding: 6px 16px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.55);
-  color: #f2ead8;
+  padding: 0.8vh 1.6vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
   text-align: center;
   pointer-events: none;
 }
 #spectate-who {
-  font-size: 1.05rem;
+  font-size: var(--font-text);
   font-weight: 700;
 }
 #spectate-hint,
 #spectate-all {
-  font-size: 0.85rem;
-  opacity: 0.85;
+  color: var(--hud-label);
+  font-size: var(--font-label);
+}
+/* 구경하는 동안은 내 체력, 방탄, 탄 판을 숨긴다 (기획서 4-7) */
+body.spectating #hud {
+  display: none;
 }
 
 /* 무기 고르기 메뉴 (기획서 4-6). 꾸밈의 기준은 4-7 에서 */
@@ -322,7 +349,7 @@ body.picking #net {
   top: 50%;
   transform: translate(-50%, -50%);
   padding: 14px 20px;
-  border-radius: 6px;
+  border-radius: 2px;
   background: rgba(10, 10, 10, 0.85);
   color: #f2ead8;
   text-align: center;
@@ -367,19 +394,264 @@ body.picking #net {
   opacity: 0.8;
 }
 
-/* 폭탄이 떨어져 있다 (기획서 4-3, 공격팀 화면에만). 화면 정보의 기준은 4-7 에서 */
-#bomb-note {
+/* ------------------------------------------------------------ 화면 정보 (기획서 4-7, 기준은 docs/화풍.md 2.7)
+   글자 크기는 화면 높이의 몫으로 정하고 작은 화면(1280×720)에서 읽히는 가장 작은 px 를 둔다. 글자는 모두 검정 80% 판 위에
+   (흰 바탕 위에서도 대비 4.5 넘게). 판의 모서리는 거의 각지게. 아이콘과 그림 기호는 쓰지 않는다. */
+:root {
+  --font-big: max(20px, 3.3vh);
+  --font-text: max(14px, 2.2vh);
+  --font-label: max(12px, 1.7vh);
+  --hud-panel: rgba(0, 0, 0, 0.8);
+  --hud-text: #f2ead8;
+  --hud-label: #c9b98f;
+  --hud-wolf: #8fb8ff;
+  --hud-tiger: #ff9a7a;
+  --hud-warn: #ff7a68;
+  --hud-bomb: #f0b45a;
+  --hud-edge: 1.5vh;
+}
+
+/* 라운드 줄: 가운데 위. 청랑 점수, 라운드 번호와 남은 시간, 적호 점수 */
+#roundbar {
   position: fixed;
   left: 50%;
-  top: 72px;
+  top: var(--hud-edge);
   transform: translateX(-50%);
-  padding: 5px 14px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.6);
-  color: #f0b45a;
-  font-size: 0.95rem;
+  display: flex;
+  align-items: stretch;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#roundbar[hidden] {
+  display: none;
+}
+#roundbar > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5vh 1.4vh;
+  line-height: 1.15;
+}
+#roundbar .mid {
+  min-width: 13vh;
+  border-left: 1px solid rgba(242, 234, 216, 0.2);
+  border-right: 1px solid rgba(242, 234, 216, 0.2);
+}
+#roundbar .side {
+  min-width: 9vh;
+}
+#roundbar .name {
+  color: var(--hud-label);
+  font-size: var(--font-label);
+  white-space: nowrap;
+}
+#roundbar .wolf .name,
+#roundbar .wolf b {
+  color: var(--hud-wolf);
+}
+#roundbar .tiger .name,
+#roundbar .tiger b {
+  color: var(--hud-tiger);
+}
+#rb-round,
+#rb-phase {
+  color: var(--hud-text);
+  font-size: var(--font-text);
+}
+#roundbar b {
+  font-size: var(--font-big);
+  font-weight: 800;
+}
+#rb-time {
+  min-height: 1.15em;
+}
+#rb-time.bomb {
+  color: var(--hud-warn);
+}
+
+/* 폭탄 상태: 공격팀 화면에만, 라운드 줄 바로 아래 */
+#bomb-status {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--hud-edge) + 8.6vh);
+  transform: translateX(-50%);
+  padding: 0.4vh 1.4vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-bomb);
+  font-size: max(16px, 2.6vh);
+  font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
+}
+#bomb-status[hidden],
+#bomb-status [hidden] {
+  display: none;
+}
+#bomb-state.planted {
+  color: var(--hud-warn);
+}
+#bomb-note {
+  color: var(--hud-bomb);
+}
+
+/* 라운드 끝 글자: 이긴 팀과 까닭 */
+#round-end {
+  position: fixed;
+  left: 50%;
+  top: 16vh;
+  transform: translateX(-50%);
+  padding: 1vh 3vh 1.2vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#round-end-winner {
+  font-size: 5vh;
+  font-weight: 800;
+  line-height: 1.15;
+}
+#round-end-winner[data-team="wolf"] {
+  color: var(--hud-wolf);
+}
+#round-end-winner[data-team="tiger"] {
+  color: var(--hud-tiger);
+}
+#round-end-reason {
+  font-size: var(--font-text);
+}
+
+/* 킬 알림: 오른쪽 아래에서 위로 쌓는다 */
+#killfeed {
+  position: fixed;
+  right: var(--hud-edge);
+  bottom: var(--hud-edge);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4vh;
+  max-width: 32vw;
+  pointer-events: none;
+}
+#killfeed > div {
+  padding: 0.3vh 1vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-label);
+  font-size: var(--font-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+#killfeed .who {
+  color: var(--hud-text);
+  font-weight: 700;
+}
+#killfeed .who.wolf {
+  color: var(--hud-wolf);
+}
+#killfeed .who.tiger {
+  color: var(--hud-tiger);
+}
+#killfeed .head {
+  color: var(--hud-bomb);
+}
+
+/* 피해 표시: 조준점 오른쪽 위, 새 줄이 아래 */
+#dmg {
+  position: fixed;
+  left: calc(50% + 1.6vh);
+  bottom: calc(50% + 0.5vh);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2vh;
+  pointer-events: none;
+}
+#dmg > div {
+  padding: 0.1vh 0.7vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  font-size: var(--font-text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+#dmg .part {
+  color: var(--hud-label);
+}
+#dmg .num {
+  font-weight: 800;
+}
+
+/* 점수판 (Tab): 가운데, 청랑과 적호를 두 칸으로 */
+#board {
+  z-index: 4;
+  position: fixed;
+  left: 50%;
+  top: 16vh;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 1px;
+  border-radius: 2px;
+  background: rgba(242, 234, 216, 0.2);
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+#board[hidden] {
+  display: none;
+}
+#board .team {
+  min-width: 30vw;
+  padding: 1vh 1.4vh 1.4vh;
+  background: rgba(0, 0, 0, 0.86);
+}
+#board h4 {
+  margin: 0 0 0.8vh;
+  font-size: var(--font-text);
+}
+#board [data-team="wolf"] h4 {
+  color: var(--hud-wolf);
+}
+#board [data-team="tiger"] h4 {
+  color: var(--hud-tiger);
+}
+#board h4 b {
+  margin-left: 0.6em;
+  font-size: var(--font-big);
+}
+#board table {
+  width: 100%;
+  border-collapse: collapse;
+}
+#board th {
+  padding: 0.3vh 0.8vh;
+  color: var(--hud-label);
+  font-size: var(--font-label);
+  font-weight: 400;
+  text-align: right;
+}
+#board td {
+  padding: 0.4vh 0.8vh;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: var(--font-text);
+  text-align: right;
+}
+#board th:first-child,
+#board td:first-child {
+  text-align: left;
+}
+#board tr.me td {
+  color: var(--hud-bomb);
 }
 
 #slot-hint {
@@ -396,53 +668,67 @@ body.picking #net {
   pointer-events: none;
 }
 
-/* 왼쪽 아래 화면 정보: 맞힌 수, 남은 탄 */
+/* 왼쪽 아래 화면 정보 (기획서 4-7): 체력, 방탄, 무기와 탄을 한 판에. 맞힌 수는 혼자 하는 판에서만 */
 #hud {
   position: fixed;
-  left: 24px;
-  bottom: 20px;
+  left: var(--hud-edge);
+  bottom: var(--hud-edge);
   display: flex;
-  gap: 14px;
+  align-items: stretch;
+  border-radius: 2px;
+  background: var(--hud-panel);
   pointer-events: none;
-  color: #f2e6c9;
+  color: var(--hud-text);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 1px 2px #000;
+  line-height: 1.15;
 }
 
 #hud .box {
   display: flex;
   align-items: baseline;
-  gap: 6px;
-  padding: 6px 12px;
-  background: rgba(0, 0, 0, 0.35);
-  border-radius: 4px;
+  gap: 0.6vh;
+  padding: 0.5vh 1.2vh;
+}
+
+#hud .box + .box {
+  border-left: 1px solid rgba(242, 234, 216, 0.2);
+}
+
+body[data-net="in-room"] #hud .solo-only {
+  display: none;
 }
 
 #hud .label {
-  font-size: 0.85rem;
-  color: #c9b98f;
+  font-size: var(--font-label);
+  color: var(--hud-label);
+}
+
+#weapon {
+  font-size: var(--font-text);
+  font-weight: 700;
 }
 
 #hits,
 #hp,
+#armor,
 #ammo {
-  font-size: 1.9rem;
-  font-weight: 700;
+  font-size: var(--font-big);
+  font-weight: 800;
 }
 
+#hp.low,
 #ammo.low {
-  color: #ff7a5c;
+  color: var(--hud-warn);
 }
 
 #mag {
-  font-size: 1rem;
-  color: #c9b98f;
+  font-size: var(--font-label);
+  color: var(--hud-label);
 }
 
 #reloading {
-  margin-left: 6px;
-  font-size: 0.9rem;
-  color: #ffd27a;
+  font-size: var(--font-label);
+  color: var(--hud-bomb);
 }
 
 #overlay {
@@ -542,6 +828,17 @@ body.picking #net {
 #net .link button {
   margin: 0;
   white-space: nowrap;
+}
+
+#net .opt {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+#net input[type="checkbox"] {
+  width: auto;
 }
 
 #net .teams button.on {

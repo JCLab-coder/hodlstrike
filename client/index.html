@@ -13,7 +13,20 @@
     <div id="crosshair"><i></i><i></i><i></i><i></i></div>
     <div id="headshot" hidden>헤드샷</div>
     <div id="slot-hint" hidden></div>
-    <div id="bomb-note" hidden>폭탄 떨어짐</div>
+    <!-- 화면 정보 (기획서 4-7, 기준은 docs/화풍.md 2.7, 그리는 것은 src/view/hud.js) -->
+    <div id="roundbar" hidden>
+      <div class="side wolf"><span class="name"><span id="rb-wolf-name">청랑</span> <span id="rb-wolf-side">공격</span></span><b id="rb-wolf">0</b></div>
+      <div class="mid"><span class="name"><span id="rb-round">1라운드</span> <span id="rb-phase">준비</span></span><b id="rb-time"></b></div>
+      <div class="side tiger"><span class="name"><span id="rb-tiger-name">적호</span> <span id="rb-tiger-side">수비</span></span><b id="rb-tiger">0</b></div>
+    </div>
+    <div id="bomb-status" hidden><div id="bomb-state" hidden></div><div id="bomb-note" hidden>폭탄 떨어짐</div></div>
+    <div id="round-end" hidden><div id="round-end-winner"></div><div id="round-end-reason"></div></div>
+    <div id="killfeed"></div>
+    <div id="dmg"></div>
+    <div id="board" hidden>
+      <div class="team" data-team="wolf"><h4>청랑 <b class="score"></b></h4><table><thead><tr><th>이름</th><th>쓰러뜨림</th><th>쓰러짐</th><th>핑</th></tr></thead><tbody></tbody></table></div>
+      <div class="team" data-team="tiger"><h4>적호 <b class="score"></b></h4><table><thead><tr><th>이름</th><th>쓰러뜨림</th><th>쓰러짐</th><th>핑</th></tr></thead><tbody></tbody></table></div>
+    </div>
     <div id="pick" hidden><h3>무기 고르기</h3><div id="pick-list"></div><p>준비 시간에만 고를 수 있다, B 로 닫기</p></div>
     <div id="spectate" hidden><div id="spectate-who"></div><div id="spectate-hint">왼쪽, 오른쪽 버튼으로 바꾸기</div><div id="spectate-all" hidden>같은 팀이 모두 쓰러졌다</div></div>
     <div id="scope" hidden><i></i><i></i><i></i><i></i></div>
@@ -43,7 +56,7 @@
         <span class="label">무기</span>
         <span id="weapon">참매</span>
       </div>
-      <div class="box">
+      <div class="box solo-only">
         <span class="label">맞힘</span>
         <span id="hits">0</span>
       </div>
@@ -71,6 +84,7 @@
         <div class="link"><input id="room-link" readonly /><button id="copy-link">링크 복사</button></div>
         <div class="teams"><button id="team-wolf" data-team="wolf">청랑</button><button id="team-tiger" data-team="tiger">적호</button></div>
         <ul id="roster"></ul>
+        <label class="opt"><input type="checkbox" id="opt-dmg" checked /> 피해 표시</label>
         <p class="hint">화면을 클릭하면 들어갑니다. Enter 는 전체 채팅, T 는 팀 채팅</p>
       </div>
       <p id="net-msg"></p>

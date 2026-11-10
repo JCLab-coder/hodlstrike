@@ -29,6 +29,7 @@ import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP
 const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래된 것부터 버린다
 const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
 const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
+const BOARD_TICKS = ticks(1); // 점수판 소식 간격 (기획서 4-7)
 
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
@@ -178,6 +179,9 @@ function stepRoundOf(room, rt) {
       const drop = !!s.conn && !!s.last?.cycleGrenade && weaponDef(s.game.weapon.id).kind !== "grenade";
       return { id: s.id, team: s.team, connected: !!s.conn, live: !!s.conn && !s.game.health.dead, dead: s.game.health.dead, use: !!s.conn && !!s.last?.use, drop, grounded: p.grounded, x: p.x, y: p.y, z: p.z, yaw: p.yaw, hurt: s.hurtTick === rt };
     });
+  // 이 틱에 갈렸는지 보려고 그 전 결과를 적어 둔다. 해체는 stepBomb 안에서 라운드를 끝내므로 그보다 먼저 (2026-11-10 4-7: 뒤에 적어
+  // 해체로 갈린 라운드가 서버 기록에 남지 않았고, 해체로 판이 끝나면 결과의 사람 줄이 비었다. harness/roundlive.mjs 가 찾았다)
+  const ended = m.result;
   stepBomb(m, rt, people, room.plan.sites ?? []);
   countDeaths(room);
   const alive = {};
@@ -187,7 +191,6 @@ function stepRoundOf(room, rt) {
     if (s.conn) t.connected += 1;
     if (s.conn && !s.game.health.dead) t.alive += 1;
   }
-  const ended = m.result;
   const ev = stepMatch(m, rt, alive);
   if (ev === "prep") startRound(room);
   if (m.result && m.result !== ended) {
@@ -205,6 +208,11 @@ function stepRoundOf(room, rt) {
     const msgs = Object.fromEntries(TEAMS.map((t) => [t, roundMessage(m, rt, t)]));
     for (const seat of room.seats.values()) seat.conn?.send(msgs[seat.team]);
   }
+}
+
+// 점수판 소식: [id, 쓰러뜨린 수, 쓰러진 수, 핑(ms, 서버가 잰 게임 안 왕복의 마지막 값, 없으면 null)]
+export function board(room) {
+  return { t: "board", players: [...room.seats.values()].map((s) => [s.id, statOf(room, s.id).kills, statOf(room, s.id).deaths, s.ping ?? null]) };
 }
 
 export function roster(room) {
@@ -227,7 +235,7 @@ function explode(room, m, rt) {
     const p = s.game.player;
     const away = [p.x - at[0], p.y - at[1], 0];
     const len = dm.hypot(...away) || 1;
-    hurtSeat(room, shooter, null, s, "body", r.raw, armorPenetration, at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt);
+    hurtSeat(room, shooter, null, s, "body", r.raw, armorPenetration, at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt, "bomb");
   }
 }
 
@@ -267,15 +275,16 @@ function bodiesOf(room, me) {
   return out;
 }
 
-// 맞은 사람의 판에 피해를 넣고, 그 사람의 snap 에 같은 자리를 싣고(hurts), 방의 맞힘(hits)에 적는다
-function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, point, dir, shownPart, rt) {
+// 맞은 사람의 판에 피해를 넣고, 그 사람의 snap 에 같은 자리를 싣고(hurts), 방의 맞힘(hits)에 적는다.
+// weapon: 맞힌 무기 id (폭탄 폭발은 "bomb"). 화면의 킬 알림과 피해 표시가 쓴다 (기획서 4-7, 규약 판 12)
+function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, point, dir, shownPart, rt, weapon) {
   const [hit, down] = hurtByOther(victim.game, part, raw, penetration, from);
   if (!hit) return;
   victim.hurtTick = rt; // 해체가 끊긴다 (기획서 4-2)
   // 쓰러뜨린 수 (폭탄전 방, 판마다. 쓰러진 수는 countDeaths 가 무엇으로든 쓰러진 것을 센다)
   if (down && room.stats && shooter.id && shooter.id !== victim.id) statOf(room, shooter.id).kills += 1;
   victim.hurts.push([victim.applied.length - 1, part, raw, penetration, ...from]);
-  room.hits.push([shooter.id, victim.id, shownPart, r3(raw), hit.damage, hit.hp, down ? 1 : 0, rt, victim.game.tick, seq, ...point.map(r3), ...dir.map(r3)]);
+  room.hits.push([shooter.id, victim.id, shownPart, r3(raw), hit.damage, hit.hp, down ? 1 : 0, rt, victim.game.tick, seq, ...point.map(r3), ...dir.map(r3), weapon]);
 }
 
 // 한 사람의 공격 하나를 판정한다. 쏘기, 휘두르기, 찌르기는 쏜 사람에게 판정을 돌려준다 (judged). 폭발은 다른 사람 몸마다
@@ -304,7 +313,7 @@ function judge(room, seat, ev, seq, rt) {
       const away = [p.x - ev.at[0], p.y - ev.at[1], 0];
       const len = dm.hypot(...away) || 1;
       // 방탄복은 폭발을 몸통 피해로 막는다 (혼자 하는 판과 같다)
-      hurtSeat(room, seat, seq, v.seat, "body", r.raw, armorPenetration, ev.at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt);
+      hurtSeat(room, seat, seq, v.seat, "body", r.raw, armorPenetration, ev.at, [p.x, p.y, p.z + 1.1], away.map((x) => x / len), "blast", rt, ev.weapon);
     }
     return;
   }
@@ -314,7 +323,7 @@ function judge(room, seat, ev, seq, rt) {
   // 같은 팀 몸에 막혀 멈춘다 (피해 0, 판정은 그 사람으로 돌려준다)
   if (sameTeam(room, room.seats.get(h.id), seat)) return;
   const def = attackDamageDef(ev);
-  hurtSeat(room, seat, seq, room.seats.get(h.id), h.part, rawDamage(def, h.part, h.dist), def.armorPenetration, ev.origin, h.point, h.dir, h.part, rt);
+  hurtSeat(room, seat, seq, room.seats.get(h.id), h.part, rawDamage(def, h.part, h.dist), def.armorPenetration, ev.origin, h.point, h.dir, h.part, rt, ev.weapon);
 }
 
 // 게임 시계 한 틱: 붙어 있는 자리마다 줄 선 입력 하나(없으면 지난 입력을 들고 간다)로 sim 을 돌리고, 같은 방 다른 사람의 자리와 함께
@@ -369,6 +378,11 @@ export function stepRoom(room) {
   // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
   for (const { seat, ev, seq } of attacks) judge(room, seat, ev, seq, rt);
   if (room.match) stepRoundOf(room, rt);
+  // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다)
+  if (room.match && rt % BOARD_TICKS === 0) {
+    const b = board(room);
+    for (const seat of room.seats.values()) seat.conn?.send(b);
+  }
   // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {

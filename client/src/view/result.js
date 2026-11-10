@@ -13,6 +13,7 @@ export function showResult(r) {
   if (!f) return;
   const name = (t) => TEAM_NAME[t] ?? t;
   document.getElementById("result-winner").textContent = `${name(f.winner)} 이김`;
+  document.getElementById("result-winner").dataset.team = f.winner; // 이긴 팀 색 (style.css, 기획서 4-7)
   document.getElementById("result-score").textContent = `청랑 ${f.score.wolf ?? 0} : ${f.score.tiger ?? 0} 적호`;
   const body = document.querySelector("#result-table tbody");
   // 이긴 팀 먼저, 그 안에서는 쓰러뜨린 수가 많은 차례

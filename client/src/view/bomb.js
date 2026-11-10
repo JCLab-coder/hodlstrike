@@ -5,7 +5,7 @@
 //  - 해체 중: 해체하는 사람 자리에서 DEFUSE_EVERY 초마다 딸깍
 //  - 폭발: 라운드가 폭발로 갈린 소식을 받은 때 onExplode(폭탄 자리)
 // 시각은 방 시각(틱)으로 센다: 받은 snap 의 방 시각에서 실제 시간만큼 나아간 값 (online.roomNow). 규칙은 서버의 틱이 정하고 여기는 소리의 때만.
-//  - 떨어진 폭탄 (4-3): 공격팀만 그 자리를 받는다. 바닥에 옆으로 누인 폭탄을 그리고 '폭탄 떨어짐' 글자를 띄운다 (#bomb-note)
+//  - 떨어진 폭탄 (4-3): 공격팀만 그 자리를 받는다. 바닥에 옆으로 누인 폭탄을 그린다 ('폭탄 떨어짐' 글자는 view/hud.js 의 폭탄 상태 줄)
 // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/bomblive.mjs, droplive.mjs): data-bomb (설치된 방 시각:x:y:z, 그린 자리),
 // data-bomb-beeps (똑딱임 수:마지막 방 시각), data-bomb-dropped (떨어진 방 시각:x:y:z, 그린 자리. 없으면 지운다)
 
@@ -51,9 +51,7 @@ export function createBombView({ scene, load, sounds, positionOf, onExplode }) {
     // 새 round 소식
     onRound(r) {
       st.round = r;
-      const note = document.getElementById("bomb-note");
-      // 준비와 싸움 동안만 (라운드의 끝과 판 끝에는 숨긴다)
-      if (note) note.hidden = !(r.bomb?.dropped && (r.phase === "prep" || r.phase === "fight"));
+      // '폭탄 떨어짐' 글자는 화면 정보의 폭탄 상태 줄이 띄운다 (기획서 4-7, view/hud.js)
       if (r.planted == null) (st.nextBeep = null), (st.shownAt = null);
       if (r.result?.reason === "exploded" && st.explodedRound !== r.round && r.bomb?.at) {
         st.explodedRound = r.round;

@@ -52,6 +52,7 @@ import { createBombView } from "./view/bomb.js";
 import { showResult } from "./view/result.js";
 import { createSpectate } from "./view/spectate.js";
 import { createPickMenu } from "./view/pickmenu.js";
+import { createHud } from "./view/hud.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -258,9 +259,15 @@ const online = createOnline({
     bombView.onRound(r);
     showResult(r);
     roundNow = r;
+    hudView?.round(r);
     pickMenu?.update();
   },
+  // 화면 정보 (기획서 4-7, view/hud.js): 서버가 판정한 맞힘을 받은 그 snap 에서 킬 알림과 피해 표시, 그리고 점수판
+  onHits: (hits) => hudView?.hits(hits),
+  onBoard: (msg) => hudView?.board(msg),
 });
+// 라운드 줄, 폭탄 상태, 라운드 끝 글자, 킬 알림, 피해 표시, 점수판 (기획서 4-7)
+const hudView = createHud(online);
 // 무기 고르기 (기획서 4-6, view/pickmenu.js): 폭탄전 방의 준비 동안 B
 let roundNow = null;
 let primaryNow = null;
@@ -677,6 +684,7 @@ function handleEvent(ev, tick) {
       // 맞은 소리는 맞은 군인의 자리에서 (머리는 1.65m, 몸은 1.1m 높이쯤)
       const t = game.targets.find((x) => x.id === ev.targetId);
       markHit(ev.part, ev.killed, t ? [t.x, t.y, ev.part === "head" ? 1.65 : 1.1] : null, tick);
+      hudView.damage(ev.part, ev.damage); // 피해 표시 (연습 과녁, 기획서 4-7)
       break;
     }
   }
@@ -901,6 +909,8 @@ function showPeer(id, visible) {
 }
 function updateSpectate() {
   const on = online.active && game.noRespawn && game.health.dead;
+  // 구경하는 동안은 내 체력, 방탄, 탄 판을 숨긴다 (style.css 의 body.spectating, 기획서 4-7)
+  document.body.classList.toggle("spectating", on);
   if (!on) {
     if (spectating) {
       if (spectate.target != null) showPeer(spectate.target, true);
@@ -977,6 +987,7 @@ function placeView(alpha) {
   updateFootShadows();
   grenadeViews.update(tickNow, game, blastFx, camera);
   bombView.frame(online.roomNow(performance.now()), performance.now());
+  hudView.frame(online.roomNow(performance.now()), performance.now());
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);
