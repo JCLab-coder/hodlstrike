@@ -93,7 +93,8 @@
     "roundlive": "node roundlive.mjs",
     "hudlook": "node hudlook.mjs",
     "setlive": "node setlive.mjs",
-    "firstlive": "node firstlive.mjs"
+    "firstlive": "node firstlive.mjs",
+    "seoulbomb": "node seoulbomb.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

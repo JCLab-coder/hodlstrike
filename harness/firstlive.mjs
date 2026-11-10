@@ -42,7 +42,9 @@ const record = { label: LABEL, root: SRC, gold: GOLD };
 
 // 페이지 안: 받은 round 와 welcome 의 때, 기다림 판이 보이는 때, 장마다의 시선(data-cam 의 yaw)
 function trace() {
-  const tr = (window.__first = { rounds: [], welcomes: [], waiting: [], cams: [], roster: [] });
+  const tr = (window.__first = { rounds: [], welcomes: [], waiting: [], cams: [], roster: [], moves: [] });
+  // 마우스 움직임 (잠긴 동안): 그 사이 사람이 돌린 만큼은 시선이 바뀌어야 한다
+  document.addEventListener("mousemove", (e) => document.pointerLockElement && e.movementX && tr.moves.push([performance.now(), e.movementX]), true);
   const Orig = window.WebSocket;
   window.WebSocket = class extends Orig {
     constructor(...a) {
@@ -174,7 +176,16 @@ try {
     row(`혼자인 ${GOLD.aloneSec}초 동안 싸움`, `${fights}번 (준비가 다시 열림 ${reps.length}번)`, `${GOLD.aloneFights}번`, fights === GOLD.aloneFights && reps.length >= 2);
     // 준비가 다시 열린 때 앞뒤의 시선
     const yawAt = (t, after) => (after ? tr.cams.find(([x]) => x > t + 120)?.[1] : tr.cams.filter(([x]) => x < t).at(-1)?.[1]);
-    const jumps = reps.map((w) => Math.abs((yawAt(w.t, true) ?? NaN) - (yawAt(w.t, false) ?? NaN)));
+    // 그 사이 마우스로 돌린 만큼(감도 1, 0.0022 라디안/px)은 빼고 견준다. 2026-11-10 4-9 에서 고침: 처음에는 빼지 않아, 1초마다 40px 를
+    // 10px 씩 옮기는 하네스의 마우스 걸음이 재는 120ms 사이에 끼면 0.022 라디안이 '튐' 으로 세어졌다 (판마다 0 이나 0.022). 금은 그대로
+    const camAt = (t, after) => (after ? tr.cams.find(([x]) => x > t + 120) : tr.cams.filter(([x]) => x < t).at(-1));
+    const jumps = reps.map((w) => {
+      const a = camAt(w.t, false);
+      const b = camAt(w.t, true);
+      if (!a || !b) return NaN;
+      const mouse = tr.moves.filter(([t]) => t > a[0] && t <= b[0]).reduce((s, [, dx]) => s + dx, 0);
+      return Math.abs(b[1] - a[1] + mouse * 0.0022);
+    });
     record.yawJumps = jumps;
     const worst = jumps.length ? Math.max(...jumps) : null;
     row("준비가 다시 열린 때 앞뒤로 둘러본 시선의 차이 (yaw)", worst == null || Number.isNaN(worst) ? "못 잼" : `가장 크게 ${worst.toFixed(4)} 라디안 (${jumps.length}번)`, `${GOLD.yawTol} 라디안 안`, worst != null && !Number.isNaN(worst) && worst <= GOLD.yawTol);
