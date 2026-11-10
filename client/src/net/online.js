@@ -118,6 +118,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       chat.show(true);
       inRoomIfReady();
     } else if (msg.t === "roster") {
+      st.players = msg.players;
       el.roster.replaceChildren(
         ...msg.players.map((p) => {
           const li = document.createElement("li");
@@ -204,6 +205,7 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     others(now) {
       const s = st.view.sample(now);
       if (!s) return [];
+      st.sampleRt = s.rt;
       while (st.steps.length && st.steps[0][5] <= s.rt) {
         const [, material, x, y, z] = st.steps.shift();
         onStep?.(material, [x, y, z]);
@@ -223,6 +225,15 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
     get me() {
       return st.me;
     },
+    get team() {
+      return st.team;
+    },
+    // 마지막으로 이어 그린 방 시각 (others 를 부른 장의, 구경 시점 기록용)
+    get sampleRt() {
+      return st.sampleRt ?? null;
+    },
+    // 방 사람 목록의 닉네임 (구경 화면 글자, 글자로만 넣는다)
+    nameOf: (id) => st.players?.find((p) => p.id === id)?.name ?? null,
     // 지금 방 시각 (틱, 소수): 받은 가장 새 snap 의 방 시각에서 실제 시간만큼 나아간 값. 소리의 때를 맞추는 데만 쓴다 (규칙은 서버의 틱)
     roomNow: (now) => (st.snapRt == null ? null : st.snapRt + ((now - st.snapAt) / 1000) * 60),
     // 다른 사람의 받은 가장 새 자리 [x, y, z] (없으면 null)

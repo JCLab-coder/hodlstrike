@@ -49,6 +49,7 @@ import { hitDirection } from "../../shared/sim/health.js";
 import { createGrenadeViews } from "./view/grenades.js";
 import { createBombView } from "./view/bomb.js";
 import { showResult } from "./view/result.js";
+import { createSpectate } from "./view/spectate.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -440,11 +441,12 @@ function addFootShadows() {
 }
 function updateFootShadows() {
   if (!footShadows) return;
-  game.targets.forEach((t, i) => {
-    const m = footShadows[i];
-    m.visible = t.up;
+  // 폭탄전 방은 판에 과녁이 없다 (기획서 4-5): 그늘도 숨긴다
+  footShadows.forEach((m, i) => {
+    const t = game.targets[i];
+    m.visible = !!t?.up;
     // 해가 남서쪽에서 오므로 그늘은 북동쪽으로 조금 (sunDir 은 해 쪽을 가리킨다)
-    m.position.set(t.x - sunDir.x * 0.35, 0.02, -t.y + sunDir.z * 0.35);
+    if (t) m.position.set(t.x - sunDir.x * 0.35, 0.02, -t.y + sunDir.z * 0.35);
   });
 }
 
@@ -856,10 +858,60 @@ function loadMoves() {
   });
   return movesLoading;
 }
+let lastOthers = [];
+let targetsHidden = false;
 function updateOthers(tickNow) {
   if (!soldierModels || !online.active) return;
   peers ??= createPeers(scene, soldierModels, { muzzle: muzzleTextures }, movesGltf);
-  peers.update(online.others(performance.now()), tickNow);
+  lastOthers = online.others(performance.now());
+  peers.update(lastOthers, tickNow);
+}
+
+// 죽은 뒤 구경 (기획서 4-5, view/spectate.js): 폭탄전 방에서 내 판이 쓰러져 있고 다시 태어나지 않는 동안, 같은 팀 산 사람의 눈으로.
+// 마우스 왼쪽 버튼 다음, 오른쪽 버튼 앞. 같은 팀이 모두 쓰러지면 쓰러진 자리 위에서 내려다본다. 보는 사람의 군인 그림은 숨긴다
+const spectate = createSpectate();
+let spectating = false;
+const specEl = { box: document.querySelector("#spectate"), who: document.querySelector("#spectate-who"), hint: document.querySelector("#spectate-hint"), all: document.querySelector("#spectate-all") };
+document.addEventListener("mousedown", (e) => {
+  if (!spectating || !input.locked || input.typing) return;
+  if (e.button === 0) spectate.press(1);
+  if (e.button === 2) spectate.press(-1);
+});
+function showPeer(id, visible) {
+  const root = peers?.views.get(id)?.update.views[0].root;
+  if (root) root.visible = visible;
+}
+function updateSpectate() {
+  const on = online.active && game.noRespawn && game.health.dead;
+  if (!on) {
+    if (spectating) {
+      if (spectate.target != null) showPeer(spectate.target, true);
+      spectate.reset();
+      specEl.box.hidden = true;
+      delete document.body.dataset.spectate;
+      delete document.body.dataset.spectatePool;
+    }
+    spectating = false;
+    return;
+  }
+  spectating = true;
+  const before = spectate.target;
+  const v = spectate.frame(lastOthers, online.team, player, game.boxes);
+  if (before != null && before !== v.target) showPeer(before, true);
+  if (v.target != null) showPeer(v.target, false);
+  const p = v.pose;
+  camera.position.set(p.x, p.z, -p.y);
+  camera.rotation.set(p.pitch, p.yaw, 0);
+  specEl.box.hidden = false;
+  specEl.who.textContent = v.overhead ? "" : `구경: ${online.nameOf(v.target) ?? v.target}`;
+  specEl.who.hidden = v.overhead;
+  specEl.hint.hidden = v.overhead;
+  specEl.all.hidden = !v.overhead;
+  // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/spectatelive.mjs): 보는 사람(또는 overhead), 이어 그린 방 시각, 카메라
+  const f = (x) => x.toFixed(4);
+  document.body.dataset.spectate = `${v.overhead ? "overhead" : v.target}:${(online.sampleRt ?? 0).toFixed(3)}:${f(p.x)}:${f(p.y)}:${f(p.z)}:${f(p.yaw)}:${f(p.pitch)}`;
+  const pool = spectate.pool.join(",");
+  if (document.body.dataset.spectatePool !== pool) document.body.dataset.spectatePool = pool;
 }
 
 // 화면 한 장의 자리를 잡는다 (그리기 전까지): 두 틱 사이 alpha(0~1) 의 카메라, 과녁, 손과 총, 화면 숫자.
@@ -890,8 +942,20 @@ function placeView(alpha) {
   const inv = camera.quaternion.clone().invert();
   viewSun.position.copy(sunDir).applyQuaternion(inv).multiplyScalar(5);
 
-  updateTargets(tickNow);
+  // 폭탄전 방의 판에는 연습 과녁이 없다 (기획서 4-5, welcome 의 noTargets): 과녁 그림을 숨긴다
+  const noTargets = game.targets.length === 0;
+  if (noTargets !== targetsHidden && updateTargets.views) {
+    for (const v of updateTargets.views) v.root.visible = !noTargets;
+    targetsHidden = noTargets;
+  }
+  if (!noTargets) updateTargets(tickNow);
   updateOthers(tickNow);
+  updateSpectate();
+  // 배포 빌드의 하네스가 읽는 기록 (방에 있을 때만, 사람에게는 보이지 않는다): 이 장의 내 판 틱과 카메라 자리, 시선 (평면도 좌표)
+  if (online.active) {
+    const c = camera.position;
+    document.body.dataset.cam = `${tickNow.toFixed(3)}:${c.x.toFixed(4)}:${(-c.z).toFixed(4)}:${c.y.toFixed(4)}:${camera.rotation.y.toFixed(4)}:${camera.rotation.x.toFixed(4)}`;
+  }
   updateFootShadows();
   grenadeViews.update(tickNow, game, blastFx, camera);
   bombView.frame(online.roomNow(performance.now()), performance.now());

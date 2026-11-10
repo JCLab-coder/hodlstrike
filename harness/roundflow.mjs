@@ -21,7 +21,7 @@ import { pathToFileURL } from "node:url";
 
 import { exitWith, makeOutDir, ROOT, table } from "./lib.mjs";
 import "./testseat.mjs";
-import { atSpawn, createBombSession, isFree, plantSpot } from "./bomblib.mjs";
+import { atSpawn, createBombSession, isOpen, plantSpot } from "./bomblib.mjs";
 
 const ARGS = process.argv.slice(2);
 const arg = (name, dflt) => (ARGS.includes(name) ? ARGS[ARGS.indexOf(name) + 1] : dflt);
@@ -72,7 +72,7 @@ for (let y = 10; y < 90 && !PAIRS; y++) {
   const row5 = [];
   for (let x = 6; x < 96 && row5.length < 5; x++) {
     if (row5.length && x - row5.at(-1)[0] < 3) continue;
-    if (isFree(BOXES, x, y) && isFree(BOXES, x, y + 4) && isFree(BOXES, x, y + 2)) row5.push([x, y]);
+    if (isOpen(PLAN, BOXES, x, y) && isOpen(PLAN, BOXES, x, y + 4) && isOpen(PLAN, BOXES, x, y + 2)) row5.push([x, y]);
   }
   if (row5.length === 5) PAIRS = row5;
 }

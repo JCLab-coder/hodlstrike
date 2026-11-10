@@ -23,7 +23,7 @@ import { pathToFileURL } from "node:url";
 
 import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
 import "./testseat.mjs";
-import { atSpawn, isFree, plantSpot as findPlantSpot } from "./bomblib.mjs";
+import { atSpawn, isOpen, plantSpot as findPlantSpot } from "./bomblib.mjs";
 
 const ARGS = process.argv.slice(2);
 const arg = (name, dflt) => (ARGS.includes(name) ? ARGS[ARGS.indexOf(name) + 1] : dflt);
@@ -88,7 +88,7 @@ const BOXES = L.collision.mod?.buildColliders(PLAN) ?? [];
 
 const SITES = PLAN.sites; // [{ id, name, rect: [x0, y0, x1, y1] }]
 const inRect = (r, x, y) => x > r[0] && y > r[1] && x < r[2] && y < r[3];
-const free = (x, y) => isFree(BOXES, x, y);
+const free = (x, y) => isOpen(PLAN, BOXES, x, y);
 // 지점 안 20곳 (가장자리에서 1m 안쪽 격자, 두 지점에 고르게), 둘레 밖 20곳 (네 변에서 1.0 ~ 1.5m 밖)
 function sitePoints() {
   const inside = [];

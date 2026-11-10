@@ -188,7 +188,8 @@ body.menu #crosshair {
   text-align: center;
   pointer-events: none;
 }
-.result-open #down {
+.result-open #down,
+.result-open #spectate {
   display: none;
 }
 #result h2 {
@@ -286,6 +287,29 @@ body.menu #crosshair {
 }
 
 /* 무기 칸 안내: 무기를 바꾸면 1.5초 (view/slothint.js) */
+/* 죽은 뒤 구경 (기획서 4-5). 꾸밈의 기준은 4-7 에서 */
+#spectate {
+  position: fixed;
+  left: 50%;
+  bottom: 120px;
+  transform: translateX(-50%);
+  padding: 6px 16px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #f2ead8;
+  text-align: center;
+  pointer-events: none;
+}
+#spectate-who {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+#spectate-hint,
+#spectate-all {
+  font-size: 0.85rem;
+  opacity: 0.85;
+}
+
 /* 폭탄이 떨어져 있다 (기획서 4-3, 공격팀 화면에만). 화면 정보의 기준은 4-7 에서 */
 #bomb-note {
   position: fixed;

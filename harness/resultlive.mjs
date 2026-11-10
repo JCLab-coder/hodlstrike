@@ -15,7 +15,7 @@ import { join, relative, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, TEST_SEAT, VIEWPORT } from "./lib.mjs";
-import { atSpawn, isFree, plantSpot } from "./bomblib.mjs";
+import { atSpawn, isOpen, plantSpot } from "./bomblib.mjs";
 import { build, makeVideo, sheet } from "./playlive.mjs";
 import { buildColliders } from "../shared/sim/collision.js";
 import { clearLine } from "../shared/sim/grenade.js";
@@ -47,7 +47,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // 자리: 한 줄에 빈자리 (x, y), (x, y + 4). A(청랑)는 북쪽을, B(적호)는 남쪽을 본다. 고개 0 이면 A 의 조준점이 B 의 머리 높이다
 let PAIR = null;
-for (let y = 10; y < 90 && !PAIR; y++) for (let x = 6; x < 96 && !PAIR; x++) if (isFree(BOXES, x, y) && isFree(BOXES, x, y + 4) && isFree(BOXES, x, y + 2) && clearLine(BOXES, [x, y, 1.7], [x, y + 4, 1.5])) PAIR = [x, y];
+for (let y = 10; y < 90 && !PAIR; y++) for (let x = 6; x < 96 && !PAIR; x++) if (isOpen(PLAN, BOXES, x, y) && isOpen(PLAN, BOXES, x, y + 4) && isOpen(PLAN, BOXES, x, y + 2) && clearLine(BOXES, [x, y, 1.7], [x, y + 4, 1.5])) PAIR = [x, y];
 if (!PAIR) throw new Error("마주 설 자리가 없다");
 
 // 페이지 안: 받은 round 소식과 폭탄 기록이 바뀐 시각

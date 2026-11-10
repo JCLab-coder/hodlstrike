@@ -13,10 +13,21 @@ export function isFree(boxes, x, y, r = 0.45) {
   return true;
 }
 
+// 평면도의 칸이 길('.')이나 1층 실내('o')인가. 덩어리('#') 안은 충돌 상자가 없어 서 있을 수는 있어도 바닥 그림이 없고 사람이 올 수 없다
+// (2026-11-10 4-5: 구경 검사의 자리가 덩어리 안이라 내려다본 화면에 바닥 대신 하늘빛이 보였다)
+export function onPath(plan, x, y) {
+  const S = plan.module;
+  const H = plan.size[1];
+  const ch = plan.layout?.[Math.floor((H - y) / S)]?.[Math.floor(x / S)];
+  return ch === "." || ch === "o";
+}
+// 빈자리이고 길이나 실내인가 (폭탄전 하네스가 자리를 고를 때)
+export const isOpen = (plan, boxes, x, y, r) => onPath(plan, x, y) && isFree(boxes, x, y, r);
+
 // 설치 시험 자리: 장터 가운데쯤의 빈자리 P. 그 북쪽 1.1m, 1.7m, 4m 도 비어 있다 (해체하는 사람, 쏘는 사람이 선다)
 export function plantSpot(plan, boxes) {
   const [x0, y0, x1, y1] = plan.sites.find((s) => s.id === "market").rect;
-  const free = (x, y) => isFree(boxes, x, y);
+  const free = (x, y) => isOpen(plan, boxes, x, y);
   for (let dx = 0; dx < 8; dx += 0.5)
     for (const sx of [1, -1]) {
       const x = (x0 + x1) / 2 + sx * dx;

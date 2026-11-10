@@ -17,7 +17,7 @@ import { join, relative, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, TEST_SEAT, VIEWPORT } from "./lib.mjs";
-import { atSpawn, isFree, plantSpot } from "./bomblib.mjs";
+import { atSpawn, isOpen, plantSpot } from "./bomblib.mjs";
 import { build, makeVideo, sheet } from "./playlive.mjs";
 import { buildColliders } from "../shared/sim/collision.js";
 import { clearLine } from "../shared/sim/grenade.js";
@@ -56,7 +56,7 @@ for (let a = 0; a < 360 && !Bspot; a += 15) {
   const b = [P[0] + 5 * Math.sin(r), P[1] + 5 * Math.cos(r)];
   // A 의 뒤(북쪽)는 피한다: A 가 뒤로 걸어 비켜선다
   if (Math.cos(r) > 0.3) continue;
-  if (isFree(BOXES, ...b) && clearLine(BOXES, [b[0], b[1], 1.7], [P[0], P[1], 0.3])) Bspot = b;
+  if (isOpen(PLAN, BOXES, ...b) && clearLine(BOXES, [b[0], b[1], 1.7], [P[0], P[1], 0.3])) Bspot = b;
 }
 if (!Bspot) throw new Error("B 가 설 자리가 없다");
 const B_YAW = yawToward(Bspot, P);

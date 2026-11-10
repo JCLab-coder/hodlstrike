@@ -89,8 +89,8 @@ function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tic
 function joinRules(room, tick) {
   const m = room.match;
   if (!m) return {};
-  if (m.phase === "prep") return { frozenUntil: tick + Math.max(0, m.since + ruleTicks("prepSeconds") - room.tick), noRespawn: true };
-  return { noRespawn: true, spectate: true };
+  if (m.phase === "prep") return { frozenUntil: tick + Math.max(0, m.since + ruleTicks("prepSeconds") - room.tick), noRespawn: true, noTargets: true };
+  return { noRespawn: true, spectate: true, noTargets: true };
 }
 
 // 준비가 열린 틱: 모든 자리를 그 라운드에 맡은 쪽의 시작 자리에서 새 판으로, 준비 동안 멈춤. 붙어 있는 사람에게 새 welcome,
@@ -100,7 +100,7 @@ function startRound(room) {
   if (m.newMatch) (room.stats = new Map()), (m.newMatch = false);
   for (const seat of room.seats.values()) {
     const tick = seat.game.tick;
-    startGame(room, seat, seat.testSpawn, tick, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true });
+    startGame(room, seat, seat.testSpawn, tick, { frozenUntil: tick + ruleTicks("prepSeconds"), noRespawn: true, noTargets: true });
     if (seat.conn) seat.conn.send(welcome(room, seat, false));
     else seat.restarted = true;
   }

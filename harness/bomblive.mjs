@@ -20,7 +20,7 @@ import { join, relative, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, registerFrames, ROOT, table, TEST_SEAT, VIEWPORT } from "./lib.mjs";
-import { atSpawn, isFree, plantSpot } from "./bomblib.mjs";
+import { atSpawn, isOpen, plantSpot } from "./bomblib.mjs";
 import { build, makeVideo, sheet } from "./playlive.mjs";
 import { audioTap, pull } from "./soundtap.mjs";
 import { buildColliders } from "../shared/sim/collision.js";
@@ -63,10 +63,10 @@ for (let a = 180; a < 540 && !(Bspot && A_SPOT); a += 15) {
   const r = (a * Math.PI) / 180;
   const u = [Math.sin(r), Math.cos(r)];
   const b = [P[0] + 5 * u[0], P[1] + 5 * u[1]];
-  if (!isFree(BOXES, ...b) || !clearLine(BOXES, [b[0], b[1], 1.7], [P[0], P[1], 0.1])) continue;
+  if (!isOpen(PLAN, BOXES, ...b) || !clearLine(BOXES, [b[0], b[1], 1.7], [P[0], P[1], 0.1])) continue;
   for (const sgn of [1, -1]) {
     const a2 = [P[0] - sgn * 2 * u[1], P[1] + sgn * 2 * u[0]];
-    if (isFree(BOXES, ...a2) && isFree(BOXES, (a2[0] + P[0]) / 2, (a2[1] + P[1]) / 2)) {
+    if (isOpen(PLAN, BOXES, ...a2) && isOpen(PLAN, BOXES, (a2[0] + P[0]) / 2, (a2[1] + P[1]) / 2)) {
       Bspot = b;
       A_SPOT = a2;
       break;

@@ -49,10 +49,12 @@ export function createGame(plan, seed = 1, spawnId = null, boxes = buildCollider
 }
 
 // 폭탄전 방의 라운드 규칙을 판에 넣는다 (기획서 4-4). 서버가 자리를 새 판으로 시작할 때와 클라이언트가 welcome 을 받을 때 같은 값으로 부른다.
-// frozenUntil: 이 틱 전까지 멈춤, noRespawn: 다시 태어나지 않음, spectate: 쓰러진 채 시작 (판 중간에 들어와 구경)
-export function setRoundRules(g, { frozenUntil = 0, noRespawn = false, spectate = false } = {}) {
+// frozenUntil: 이 틱 전까지 멈춤, noRespawn: 다시 태어나지 않음, spectate: 쓰러진 채 시작 (판 중간에 들어와 구경),
+// noTargets: 연습 과녁(서 있는 과녁, 되쏘는 과녁)을 뺀다 (폭탄전 방, 기획서 4-5)
+export function setRoundRules(g, { frozenUntil = 0, noRespawn = false, spectate = false, noTargets = false } = {}) {
   g.frozenUntil = frozenUntil;
   g.noRespawn = !!noRespawn;
+  if (noTargets) g.targets = [];
   if (spectate) Object.assign(g.health, { dead: true, hp: 0, downTick: g.tick });
 }
 

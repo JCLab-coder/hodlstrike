@@ -15,7 +15,7 @@ import { pathToFileURL } from "node:url";
 
 import { exitWith, makeOutDir, ROOT, table } from "./lib.mjs";
 import "./testseat.mjs";
-import { atSpawn, createBombSession, isFree, plantSpot } from "./bomblib.mjs";
+import { atSpawn, createBombSession, isOpen, plantSpot } from "./bomblib.mjs";
 
 const ARGS = process.argv.slice(2);
 const arg = (name, dflt) => (ARGS.includes(name) ? ARGS[ARGS.indexOf(name) + 1] : dflt);
@@ -83,7 +83,7 @@ function partDrop() {
   try {
     // 가 공격 (폭탄 주인, P), 나 수비 (P 의 4m 북쪽에서 가의 등을 겨눔), 다 공격 (P 의 2.5m 동쪽에서 서쪽을 봄), 라 수비 (멀리)
     // 다 는 P 의 동쪽이나 서쪽 2.5m 빈자리에서 P 를 본다 (나 의 쏘는 줄 밖)
-    const C = [[2.5, 90], [-2.5, -90]].map(([dx, yaw]) => [P[0] + dx, P[1], yaw]).find((c) => isFree(BOXES, c[0], c[1]) && isFree(BOXES, (c[0] + P[0]) / 2, P[1]));
+    const C = [[2.5, 90], [-2.5, -90]].map(([dx, yaw]) => [P[0] + dx, P[1], yaw]).find((c) => isOpen(PLAN, BOXES, c[0], c[1]) && isOpen(PLAN, BOXES, (c[0] + P[0]) / 2, P[1]));
     if (!C) throw new Error("다 가 설 자리가 없다");
     const s = session([
       { name: "가", team: "wolf", spawn: at(P[0], P[1], 180) },
@@ -242,7 +242,7 @@ function gunCase(weapon, same, attacks = GOLD.attacks, seed = 4300) {
 function blastCase(kind, same, round) {
   const r = kind === "frag" ? 2.5 : 3;
   // 여덟 쪽 가운데 빈자리 넷
-  const spots = Array.from({ length: 8 }, (_, k) => [P[0] + r * Math.sin((k * Math.PI) / 4), P[1] + r * Math.cos((k * Math.PI) / 4)]).filter((p) => isFree(BOXES, ...p)).slice(0, 4);
+  const spots = Array.from({ length: 8 }, (_, k) => [P[0] + r * Math.sin((k * Math.PI) / 4), P[1] + r * Math.cos((k * Math.PI) / 4)]).filter((p) => isOpen(PLAN, BOXES, ...p)).slice(0, 4);
   const victimTeam = same ? "wolf" : "tiger";
   const people = [{ name: "던", team: "wolf", spawn: at(P[0], P[1], 0), pitch: -1.5 }, ...spots.map((p, k) => ({ name: `맞${k}`, team: victimTeam, spawn: at(p[0], p[1], 0) }))];
   if (same) people.push({ name: "곁수", team: "tiger", spawn: "defend_1" });
@@ -348,7 +348,7 @@ function partFlash() {
     let measured = 0;
     for (const round of [0, 1]) {
       // 던지는 사람은 P 에서 발밑에. 둘레 3m 넷: 둘은 터지는 쪽을 보고 둘은 등지거나 옆을 본다
-      const spots = [[3, 0, 90], [-3, 0, round ? -90 : 0], [0, 3, 180], [0, -3, round ? 90 : 180]].map(([dx, dy, yaw]) => ({ x: P[0] + dx, y: P[1] + dy, yaw })).filter((p) => isFree(BOXES, p.x, p.y));
+      const spots = [[3, 0, 90], [-3, 0, round ? -90 : 0], [0, 3, 180], [0, -3, round ? 90 : 180]].map(([dx, dy, yaw]) => ({ x: P[0] + dx, y: P[1] + dy, yaw })).filter((p) => isOpen(PLAN, BOXES, p.x, p.y));
       const people = [{ name: "던", team: "wolf", spawn: at(P[0], P[1], 0), pitch: -1.5 }, ...spots.map((p, k) => ({ name: `봄${k}`, team: k % 2 ? "tiger" : "wolf", spawn: at(p.x, p.y, p.yaw) }))];
       const s = session(people, { seed: 4400 + round });
       if (!s.room) throw new Error("방을 열지 못함");
