@@ -67,7 +67,9 @@ while (done < rounds) {
     for (const me of s.bots) me.rounds.length = Math.min(me.rounds.length, 0);
   }
 }
-J.settle((me) => me.steps, Infinity);
+// 판을 멈춘 틱 둘레(마지막 6틱)의 소리는 snap 이 아직 나가기 전이라 견주지 않는다 (2026-11-12 5-3: Infinity 로 견줘 14개를 '크기 0' 으로 셌다)
+J.settle((me) => me.steps, s.room.tick);
+const unsettled = J.pending.length;
 parentPort.postMessage({
   seed,
   rounds: done,

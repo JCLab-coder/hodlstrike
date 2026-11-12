@@ -25,6 +25,8 @@
 //                                             rt 는 방 시각 (방이 돈 틱 수), tick 은 내 판의 다음 틱, applied 는 지난 snap 뒤로 돈 내 틱마다 쓴
 //                                             입력 번호 (들고 간 틱은 null), digest 는 마지막 틱 뒤의 지문, others 는 같은 방 다른 사람
 //                                             (encodeOther 의 배열), steps 는 그동안 난 다른 사람의 발소리 [id, 재질, x, y, z, 방 시각]
+//                                             (5-3) shots: 그동안 다른 사람이 쏜 것 [id, 무기, 쏜 자리 x, y, z, 방 시각], bursts: 다른 사람의 수류탄이
+//                                             터진 것 [id, 무기, x, y, z, 방 시각] (화면이 그 자리에서 소리를 낸다. 내 것은 내 판이 낸다)
 //                                             (3-7) hurts: 내가 맞은 것 [applied 의 몇 번째 틱 뒤, 부위, 방어구 전 피해, 관통력, 쏜 자리 x, y, z],
 //                                             judged: 내 공격의 판정 [입력 번호(들고 간 틱은 null), 맞은 사람 id(없으면 0), 부위],
 //                                             hits: 방의 맞힘 모두 [쏜 사람, 맞은 사람, 부위('blast' 는 폭발), 방어구 전 피해, 피해, 남은 체력,
@@ -47,9 +49,9 @@
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 12; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+export const PROTOCOL = 13; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
 // 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
-// noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7)
+// noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7), 13: 남의 총소리와 수류탄 (snap 의 shots, bursts, 5-3)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)

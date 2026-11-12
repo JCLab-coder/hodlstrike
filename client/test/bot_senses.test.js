@@ -36,18 +36,23 @@ test("알아챈 것: 칸이 정해져 있고 들은 소리에는 낸 사람이 �
   assert.ok(ax !== undefined);
   const world = { tick: 10, people: [person(1, "wolf", ax, ay), person(2, "tiger", ax, ay + 5, Math.PI)], smokes: [], noises: [{ kind: "step", by: 2, at: [ax, ay + 5, 0], material: "dirt" }] };
   const pc = perceive(s, world, 1);
-  assert.deepEqual(Object.keys(pc).sort(), ["heard", "me", "memory", "seen", "tick"]);
+  assert.deepEqual(Object.keys(pc).sort(), ["heard", "me", "memory", "round", "seen", "tick"]);
   assert.deepEqual(Object.keys(pc.memory).sort(), ["heard", "seen"]);
   assert.equal(pc.seen.length, 1);
   assert.deepEqual(Object.keys(pc.seen[0]).sort(), ["at", "dist", "id", "team"]);
   assert.equal(pc.heard.length, 1);
   assert.deepEqual(Object.keys(pc.heard[0]).sort(), ["dir", "dist", "kind", "tick"]);
   assert.ok(Object.isFrozen(pc));
-  // 다른 사람의 총소리는 화면이 내지 않으므로 듣지 않는다 (shared/hearing.js 의 ON_SCREEN)
+  // 다른 사람의 총소리는 화면이 내므로 (5-3, 규약 판 13) 같은 셈으로 듣는다. 낸 사람은 싣지 않는다
   const shot = perceive(s, { ...world, tick: 11, noises: [{ kind: "shot", by: 2, at: [ax, ay + 5, 1.7], weapon: "rifle" }] }, 1);
-  assert.equal(shot.heard.length, 0);
+  assert.equal(shot.heard.length, 1);
+  assert.equal(shot.heard[0].kind, "shot");
+  assert.ok(!("by" in shot.heard[0]) && !("id" in shot.heard[0]));
+  // 내가 쏜 소리는 남의 소리로 듣지 않는다
+  const mine = perceive(s, { ...world, tick: 12, noises: [{ kind: "shot", by: 1, at: [ax, ay, 1.7], weapon: "rifle" }] }, 1);
+  assert.equal(mine.heard.length, 0);
   // 하얀 화면이면 못 본다
-  const white = perceive(s, { ...world, tick: 12, people: [{ ...person(1, "wolf", ax, ay), white: 0.9 }, person(2, "tiger", ax, ay + 5)] }, 1);
+  const white = perceive(s, { ...world, tick: 13, people: [{ ...person(1, "wolf", ax, ay), white: 0.9 }, person(2, "tiger", ax, ay + 5)] }, 1);
   assert.equal(white.seen.length, 0);
   // 걷는 봇은 알아챈 것만으로 입력을 낸다
   const it = think(createWalker({ map, seed: 3 }), pc);

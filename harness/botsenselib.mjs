@@ -29,6 +29,7 @@ export async function loadSrc(root) {
     HEAR: await opt("shared/hearing.js"),
     SENSES: await opt("shared/bot/senses.js"),
     WALKER: await opt("shared/bot/walker.js"),
+    BOT: await opt("shared/bot/bot.js"),
   };
   m.ready = !!(m.MAP && m.HEAR && m.SENSES && m.WALKER && m.ROOM.senseWorld);
   m.missing = [["shared/hearing.js", m.HEAR], ["shared/bot/senses.js", m.SENSES], ["shared/bot/walker.js", m.WALKER], ["server/src/room.js 의 senseWorld", m.ROOM.senseWorld]].filter(([, v]) => !v).map(([k]) => k);
@@ -74,6 +75,8 @@ export function createJudge(mods, params, { bodyKs = [0.5, 1.1, 1.6], streakTick
     bad: [], // 걸린 일 (그림과 기록)
     trace: [],
     keepTrace,
+    heardKinds: {},
+    silentKinds: {},
   };
   const streak = new Map(); // "봇:상대" → { len, seen }
   const mem = new Map(); // "봇:상대" → { last, held }
@@ -189,21 +192,32 @@ export function createJudge(mods, params, { bodyKs = [0.5, 1.1, 1.6], streakTick
         keep.push(x);
         continue;
       }
-      const steps = (stepsOf(x.bot.me) ?? []).filter((s) => s[5] === x.t);
-      const want = x.h.kind === "step" ? steps : [];
+      // 그 틱에 그 봇의 snap 으로 온 같은 종류의 소리 (발소리 steps, 총소리 shots, 수류탄 bursts. 폭탄 소리는 이 셈에 넣지 않는다)
+      const me = x.bot.me;
+      const src = x.h.kind === "step" ? stepsOf(me) ?? [] : x.h.kind === "shot" ? me.shots ?? [] : x.h.kind === "burst" ? me.bursts ?? [] : null;
+      if (src === null) continue;
+      const want = src.filter((s) => s[5] === x.t);
       let best = 0;
       let bestOff = Infinity;
       for (const s of want) {
         const at = [s[2], s[3], s[4]];
         const d = Math.hypot(at[0] - x.ear[0], at[1] - x.ear[1], at[2] - x.ear[2]);
-        const L = HEAR ? HEAR.loudness("step", d, { material: s[1] }) : 0;
+        const L = HEAR ? HEAR.loudness(x.h.kind, d, x.h.kind === "step" ? { material: s[1] } : { weapon: s[1] }) : 0;
         const off = Math.abs(wrap(Math.atan2(-(at[0] - x.ear[0]), at[1] - x.ear[1]) - x.h.dir));
         if (off < bestOff) (bestOff = off), (best = L);
       }
-      if (!(best > 0)) (J.silent++, J.bad.push({ t: x.t, kind: "소리 0", bot: x.bot.id, at: x.ear.slice(0, 2) }));
+      J.heardKinds[x.h.kind] = (J.heardKinds[x.h.kind] ?? 0) + 1;
+      if (!(best > 0)) (J.silent++, (J.silentKinds[x.h.kind] = (J.silentKinds[x.h.kind] ?? 0) + 1), J.bad.push({ t: x.t, kind: `소리 0 (${x.h.kind})`, bot: x.bot.id, at: x.ear.slice(0, 2) }));
       else J.dirOff = Math.max(J.dirOff, bestOff);
     }
     J.pending = keep;
+  };
+  // 소리만 견줄 때 (봇 판단 검사): 들은 것을 미뤄 둔다
+  J.hear = (b) => {
+    for (const h of b.pc.heard) {
+      J.heard++;
+      J.pending.push({ t: h.tick, bot: b, h, ear: G.eyePosition(b.seat.game.player) });
+    }
   };
   return J;
 }
@@ -213,10 +227,21 @@ export function createJudge(mods, params, { bodyKs = [0.5, 1.1, 1.6], streakTick
 // me: createBombSession 의 사람. move: 걷는가 (false 면 서서 돌아보기만), fixed: 하네스가 시선을 정한다 (감각만 잰다)
 export function attachBot(mods, botMap, me, { move = true, fixed = false, seed = 1, level = "normal" } = {}) {
   me.bot = { senses: mods.SENSES.createSenses({ map: botMap, level }), mind: fixed ? null : mods.WALKER.createWalker({ map: botMap, seed, move }), pc: null, fixed };
+  collectSounds(me);
+}
+
+// snap 으로 온 남의 소리 (발소리, 총소리, 수류탄)를 사람 쪽에 모은다 (정답 견주기)
+export function collectSounds(me) {
   me.steps = [];
+  me.shots = [];
+  me.bursts = [];
   const take = me.take;
   me.take = (m) => {
-    if (m.t === "snap" && m.steps?.length) for (const s of m.steps) me.steps.push(s);
+    if (m.t === "snap") {
+      if (m.steps?.length) for (const s of m.steps) me.steps.push(s);
+      if (m.shots?.length) for (const s of m.shots) me.shots.push(s);
+      if (m.bursts?.length) for (const s of m.bursts) me.bursts.push(s);
+    }
     take(m);
   };
 }
@@ -242,5 +267,28 @@ export function botsTick(mods, s, bots) {
 
 // 걷는 봇 열 사람의 발소리 기록을 줄인다 (긴 판)
 export function trimSteps(bots, t) {
-  for (const me of bots) if (me.steps.length > 400) me.steps = me.steps.filter((s) => s[5] > t - 30);
+  for (const me of bots)
+    for (const k of ["steps", "shots", "bursts"]) if (me[k]?.length > 400) me[k] = me[k].filter((s) => s[5] > t - 30);
+}
+
+// ------------------------------------------------------------ 판단과 몸이 있는 봇 (5-3)
+
+// stay: { at, lookYaw } 이면 그 자리에 서서 할 일 없이 (장면 판), 싸움은 그대로. level: 'easy' | 'normal'
+export function attachMind(mods, botMap, me, { level = "normal", seed = 1, stay = null } = {}) {
+  me.bot = { senses: mods.SENSES.createSenses({ map: botMap, level }), mind: mods.BOT.createBot({ map: botMap, level, seed, stay }), pc: null, level };
+  collectSounds(me);
+}
+
+// 틱마다 (s.step 바로 뒤): 세상 → 감각 → 봇 → 다음 틱의 input 과 무기 고르기 소식. rec 이면 봇마다 보낸 것을 적는다 (같은 입력 다시 돌리기)
+export function mindsTick(mods, s, bots, rec = null) {
+  const world = mods.ROOM.senseWorld(s.room);
+  for (const me of bots) {
+    const seat = s.seat(me);
+    if (!seat || !me.bot) continue;
+    me.bot.pc = mods.SENSES.perceive(me.bot.senses, world, seat.id);
+    const out = mods.BOT.think(me.bot.mind, me.bot.pc);
+    me.ctrl = { ...NEUTRAL, ...out.input };
+    if (out.pick) me.send({ t: "pick", weapon: out.pick });
+    if (rec) rec.push({ t: s.t, name: me.name, input: { ...me.ctrl }, pick: out.pick ?? null });
+  }
 }

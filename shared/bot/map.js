@@ -1003,3 +1003,48 @@ export function randomSpot(m, rng) {
   }
   return null;
 }
+
+/** a 에서 b 까지 몸(반지름 PLAYER.radius)이 곧게 지나가는가 (봇의 몸이 길의 점을 건너뛸 때, 기획서 5-3) */
+export function walkable(m, a, b) {
+  return passes(m, a, b, PLAYER.radius + 1e-3);
+}
+
+/** (x, y) 칸 가운데의 빈 거리 (몸에 걸리는 상자까지, clearCap 까지). 좁은 곳(문간, 골목)인지 볼 때 */
+export function clearanceAt(m, x, y) {
+  return m.clear[cellOf(m, x, y)];
+}
+
+/** at 에서 r 안의 걷는 칸(끝 칸 말고, 빈 거리 0.35m 넘게)을 at 에 가까운 차례로 (봇이 폭탄 둘레에 설 자리, 기획서 5-3) */
+export function spotsNear(m, at, r) {
+  const out = [];
+  const i0 = Math.max(0, Math.floor((at[0] - r) / m.cell));
+  const i1 = Math.min(m.nx - 1, Math.floor((at[0] + r) / m.cell));
+  const j0 = Math.max(0, Math.floor((at[1] - r) / m.cell));
+  const j1 = Math.min(m.ny - 1, Math.floor((at[1] + r) / m.cell));
+  for (let j = j0; j <= j1; j += 2)
+    for (let i = i0; i <= i1; i += 2) {
+      const k = j * m.nx + i;
+      if (!m.reach[k] || m.leaf[k] >= 0 || m.clear[k] < 0.35) continue;
+      const c = centerOf(m, k);
+      const d = dm.hypot(c[0] - at[0], c[1] - at[1]);
+      if (d <= r) out.push([d, c]);
+    }
+  return out.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+}
+
+/** at 둘레 r 안 칸 가운데 걷는 칸의 몫 (0 ~ 1). 좁은 길이나 문간인지 볼 때 (봇이 지킬 자리를 고를 때, 기획서 5-3) */
+export function openAround(m, at, r) {
+  let n = 0;
+  let w = 0;
+  const i0 = Math.max(0, Math.floor((at[0] - r) / m.cell));
+  const i1 = Math.min(m.nx - 1, Math.floor((at[0] + r) / m.cell));
+  const j0 = Math.max(0, Math.floor((at[1] - r) / m.cell));
+  const j1 = Math.min(m.ny - 1, Math.floor((at[1] + r) / m.cell));
+  for (let j = j0; j <= j1; j++)
+    for (let i = i0; i <= i1; i++) {
+      if (dm.hypot((i + 0.5) * m.cell - at[0], (j + 0.5) * m.cell - at[1]) > r) continue;
+      n++;
+      if (m.reach[j * m.nx + i]) w++;
+    }
+  return n ? w / n : 0;
+}

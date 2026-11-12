@@ -51,7 +51,7 @@ function smoked(smokes, a, b) {
 export function perceive(s, world, selfId) {
   const me = world.people.find((q) => q.id === selfId);
   const t = world.tick;
-  if (!me) return Object.freeze({ tick: t, me: null, seen: [], heard: [], memory: { seen: [], heard: [] } });
+  if (!me) return Object.freeze({ tick: t, me: null, round: null, seen: [], heard: [], memory: { seen: [], heard: [] } });
   const P = s.p;
   const seen = [];
   if (me.alive && me.white < P.blindWhite) {
@@ -112,7 +112,9 @@ export function perceive(s, world, selfId) {
   }
   return Object.freeze({
     tick: t,
-    me: { id: me.id, team: me.team, x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, hp: me.hp, dead: me.dead, white: me.white },
+    me: { id: me.id, team: me.team, x: me.x, y: me.y, z: me.z, vx: me.vx ?? 0, vy: me.vy ?? 0, yaw: me.yaw, pitch: me.pitch, hp: me.hp, dead: me.dead, white: me.white, weapon: me.weapon ? { ...me.weapon } : null },
+    // 그 봇 팀의 사람 화면이 받는 round 소식 (5-3). 자유 방이면 null
+    round: world.rounds?.[me.team] ? structuredClone(world.rounds[me.team]) : null,
     seen,
     heard,
     memory: { seen: memSeen, heard: memHeard },

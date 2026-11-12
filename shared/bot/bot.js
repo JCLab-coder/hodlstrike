@@ -1,0 +1,23 @@
+// 봇 하나 (기획서 5-3, docs/봇.md 2-3): 알아챈 것(percept, shared/bot/senses.js) → 판단(mind.js) → 몸(body.js) → 사람과 같은 input.
+// 준비 동안 라운드마다 한 번 무기 고르기 소식(참매)을 낸다 (사람이 B 메뉴에서 한 줄을 누른 것과 같은 소식). 서버, 방, 판을 부르지 않는다.
+
+import { BODY, act, createBody } from "./body.js";
+import { createMind, decide } from "./mind.js";
+
+export { BODY };
+
+export function createBot({ map, level = "normal", seed = 1, stay = null }) {
+  return { level, mind: createMind({ map, seed, stay }), body: createBody({ map, level, seed: seed * 31 + 7 }), pickedRound: null, task: null };
+}
+
+// 한 틱: { input, pick, task }
+export function think(bot, pc) {
+  if (!pc?.me) return { input: {}, pick: null, task: null };
+  const intent = decide(bot.mind, pc);
+  const input = act(bot.body, pc, intent);
+  let pick = null;
+  const r = pc.round;
+  if (r && r.phase === "prep" && bot.pickedRound !== `${r.round}:${r.since}`) (pick = "rifle"), (bot.pickedRound = `${r.round}:${r.since}`);
+  bot.task = intent.task;
+  return { input, pick, task: intent.task };
+}

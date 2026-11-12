@@ -23,17 +23,17 @@ const ERRORS = { badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: 
 const NICK_KEY = "hodlstrike.nick";
 
 // game, plan: 화면의 내 판과 평면도 (서버에 붙으면 그 판을 서버의 시드와 시작 자리로 새로 시작한다).
-// onWelcome(msg): 서버가 자리를 주었다 (처음, 팀을 바꿈. 다시 붙어 돌아온 것은 resumed). onStep(재질, 자리): 다른 사람의 발소리.
+// onWelcome(msg): 서버가 자리를 주었다 (처음, 팀을 바꿈. 다시 붙어 돌아온 것은 resumed). onStep(재질, 자리): 다른 사람의 발소리. onShot(무기, 자리), onBurst(무기, 자리): 다른 사람의 총소리와 수류탄 터짐 (5-3).
 // input: 게임의 입력 상태 (채팅을 치는 동안 게임 키를 막는다, net/chat.js)
 // onHit(맞힘, 그리는 방 시각): 서버가 정한 맞힘 (protocol.js 의 hits 한 줄), onHurt(일 목록): 내가 맞아 일어난 일 (playerHit, playerDown)
 // onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
 // onHits(맞힘 목록): snap 을 받은 때 방의 맞힘 모두 (화면 정보의 킬 알림과 피해 표시, 4-7), onBoard(소식): 점수판 (4-7)
 // onRoster(사람 목록): 방 사람 목록이 바뀌었다 (기다림 판, 4-8)
-export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHurt, onRound, onHits, onBoard, onRoster }) {
+export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onBurst, onHit, onHurt, onRound, onHits, onBoard, onRoster }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
-  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], hits: [], latest: [] };
+  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [] };
   const q = new URLSearchParams(location.search);
   // 주소의 ?spawn= 은 그대로 싣지만 서버는 하네스가 띄울 때만 받는다 (harness/testseat.mjs, 시작 자리는 서버가 정한다).
   // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
@@ -47,7 +47,8 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
   }
   let hurtCount = 0;
   let simShown = 0;
-  let hitCount = 0;
+  let judgedCount = 0;
+let hitCount = 0;
   const chat = createChat({ input, active: () => st.welcomed, send: (text, team) => st.conn?.send({ t: "chat", text, team }) });
 
   try {
@@ -156,7 +157,12 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       }
       // 내 판을 막을 다른 사람의 몸은 받은 가장 새 자리로 (이어 그린 자리는 늦춤만큼 옛 자리다, 기획서 3-7)
       st.latest = (msg.others ?? []).map(decodeOther);
+      // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/netshots.mjs): 내 공격마다 서버가 돌려준 판정의 수
+      if (msg.judged?.length) document.body.dataset.judged = String((judgedCount += msg.judged.length));
       st.steps.push(...(msg.steps ?? []));
+      // 남의 총소리와 수류탄 터짐 (기획서 5-3): 발소리처럼 이어 그리는 시각에 낸다
+      st.shots.push(...(msg.shots ?? []));
+      st.bursts.push(...(msg.bursts ?? []));
       // 다른 사람이 맞은 것은 이어 그리는 시각에 (내가 맞은 것은 내 화면이 맞은 사람이다)
       st.hits.push(...(msg.hits ?? []).filter((h) => h[1] !== st.me));
       if (msg.hits?.length) onHits?.(msg.hits);
@@ -223,6 +229,14 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onHit, onHu
       while (st.steps.length && st.steps[0][5] <= s.rt) {
         const [, material, x, y, z] = st.steps.shift();
         onStep?.(material, [x, y, z]);
+      }
+      while (st.shots.length && st.shots[0][5] <= s.rt) {
+        const [, weapon, x, y, z] = st.shots.shift();
+        onShot?.(weapon, [x, y, z]);
+      }
+      while (st.bursts.length && st.bursts[0][5] <= s.rt) {
+        const [, weapon, x, y, z] = st.bursts.shift();
+        onBurst?.(weapon, [x, y, z]);
       }
       while (st.hits.length && st.hits[0][7] <= s.rt) {
         const h = st.hits.shift();

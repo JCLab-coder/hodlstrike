@@ -23,9 +23,9 @@ export function beepInterval(left) {
   return S.fastEnd + (S.fastStart - S.fastEnd) * (Math.max(0, left) / S.fastFrom);
 }
 
-// 다른 사람에게서 난 소리를 멀티의 화면이 내는가 (2026-11-12). 서버는 다른 사람의 발소리(snap 의 steps)와 폭탄 판(round)만 보낸다.
-// 다른 사람의 총소리와 수류탄 터짐은 보내지 않아 화면이 내지 않는다 (3단계부터). 화면이 내게 되면 여기를 고친다
-export const ON_SCREEN = { step: true, shot: false, burst: false, bombBeep: true, bombKey: true, bombDefuse: true, bombExplode: true };
+// 다른 사람에게서 난 소리를 멀티의 화면이 내는가. 서버는 다른 사람의 발소리(snap 의 steps), 총소리(shots), 수류탄 터짐(bursts),
+// 폭탄 판(round)을 보낸다. 2026-11-12 5-2 까지는 총소리와 수류탄을 보내지 않아 false 였다 (5-3 에서 규약 판 13 으로 보냈다)
+export const ON_SCREEN = { step: true, shot: true, burst: true, bombBeep: true, bombKey: true, bombDefuse: true, bombExplode: true };
 
 // 거리 d (m) 의 감쇠 (Web Audio 의 inverse: ref / (ref + rolloff × (max(d, ref) - ref)))
 export function airGain(d) {

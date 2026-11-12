@@ -96,7 +96,9 @@
     "firstlive": "node firstlive.mjs",
     "seoulbomb": "node seoulbomb.mjs",
     "botmap": "node botmap.mjs",
-    "botsense": "node botsense.mjs"
+    "botsense": "node botsense.mjs",
+    "netshots": "node netshots.mjs",
+    "botmind": "node botmind.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

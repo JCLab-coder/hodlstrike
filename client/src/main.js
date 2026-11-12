@@ -239,6 +239,16 @@ const online = createOnline({
   onStep(material, at) {
     sounds.footstep(material, at);
   },
+  // 다른 사람의 총소리와 수류탄 터짐 (기획서 5-3): 그 자리에서 (멀면 먼 녹음으로 건너간다, 내 총소리와 같은 셈). 가까운 세열이면 귀가 먹먹하다
+  onShot(weapon, at) {
+    sounds.enemyShot(at, weapon);
+  },
+  onBurst(weapon, at) {
+    const eye = eyePosition(game.player);
+    const near = weapon === "frag" && Math.hypot(at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]) <= DEAF.meters;
+    if (near) deafTick = game.tick;
+    sounds.burst(weapon, at, near);
+  },
   // 서버가 정한 맞힘 (기획서 3-7): 이어 그리는 시각이 판정의 방 시각에 닿은 장에 맞은 사람 몸에 피와 움찔
   onHit(h) {
     const [, victim, part, , , , killed, , , , px, py, pz, dx, dy, dz] = h;
