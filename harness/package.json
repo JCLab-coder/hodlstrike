@@ -94,7 +94,8 @@
     "hudlook": "node hudlook.mjs",
     "setlive": "node setlive.mjs",
     "firstlive": "node firstlive.mjs",
-    "seoulbomb": "node seoulbomb.mjs"
+    "seoulbomb": "node seoulbomb.mjs",
+    "botmap": "node botmap.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

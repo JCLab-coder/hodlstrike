@@ -29,6 +29,8 @@ const JOBS = [
   ["빛 굽기 검사", "node", ["maplight.mjs"]],
   ["굽기 정답 검사", "node", ["maptruth.mjs"]],
   ["충돌 검사", "node", ["mapsolid.mjs"]],
+  // 봇 (docs/하네스.md 52장). 길 찾기 시간을 재므로 혼자
+  ["봇의 지도 (바른 걸을 곳 덮음, 길 찾기 2,000쌍의 시간과 길이, 엄폐, 설치, 목. 기획서 5-1)", "node", ["botmap.mjs"], ".", "live"],
   // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
   ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
@@ -117,7 +119,7 @@ const JOBS = [
 // 폭탄전의 배포 빌드 크롬 검사는 실제 시계로 100ms, 1초, 녹음 간격을 잰다 (2026-11-10 4-10 에서 옮김: 4-2 ~ 4-9 에 더할 때 '같이' 에 두었다)
 // 피(bloodlive)는 0.1초 안의 화면 전송 장으로, 프레임 기록 읽기(frametrace)는 느린 1% 로 재므로 혼자 돈다 (2026-11-10 4-10 에서 옮김: '같이' 에서
 // 다른 검사와 겹친 편 마무리에서 화면 전송 장 사이가 233ms 까지 벌어져 피 하나를 0px 로 세었고, 두 프레임 셈의 느린 1% 가 5.3fps 갈렸다)
-const ALONE = new Set(["bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
+const ALONE = new Set(["botmap.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지
