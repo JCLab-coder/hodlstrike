@@ -6,8 +6,9 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
+import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
 const EMPTY_TICKS = ticks(ROOM_EMPTY_SECONDS);
@@ -26,6 +27,13 @@ export function connect(lobby, send, kick = () => {}) {
 
 // 연결이 끊겼다. drop: 자리를 비워 두지 않고 바로 지운다 ('bye', 장난)
 export function disconnect(lobby, conn, { drop = false } = {}) {
+  // 봇과 바꿀 차례를 기다리던 사람 (기획서 5-4): 줄에서 뺀다
+  if (conn.waitRoom) {
+    const w = conn.waitRoom.waiting ?? [];
+    const i = w.findIndex((x) => x.conn === conn);
+    if (i >= 0) w.splice(i, 1);
+    conn.waitRoom = null;
+  }
   const { seat, room } = conn;
   conn.seat = null;
   conn.room = null;
@@ -61,6 +69,20 @@ export function receive(lobby, conn, text) {
   }
   if (msg.t === "team") {
     if (!TEAMS.includes(msg.team) || msg.team === seat.team) return "ignored";
+    // 봇과 함께인 방 (기획서 5-4): 그 팀이 봇 때문에 찼으면, 싸움 중이 아닐 때 그 팀 봇 하나와 자리를 바꾼다 (옛 팀에는 봇이 들어온다)
+    if (room.fill) {
+      const bot = [...room.seats.values()].filter((s) => s.bot && s.team === msg.team).at(-1);
+      if (pickHumanTeam(room, msg.team) !== msg.team || (bot && room.match.phase === "fight")) {
+        conn.send({ t: "error", code: "teamfull", reason: "그 팀이 꽉 찼다" });
+        return "ignored";
+      }
+      const old = seat.team;
+      if (bot) removeBot(room, bot);
+      setTeam(room, seat, msg.team);
+      if (bot) addBot(room, { id: lobby.nextId++, team: old });
+      conn.send(welcome(room, seat, false));
+      return "ok";
+    }
     if (pickTeam(room, msg.team) !== msg.team) {
       conn.send({ t: "error", code: "teamfull", reason: "그 팀이 꽉 찼다" });
       return "ignored";
@@ -115,23 +137,65 @@ function hello(lobby, conn, msg) {
     // 판: 폭탄전(bomb) 을 고르지 않으면 자유롭게 노는 방 (기획서 4-1)
     const mode = MODES.includes(msg.mode) ? msg.mode : MODES[0];
     room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
+    // 봇과 함께 (기획서 5-4): 첫 화면의 '폭탄전 방 만들기' 가 bots 를 싣는다. 하네스의 옛 길(?mode=bomb)과 자유 방은 봇이 없다
+    if (mode === "bomb" && msg.bots === true) {
+      room.fill = true;
+      room.waiting = [];
+      room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
+    }
     lobby.rooms.set(room.name, room);
   } else {
     room = typeof msg.room === "string" && ROOM_NAME.test(msg.room) ? lobby.rooms.get(msg.room) : null;
     if (!room) return refuse(conn, "noroom", "그런 방이 없다");
   }
-  const team = room.seats.size < ROOM_MAX ? pickTeam(room, msg.team) : null;
-  if (!team) return refuse(conn, "full", "방이 꽉 찼다");
-  const id = lobby.nextId++;
   const tick = Number.isInteger(msg.tick) && msg.tick >= 0 && msg.tick < 1e9 ? msg.tick : 0;
   // 시작 자리는 서버가 정한다. 들어갈 때 보낸 spawn 은 하네스가 서버를 띄울 때만 끼워 넣는 길(harness/testseat.mjs)에서만 받는다
   const spawn = testSeats() && typeof msg.spawn === "string" ? msg.spawn : null;
+  if (room.fill) {
+    // 봇과 함께인 방 (기획서 5-4): 팀은 사람 수로 고른다. 방이 꽉 찼으면 그 팀 봇 하나와 바꾼다: 싸움 중이면 다음 준비까지 기다린다
+    // (wait 소식), 아니면 바로. 사람 + 봇은 10 을 넘지 않는다
+    const team = pickHumanTeam(room, msg.team);
+    if (!team || (room.waiting.length && room.waiting.length + [...room.seats.values()].filter((s) => !s.bot).length >= ROOM_MAX)) return refuse(conn, "full", "방이 꽉 찼다");
+    const w = { conn, name, team, spawn, tick };
+    const teamFull = [...room.seats.values()].filter((s) => s.team === team).length >= TEAM_MAX || room.seats.size >= ROOM_MAX;
+    if (teamFull && room.match.phase === "fight") {
+      room.waiting.push(w);
+      conn.waitRoom = room;
+      conn.send({ t: "wait", room: room.name, team });
+      return "ok";
+    }
+    if (teamFull) {
+      const bot = [...room.seats.values()].filter((s) => s.bot && s.team === team).at(-1);
+      if (bot) removeBot(room, bot);
+    }
+    // 방을 연 사람: 첫 준비부터 봇과 5 대 5 (기다림 판 없이). 봇을 채운 뒤에 welcome 과 명단을 보낸다 (처음에는 앉히며 바로 보내,
+    // 화면이 사람 하나뿐인 명단을 먼저 받아 기다림 판이 0.2초 떴다, 2026-11-12 harness/botsolo.mjs)
+    const seat = seatHuman(lobby, room, w, { send: msg.create !== true });
+    if (msg.create === true) {
+      fillRoom(lobby, room, (x) => seatHuman(lobby, room, x));
+      conn.send(welcome(room, seat, false));
+      conn.send(roster(room));
+    }
+    return "ok";
+  }
+  const team = room.seats.size < ROOM_MAX ? pickTeam(room, msg.team) : null;
+  if (!team) return refuse(conn, "full", "방이 꽉 찼다");
+  seatHuman(lobby, room, { conn, name, team, spawn, tick });
+  return "ok";
+}
+
+// 사람 하나를 방에 앉힌다 (들어올 때, 봇과 바꿀 차례를 기다린 뒤)
+function seatHuman(lobby, room, { conn, name, team, spawn, tick }, { send = true } = {}) {
+  conn.waitRoom = null;
+  const id = lobby.nextId++;
   const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick });
   lobby.byToken.set(seat.token, { seat, room });
   Object.assign(conn, { seat, room });
-  conn.send(welcome(room, seat, false));
-  conn.send(roster(room));
-  return "ok";
+  if (send) {
+    conn.send(welcome(room, seat, false));
+    conn.send(roster(room));
+  }
+  return seat;
 }
 
 // 채팅 (기획서 3-5): 틱을 기다리지 않고 받는 대로 방 사람에게 보낸다 (팀 채팅은 보낸 사람과 같은 팀에게만, 보낸 사람 자신도 받는다).
@@ -162,6 +226,9 @@ export function stepLobby(lobby) {
   for (const room of [...lobby.rooms.values()]) {
     const before = new Set(room.seats.values());
     count += stepRoom(room);
+    // 봇 자리 (기획서 5-4): 사람이 모두 나간 방이면 봇도 빼고, 아니면 다음 틱의 입력을 넣는다
+    dropBotsIfAlone(room);
+    stepBots(room);
     // 비워 둔 자리가 시간이 다 되어 지워졌으면 token 도 지운다
     for (const s of before) if (!room.seats.has(s.id)) lobby.byToken.delete(s.token);
     if (room.roundLog?.length) for (const r of room.roundLog.splice(0)) (lobby.roundLog ??= []).push({ room: room.name, ...r });

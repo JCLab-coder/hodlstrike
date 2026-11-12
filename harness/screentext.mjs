@@ -3,6 +3,7 @@
 // (docs/원작점검.md) 가 화면에 나오는 글자를 모두 덮는지를 잰다.
 //  - 화면 글자: client/index.html 의 글자와 placeholder, title, aria-label, 그리고 client/src 의 문자열 가운데 한글이 든 것
 //    (주석은 뺀다. 하네스 통로 client/src/harness.js 는 배포 빌드에 없으므로 뺀다). 템플릿의 ${...} 는 … 로 둔다.
+//    그리고 봇 이름 shared/bot/names.js 의 문자열 (서버가 지어 명단으로 보내 화면의 점수판, 킬 알림, 구경에 나온다. 5-4 에서 더함)
 //  - 새 글자: 2단계 끝(태그 ep3)에는 없던 것 (3단계에서 생긴 로비, 방, 채팅 문구)
 //  - 금: 새 글자마다 docs/원작점검.md 의 '4-2. 3단계 화면 글자' 표에 그대로 있다 (빠진 것 0). 그 표에 × 판정 0.
 //
@@ -31,7 +32,7 @@ function texts(read, list) {
     for (const m of body.matchAll(/>([^<]+)</g)) add(m[1]);
     for (const m of body.matchAll(/\b(?:placeholder|title|aria-label|alt)="([^"]*)"/g)) add(m[1]);
   }
-  for (const f of list().filter((p) => /^client\/src\/.*\.js$/.test(p) && !p.endsWith("/harness.js"))) {
+  for (const f of list().filter((p) => (/^client\/src\/.*\.js$/.test(p) && !p.endsWith("/harness.js")) || p === "shared/bot/names.js")) {
     const src = read(f);
     if (!src) continue;
     // 주석을 지운다 (문자열 안의 // 는 지우지 않게, 문자열과 주석을 함께 훑는다)
@@ -53,7 +54,7 @@ const now = texts(
       return null;
     }
   },
-  () => git(["ls-files", "client"]).trim().split("\n"),
+  () => git(["ls-files", "client", "shared/bot"]).trim().split("\n").concat("shared/bot/names.js"),
 );
 const before = texts(
   (p) => {

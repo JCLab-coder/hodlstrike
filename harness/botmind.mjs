@@ -28,7 +28,7 @@ const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SR
 // (금의 1,000라운드는 편 마무리). 소리, 끼임, 장면, 같은 입력, 봇 파일은 판정한다
 const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
-const LATE = new Set(QUICK ? ["split_normal", "bomb_plant", "bomb_defuse", "bomb_pickup", "bot_shot_heard"] : []);
+const LATE = new Set(QUICK ? ["split_normal", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup", "bot_shot_heard"] : []);
 const TRIALS = Number(arg("--trials", 100));
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
@@ -46,7 +46,7 @@ for (const [name, key, min, max] of tableOf("봇 판단 목표")) {
 }
 const BODYT = { easy: {}, normal: {} };
 for (const [, k, e, n] of tableOf("봇 몸 수치")) (BODYT.easy[k.replace(/`/g, "")] = Number(e)), (BODYT.normal[k.replace(/`/g, "")] = Number(n));
-const KEYS = ["bot_shot_silent", "bot_shot_heard", "same_digest", "same_paths", "stuck_per_round", "react_easy", "react_normal", "aim_easy", "aim_normal", "aim_damage", "split_normal", "bomb_plant", "bomb_defuse", "bomb_pickup"];
+const KEYS = ["bot_shot_silent", "bot_shot_heard", "same_digest", "same_paths", "stuck_per_round", "react_easy", "react_normal", "aim_easy", "aim_normal", "aim_damage", "split_normal", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup"];
 for (const k of KEYS) if (!GOLD[k]) throw new Error(`docs/봇.md 의 봇 판단 목표 표에 '${k}' 줄이 없다`);
 
 const rows = [];
@@ -295,7 +295,16 @@ const defStartedPlant = defOppPlant.filter((r) => r.defuseStarted).length;
 const defOpp = Rall.filter((r) => r.planted && r.defAliveAtEnd > 0);
 const byAttack = { normal: Rall.filter((r) => r.normalAttack), easy: Rall.filter((r) => !r.normalAttack) };
 const defStarted = defOpp.filter((r) => r.defuseStarted).length;
-const dropOpp = Rall.filter((r) => r.dropped && r.dropAlive);
+// 셋째 셈 (2026-11-12 더함, 금 90% 는 같다): 설치 뒤 수비 봇 하나가 폭탄까지 지도의 길로 뛰어갈 시간보다 오래 살아 있었던 라운드 가운데.
+// 둘째 셈은 설치 뒤 오래 살다가 해체하지 않고 싸우다 쓰러진 라운드를 빼서 너그러울 수 있다
+const defOppWalk = Rall.filter((r) => r.planted && r.walkOpp);
+const defStartedWalk = defOppWalk.filter((r) => r.defuseStarted).length;
+// 줍기의 셈 (2026-11-12 재는 법 고침, 금 80% 는 그대로): 처음 셈 '떨어진 뒤 공격 봇이 하나 넘게 살아 있었던 라운드' 는 떨어진 뒤 0.7초 만에
+// 마지막 공격이 쓰러진 라운드(폭탄까지 4.2m 넘게)까지 세었다 (1,000라운드 판 2 / 3). 해체 셋째 셈과 같은 원리로, 떨어진 틱에 산 공격 하나가
+// 폭탄까지 길로 뛰어갈 시간보다 오래 산 라운드 (주운 라운드는 들어간다) 로 판정하고 처음 셈도 함께 적는다
+const dropOpp1 = Rall.filter((r) => r.dropped && r.dropAlive);
+const picked1 = dropOpp1.filter((r) => r.picked).length;
+const dropOpp = Rall.filter((r) => r.dropped && r.dropOppWalk);
 const picked = dropOpp.filter((r) => r.picked).length;
 const heard = {};
 const silent = {};
@@ -305,7 +314,7 @@ for (const r of results) {
 }
 const reasons = {};
 for (const r of Rall) reasons[r.reason] = (reasons[r.reason] ?? 0) + 1;
-console.log(`봇 대 봇: ${Rall.length}라운드, ${ticksAll.toLocaleString()}틱 (워커 ${results.length}, ${wall.toFixed(0)}초, 부하 평균 ${loadavg()[0].toFixed(1)}). 보통 팀 이김 ${normalWins} (보통이 공격한 라운드 ${normalAttack} 에서 ${byAttack.normal.filter((r) => r.normalWon).length}, 수비한 ${byAttack.easy.length} 에서 ${byAttack.easy.filter((r) => r.normalWon).length}), 까닭 ${JSON.stringify(reasons)}, 끼임 ${stuck} (참고: 갈 곳이 있는데 2초 제자리 ${stand}). 폭탄: 지점에 닿음 ${reached.length} 가운데 설치 ${plantedOfReached}, 설치 뒤 갈릴 때까지 수비가 산 ${defOpp.length} 가운데 해체 시작 ${defStarted} (처음 셈: 설치된 틱에 수비가 산 ${defOppPlant.length} 가운데 ${defStartedPlant}), 주울 수 있던 ${dropOpp.length} 가운데 주움 ${picked}. 들은 소리 ${JSON.stringify(heard)}, 크기 0 ${JSON.stringify(silent)}`);
+console.log(`봇 대 봇: ${Rall.length}라운드, ${ticksAll.toLocaleString()}틱 (워커 ${results.length}, ${wall.toFixed(0)}초, 부하 평균 ${loadavg()[0].toFixed(1)}). 보통 팀 이김 ${normalWins} (보통이 공격한 라운드 ${normalAttack} 에서 ${byAttack.normal.filter((r) => r.normalWon).length}, 수비한 ${byAttack.easy.length} 에서 ${byAttack.easy.filter((r) => r.normalWon).length}), 까닭 ${JSON.stringify(reasons)}, 끼임 ${stuck} (참고: 갈 곳이 있는데 2초 제자리 ${stand}). 폭탄: 지점에 닿음 ${reached.length} 가운데 설치 ${plantedOfReached}, 설치 뒤 갈릴 때까지 수비가 산 ${defOpp.length} 가운데 해체 시작 ${defStarted} (처음 셈: 설치된 틱에 수비가 산 ${defOppPlant.length} 가운데 ${defStartedPlant}, 셋째 셈: 폭탄까지 뛰어갈 시간보다 오래 산 ${defOppWalk.length} 가운데 ${defStartedWalk}), 주울 수 있던 ${dropOpp.length} 가운데 주움 ${picked} (처음 셈 ${picked1} / ${dropOpp1.length}). 들은 소리 ${JSON.stringify(heard)}, 크기 0 ${JSON.stringify(silent)}`);
 
 // ------------------------------------------------------------ 판정
 const shotHeard = (heard.shot ?? 0) + (heard.burst ?? 0);
@@ -322,7 +331,8 @@ check("aim_damage", dmgChecked ? damageBad.length : NaN, "", `견준 발 ${dmgCh
 check("split_normal", Rall.length ? (normalWins / Rall.length) * 100 : NaN, "%", `${normalWins} / ${Rall.length}, 보통이 공격 ${normalAttack}`);
 check("bomb_plant", reached.length ? (plantedOfReached / reached.length) * 100 : NaN, "%", `${plantedOfReached} / ${reached.length}`);
 check("bomb_defuse", defOpp.length ? (defStarted / defOpp.length) * 100 : NaN, "%", `${defStarted} / ${defOpp.length}, 처음 셈 ${defStartedPlant} / ${defOppPlant.length}`);
-check("bomb_pickup", dropOpp.length ? (picked / dropOpp.length) * 100 : NaN, "%", `${picked} / ${dropOpp.length}`);
+check("bomb_defuse_walk", defOppWalk.length ? (defStartedWalk / defOppWalk.length) * 100 : NaN, "%", `${defStartedWalk} / ${defOppWalk.length}`);
+check("bomb_pickup", dropOpp.length ? (picked / dropOpp.length) * 100 : NaN, "%", `${picked} / ${dropOpp.length}, 처음 셈 ${picked1} / ${dropOpp1.length}`);
 rows.push([diffs.length ? "×" : "○", "(더함) 몸 수치 표와 코드 다른 것", String(diffs.length), "0"]);
 if (diffs.length) failed++;
 
@@ -339,7 +349,7 @@ if (!flag("--no-png")) {
   if (flag("--doc")) await page.screenshot({ path: join(ROOT, "docs", "실제화면", `봇판단_봇대봇_${LABEL}.png`) });
   await browser.close();
 }
-finish({ drops: dropOpp.map((r) => ({ picked: r.picked, reason: r.reason, winner: r.winner, normalAttack: r.normalAttack, ...r.drop })), stand, react, aim, digDiff, sameTicks: digA.length, R: Rall.length, normalWins, normalAttack, stuck, reasons, bomb: { reached: reached.length, plantedOfReached, defOpp: defOpp.length, defStarted, defOppPlant: defOppPlant.length, defStartedPlant, dropOpp: dropOpp.length, picked }, heard, silent, damageBad: damageBad.slice(0, 20), diffs, wallSeconds: wall, bad: results.flatMap((r) => r.bad).slice(0, 50), stuckAt: results.flatMap((r) => r.stuckAt ?? []), standAt: results.flatMap((r) => r.standAt ?? []) });
+finish({ drops: dropOpp.map((r) => ({ picked: r.picked, reason: r.reason, winner: r.winner, normalAttack: r.normalAttack, ...r.drop })), stand, react, aim, digDiff, sameTicks: digA.length, R: Rall.length, normalWins, normalAttack, stuck, reasons, bomb: { reached: reached.length, plantedOfReached, defOpp: defOpp.length, defStarted, defOppPlant: defOppPlant.length, defStartedPlant, defOppWalk: defOppWalk.length, defStartedWalk, missedWalk: defOppWalk.filter((r) => !r.defuseStarted).slice(0, 40).map((r) => ({ reason: r.reason, walk: r.walk, normalAttack: r.normalAttack })), dropOpp: dropOpp.length, picked }, heard, silent, damageBad: damageBad.slice(0, 20), diffs, wallSeconds: wall, bad: results.flatMap((r) => r.bad).slice(0, 50), stuckAt: results.flatMap((r) => r.stuckAt ?? []), standAt: results.flatMap((r) => r.standAt ?? []) });
 
 function drawSvg(t) {
   const Sx = 12;

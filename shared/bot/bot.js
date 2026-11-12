@@ -10,7 +10,7 @@ export function createBot({ map, level = "normal", seed = 1, stay = null }) {
   return { level, mind: createMind({ map, seed, stay }), body: createBody({ map, level, seed: seed * 31 + 7 }), pickedRound: null, task: null };
 }
 
-// 한 틱: { input, pick, task }
+// 한 틱: { input, pick, task, say }
 export function think(bot, pc) {
   if (!pc?.me) return { input: {}, pick: null, task: null };
   const intent = decide(bot.mind, pc);
@@ -19,5 +19,7 @@ export function think(bot, pc) {
   const r = pc.round;
   if (r && r.phase === "prep" && bot.pickedRound !== `${r.round}:${r.since}`) (pick = "rifle"), (bot.pickedRound = `${r.round}:${r.since}`);
   bot.task = intent.task;
-  return { input, pick, task: intent.task };
+  // 팀 알림판에 할 말 (5-4, shared/bot/team.js)
+  const say = bot.mind.say.length ? bot.mind.say.splice(0) : null;
+  return { input, pick, task: intent.task, say };
 }

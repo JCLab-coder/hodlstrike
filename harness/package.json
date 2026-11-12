@@ -98,7 +98,9 @@
     "botmap": "node botmap.mjs",
     "botsense": "node botsense.mjs",
     "netshots": "node netshots.mjs",
-    "botmind": "node botmind.mjs"
+    "botmind": "node botmind.mjs",
+    "botteam": "node botteam.mjs",
+    "botsolo": "node botsolo.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

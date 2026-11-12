@@ -19,6 +19,7 @@ for (let k = 0; k < 5; k++) people.push({ name: `n${k}`, team: normalTeam, level
 const s = createBombSession(mods.R, mods.P, plan, people, { mode: "bomb", seed });
 s.bots.forEach((me, k) => attachMind(mods, botMap, me, { level: people[k].level, seed: seed * 100 + k }));
 const J = createJudge(mods, params);
+const RUN = mods.CONF.MOVE.runSpeed;
 const inSite = (x, y) => plan.sites.some(({ rect: r }) => x > r[0] && y > r[1] && x < r[2] && y < r[3]);
 const R = []; // 라운드마다
 let cur = null;
@@ -55,10 +56,22 @@ while (R.length < rounds) {
     if (b.carrier !== null) {
       const c = s.room.seats.get(b.carrier);
       if (c && !c.game.health.dead && inSite(c.game.player.x, c.game.player.y)) cur.reached = true;
-      if (cur.dropped && !cur.picked) cur.picked = true;
+      if (cur.dropped && !cur.picked) (cur.picked = true), (cur.dropOppWalk = true);
     }
     if (b.dropped) {
-      if (!cur.dropped) (cur.dropped = true), (cur.drop = { at: b.dropped.at.map((v) => +v.toFixed(2)), rt, aliveAtDrop: seats.filter((q) => q.team === m.attack && !q.game.health.dead).length, aliveTicks: 0, minDist: Infinity });
+      if (!cur.dropped) {
+        (cur.dropped = true), (cur.drop = { at: b.dropped.at.map((v) => +v.toFixed(2)), rt, aliveAtDrop: seats.filter((q) => q.team === m.attack && !q.game.health.dead).length, aliveTicks: 0, minDist: Infinity });
+        // 둘째 셈 (2026-11-12 더함): 떨어진 틱에 산 공격마다 폭탄까지 지도의 길 길이 ÷ 뛰는 빠르기의 틱 (해체 셋째 셈과 같은 원리)
+        cur.dropWalk = seats
+          .filter((q) => q.team === m.attack && !q.game.health.dead)
+          .map((q) => {
+            const route = mods.MAP.findRoute(botMap, [q.game.player.x, q.game.player.y], b.dropped.at.slice(0, 2));
+            let len = 0;
+            for (let i = 1; i < (route?.length ?? 0); i++) len += Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]);
+            return { id: q.id, until: rt + Math.ceil((len / RUN) * 60) };
+          });
+      }
+      if (cur.dropWalk && !cur.dropOppWalk) for (const w of cur.dropWalk) if (rt >= w.until && !s.room.seats.get(w.id)?.game.health.dead) cur.dropOppWalk = true;
       const alive = seats.filter((q) => q.team === m.attack && !q.game.health.dead);
       if (alive.length) cur.dropAlive = true;
       if (!cur.picked && alive.length) {
@@ -69,8 +82,31 @@ while (R.length < rounds) {
     if (m.plantTick !== null && !cur.planted) {
       cur.planted = true;
       cur.defAliveAtPlant = seats.filter((q) => q.team !== m.attack && !q.game.health.dead).length;
+      // 셋째 셈 (2026-11-12 더함): 설치된 틱에 산 수비마다 지금 자리에서 폭탄까지 지도의 길 길이 ÷ 뛰는 빠르기(MOVE.runSpeed) 의 틱.
+      // 그 틱이 지나도록 (라운드가 갈리기 전에) 살아 있었던 수비가 하나라도 있으면 '해체하러 갈 수 있었던 라운드'
+      cur.walk = seats
+        .filter((q) => q.team !== m.attack && !q.game.health.dead)
+        .map((q) => {
+          const p = q.game.player;
+          const route = mods.MAP.findRoute(botMap, [p.x, p.y], b.at.slice(0, 2));
+          let len = 0;
+          for (let i = 1; i < (route?.length ?? 0); i++) len += Math.hypot(route[i][0] - route[i - 1][0], route[i][1] - route[i - 1][1]);
+          return { id: q.id, until: rt + Math.ceil((len / RUN) * 60), len: +len.toFixed(1) };
+        });
+      cur.walkOpp = false;
       if (tracing) tr.marks.push({ kind: "설치", at: b.at.slice(0, 2) });
     }
+    if (cur.walk && !cur.walkOpp) for (const w of cur.walk) if (rt >= w.until && !s.room.seats.get(w.id)?.game.health.dead) cur.walkOpp = true;
+    // 놓친 라운드를 들여다보려고: 수비마다 폭탄까지 가장 가까이 간 거리, 쓰러진 때 (설치 뒤 초), 그때 할 일
+    if (cur.walk)
+      for (const w of cur.walk) {
+        const q = s.room.seats.get(w.id);
+        if (!q || w.deadAt != null) continue;
+        const p = q.game.player;
+        w.min = Math.min(w.min ?? Infinity, +Math.hypot(p.x - b.at[0], p.y - b.at[1]).toFixed(1));
+        const me = s.bots.find((x) => s.seat(x) === q);
+        if (q.game.health.dead) (w.deadAt = +((rt - m.plantTick) / 60).toFixed(1)), (w.task = me?.bot.mind.task ?? null);
+      }
     if (b.defusing && !cur.defuseStarted) {
       cur.defuseStarted = true;
       if (tracing) tr.marks.push({ kind: "해체", at: b.at.slice(0, 2) });

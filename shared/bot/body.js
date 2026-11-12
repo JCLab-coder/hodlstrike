@@ -12,7 +12,7 @@ export const BODY = {
   easy: { reactSeconds: 0.43, turnDeg: 5, turnShare: 0.25, aimSigmaDeg: 2.0, fireWithinDeg: 1.5, burstShots: 2, burstRest: 30 },
   normal: { reactSeconds: 0.2, turnDeg: 10, turnShare: 0.4, aimSigmaDeg: 0.9, fireWithinDeg: 1.5, burstShots: 3, burstRest: 14 },
 };
-const MOVE = { arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
+const MOVE = { arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -79,7 +79,9 @@ function walkTo(b, pc, goal, arrive) {
   if (b.sidestep > 0) {
     b.sidestep--;
     const yaw = b.yaw ?? me.yaw;
-    return { keys: { forward: false, back: true, left: b.side > 0, right: b.side < 0 }, moveYaw: yaw, arrived: false };
+    // backing: 이 키를 그대로 쓴다 (2026-11-12 5-4 에서 고침: 처음에는 돌려주지 않아 뒤의 keysFor 가 앞으로 가는 키로 덮었다. 비키지 않고
+    // 막힌 쪽으로 걸었다)
+    return { keys: { forward: false, back: true, left: b.side > 0, right: b.side < 0 }, moveYaw: yaw, arrived: false, backing: true };
   }
   if (!b.anchor || b.anchor.ri !== b.ri || toNext < b.anchor.d - 0.25) b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
   else if (pc.tick - b.anchor.tick > MOVE.stuckTicks) {
@@ -99,26 +101,47 @@ function walkTo(b, pc, goal, arrive) {
   }
   const moveYaw = bearing(here, next);
   // 앞(가는 쪽 60도 안) yieldMeters 안에 같은 팀이 보이면 밀지 않고 기다린다 (yieldTicks 까지, 그 뒤에는 막힘 처리로 비켜 간다)
-  const mate = pc.seen.find((x) => x.team === me.team && x.dist < MOVE.yieldMeters && Math.abs(wrap(bearing(here, x.at) - moveYaw)) < 60 * DEG);
+  // 비키는 차례는 자리 번호로: 번호가 작은 같은 팀에게만 비킨다 (마주 선 둘이 서로를 앞으로 보고 함께 기다리면 아무도 가지 않는다,
+  // 2026-11-12 5-4: 수비 시작 곁 한 자리에서 2초 제자리 1,022번)
+  const mate = pc.seen.find((x) => x.team === me.team && x.id < me.id && x.dist < MOVE.yieldMeters && Math.abs(wrap(bearing(here, x.at) - moveYaw)) < 60 * DEG);
   if (mate && (b.waited ?? 0) < MOVE.yieldTicks) {
     b.waited = (b.waited ?? 0) + 1;
     b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
     return { keys, moveYaw: null, arrived: false };
   }
   if (!mate) b.waited = 0;
-  // 부딪침: 0.33초 동안 0.05m 도 못 나아가면 (보이지 않는 옆이나 뒤의 몸, 모서리) 0.33초 멈췄다 다시 간다. 계속 밀지 않는다
+  // 부딪침: 0.33초 동안 0.05m 도 못 나아가면 (보이지 않는 옆이나 뒤의 몸, 모서리) 0.25초 옆걸음으로 비킨 뒤 다시 간다 (좌우를 번갈아).
+  // 처음에는 0.33초 멈췄다 다시 밀었는데 (5-3), 문간과 지점 안에서 막힌 채 멈춤과 밀기를 되풀이해 2초 제자리의 대부분이었다 (2026-11-12 5-4)
   b.trail = b.trail ?? [];
   b.trail.push([me.x, me.y]);
   if (b.trail.length > MOVE.bumpTicks) b.trail.shift();
-  if (b.pause > 0) {
-    b.pause--;
-    return { keys, moveYaw: null, arrived: false };
+  if (b.strafe > 0) {
+    b.strafe--;
+    return { keys: { forward: false, back: false, left: b.strafeSide > 0, right: b.strafeSide < 0 }, moveYaw: b.yaw ?? me.yaw, arrived: false, backing: true };
   }
   if (b.trail.length === MOVE.bumpTicks && dm.hypot(me.x - b.trail[0][0], me.y - b.trail[0][1]) < 0.05) {
-    b.pause = MOVE.bumpTicks;
+    b.strafe = MOVE.strafeTicks;
+    b.strafeSide = -(b.strafeSide ?? -1);
     b.trail = [];
   }
   return { keys, moveYaw, arrived: false };
+}
+
+// 눈에서 겨눈 점까지의 줄에 같은 팀 몸(발 위 0.5 ~ 1.6m)이 0.6m 안으로 지나가는가 (그 사람이 겨눈 점보다 가까울 때)
+function mateInLine(pc, eye, tp) {
+  const d = [tp[0] - eye[0], tp[1] - eye[1], tp[2] - eye[2]];
+  const len = dm.hypot(d[0], d[1], d[2]);
+  if (len <= 0) return false;
+  for (const x of pc.seen) {
+    if (x.team !== pc.me.team) continue;
+    for (const k of [0.5, 1.1, 1.6]) {
+      const q = [x.at[0] - eye[0], x.at[1] - eye[1], x.at[2] + k - eye[2]];
+      const t = (q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / len;
+      if (t <= 0 || t >= len) continue;
+      if (dm.hypot(q[0] - (d[0] * t) / len, q[1] - (d[1] * t) / len, q[2] - (d[2] * t) / len) < 0.6) return true;
+    }
+  }
+  return false;
 }
 
 function keysFor(keys, moveYaw, yaw) {
@@ -153,7 +176,9 @@ export function act(b, pc, intent) {
     b.lastEnemy = pc.tick;
     if (!b.eng || b.eng.id !== target.id) (b.eng = { id: target.id, start: pc.tick, off: offset(b) }), (b.burst = { left: 0, rest: 0 });
   } else b.eng = null;
-  const fighting = !!b.eng && !intent.keepUse;
+  // 해체하러 온 수비가 폭탄 곁이면 (push 와 use) 상대가 보여도 싸우지 않고 폭탄을 보며 E (해체는 폭탄 쪽을 보아야 시작된다. 상대를 겨누느라
+  // 폭탄 1.1m 안에서 해체를 시작하지 못하고 쓰러졌다, 2026-11-12 5-4)
+  const fighting = !!b.eng && !intent.keepUse && !(intent.use && intent.push);
   const eye = [me.x, me.y, me.z + MOVE.eye];
   let fire = false;
   if (fighting) {
@@ -174,7 +199,8 @@ export function act(b, pc, intent) {
       }
       if (b.burst.rest > 0) b.burst.rest--;
       else if (b.burst.left === 0 && dm.hypot(ey, ep) < P.fireWithinDeg * DEG && w.ammo > 0 && w.ready && !w.reloading && w.kind === "gun") b.burst.left = P.burstShots;
-      fire = b.burst.left > 0 && w.ammo > 0 && !w.reloading;
+      // 같은 팀이 쏘는 줄 가까이(0.6m 안) 상대보다 앞에 보이면 누르지 않고 겨누기만 한다 (5-4, 같은 팀 앞을 가로질러 쏘지 않는다)
+      fire = b.burst.left > 0 && w.ammo > 0 && !w.reloading && !mateInLine(pc, eye, tp);
     }
   }
   b.lastAmmo = w.ammo;
@@ -192,7 +218,8 @@ export function act(b, pc, intent) {
     goal = intent.ring[b.ringAt];
   }
   let backing = false;
-  if (!fighting && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
+  // push (설치 뒤 해체하러 가는 수비): 싸우는 동안에도 걸음을 멈추지 않는다 (겨누는 시선과 따로 옆걸음, 뒷걸음으로)
+  if ((!fighting || intent.push) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
   if (!fighting) {
     // 걷는 동안은 가는 쪽을 보고, 지킬 쪽(intent.look)은 다 온 뒤에 본다. 지킬 쪽을 보며 여덟 방향 키로 비스듬히 걸으면 길에서
     // 20도 넘게 벗어나 담에 붙어 끼였다 (2026-11-12, 우물터 문지기 집)

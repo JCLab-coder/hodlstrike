@@ -114,6 +114,8 @@ export function pickPrimary(room, seat, weapon) {
 // 끊겨 비워 둔 자리는 돌아올 때 새 welcome (restarted). 판이 새로 열렸으면 쓰러뜨린 수와 쓰러진 수를 새로 센다
 function startRound(room) {
   const m = room.match;
+  // 빈자리 채우기 (기획서 5-4, server/src/bots.js): 봇이 들고 나는 것은 준비가 열린 이 틱뿐이다 (싸움 중에는 없다)
+  room.onPrep?.(room);
   if (m.newMatch) (room.stats = new Map()), (m.newMatch = false);
   // 사람이 모자라 다시 연 준비 (기획서 4-8): 혼자 둘러보던 시선을 8초마다 되돌리지 않는다 (자리와 규칙 틱은 그대로)
   const keep = m.reprep ? { keepView: true } : {};
@@ -220,7 +222,7 @@ export function board(room) {
 }
 
 export function roster(room) {
-  return { t: "roster", room: room.name, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn })) };
+  return { t: "roster", room: room.name, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn, ...(s.bot ? { bot: true } : {}) })) };
 }
 
 // 폭탄이 터진다 (기획서 4-2): 수류탄과 같은 셈(blastOn)에 폭탄 자리와 규칙 표의 피해, 반지름을 넣어 방의 살아 있고 붙어 있는 사람 모두에게.

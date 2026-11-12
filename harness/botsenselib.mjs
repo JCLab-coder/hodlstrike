@@ -30,6 +30,7 @@ export async function loadSrc(root) {
     SENSES: await opt("shared/bot/senses.js"),
     WALKER: await opt("shared/bot/walker.js"),
     BOT: await opt("shared/bot/bot.js"),
+    TEAM: await opt("shared/bot/team.js"),
   };
   m.ready = !!(m.MAP && m.HEAR && m.SENSES && m.WALKER && m.ROOM.senseWorld);
   m.missing = [["shared/hearing.js", m.HEAR], ["shared/bot/senses.js", m.SENSES], ["shared/bot/walker.js", m.WALKER], ["server/src/room.js 의 senseWorld", m.ROOM.senseWorld]].filter(([, v]) => !v).map(([k]) => k);
@@ -280,13 +281,18 @@ export function attachMind(mods, botMap, me, { level = "normal", seed = 1, stay 
 }
 
 // 틱마다 (s.step 바로 뒤): 세상 → 감각 → 봇 → 다음 틱의 input 과 무기 고르기 소식. rec 이면 봇마다 보낸 것을 적는다 (같은 입력 다시 돌리기)
+// 팀 알림판 (5-4, shared/bot/team.js): 서버의 봇 자리(server/src/bots.js)와 같은 셈. 그 작업 사본에 없으면 (5-3 까지) 알림판 없이
 export function mindsTick(mods, s, bots, rec = null) {
   const world = mods.ROOM.senseWorld(s.room);
+  if (mods.TEAM) s.boards ??= mods.TEAM.createBoards();
   for (const me of bots) {
     const seat = s.seat(me);
     if (!seat || !me.bot) continue;
-    me.bot.pc = mods.SENSES.perceive(me.bot.senses, world, seat.id);
+    const base = mods.SENSES.perceive(me.bot.senses, world, seat.id);
+    const board = mods.TEAM ? mods.TEAM.boardOf(s.boards, base.round, seat.team) : null;
+    me.bot.pc = board ? Object.freeze({ ...base, team: board }) : base;
     const out = mods.BOT.think(me.bot.mind, me.bot.pc);
+    if (board) mods.TEAM.post(board, out.say, seat.id, world.tick);
     me.ctrl = { ...NEUTRAL, ...out.input };
     if (out.pick) me.send({ t: "pick", weapon: out.pick });
     if (rec) rec.push({ t: s.t, name: me.name, input: { ...me.ctrl }, pick: out.pick ?? null });

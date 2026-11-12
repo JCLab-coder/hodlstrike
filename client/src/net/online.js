@@ -143,6 +143,9 @@ let hitCount = 0;
       onBoard?.(msg);
     } else if (msg.t === "chat") {
       chat.line(msg);
+    } else if (msg.t === "wait") {
+      // 봇과 함께인 방이 꽉 찼고 싸움 중이다 (기획서 5-4): 이 라운드가 끝나면 그 팀 봇과 바꿔 들어간다
+      say("방이 꽉 찼습니다. 이 라운드가 끝나면 봇과 바꿔 들어갑니다");
     } else if (msg.t === "error" && CHAT_ERRORS[msg.code]) {
       chat.system(CHAT_ERRORS[msg.code]);
     } else if (msg.t === "snap") {
@@ -187,7 +190,8 @@ let hitCount = 0;
   // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
   addEventListener("pagehide", () => st.conn?.close());
   el.make.addEventListener("click", () => start({ create: true, ...mode }));
-  el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb" }));
+  // 첫 화면의 폭탄전 방은 봇과 함께 (기획서 5-4): 사람이 모자란 팀을 서버가 봇으로 채운다. 하네스의 옛 길(#make-room 과 ?mode=bomb)은 봇이 없다
+  el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb", bots: true }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
   // 닉네임 칸의 Enter: 링크로 왔으면 들어가기, 아니면 기본인 폭탄전 방 (기획서 4-8)
   el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : mode.mode ? el.make : el.makeBomb).click());

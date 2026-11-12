@@ -20,6 +20,7 @@ import { advanceClock, createClock } from "../../shared/clock.js";
 import { TICK_SECONDS } from "../../shared/config.js";
 import { MAX_MESSAGE, MAX_PER_SECOND, ROOM_NAME } from "../../shared/net/protocol.js";
 import { connect, createLobby, disconnect, lobbyStats, receive, stepLobby, testSeats } from "./lobby.js";
+import { warmBots } from "./bots.js";
 
 const PORT = Number(process.env.PORT ?? 4510);
 const HOST = process.env.HOST ?? "127.0.0.1"; // 같은 와이파이에 여는 것은 기획서 3-9
@@ -30,6 +31,9 @@ const STATIC = arg("--static") ? resolve(arg("--static")) : null;
 
 const plan = JSON.parse(readFileSync(new URL(`../../maps/${MAP}.json`, import.meta.url), "utf8"));
 const lobby = createLobby({ plan, map: MAP, seed: 1 });
+// 봇의 지도는 서버가 켜질 때 한 번 만든다 (기획서 5-1, 0.7 ~ 1.7초). 처음에는 첫 봇을 앉힐 때 만들어, 방을 연 사람의 hello 안에서 서버
+// 전체가 그만큼 멈췄다 (2026-11-12 5-4, harness/botsolo.mjs 의 첫 1초 틱 사이 380ms). 그리고 버리는 방에서 봇 셈을 데운다 (server/src/bots.js)
+warmBots(plan, lobby.boxes);
 const closed = { bad: 0, big: 0, fast: 0 }; // 장난으로 끊은 연결 수
 // 게임 안 왕복 지연 (기획서 3-9): 서버가 연결마다 1초에 한 번 ping 을 보내고, 클라이언트(shared/net/connection.js)가 받자마자 pong 으로
 // 답한다. 보낸 때부터 pong 을 읽은 때까지를 서버의 실제 시계로 잰다 (규칙 시간이 아니라 망을 재는 값). 클라이언트의 메인 스레드가
