@@ -14,7 +14,8 @@
 import { TICK_RATE, ticks } from "../../shared/config.js";
 import { aimAngles, aimDirection, blindByOther, bodyPoints, createGame, eyePosition, hurtByOther, setRoundRules, stepGame } from "../../shared/sim/game.js";
 import { rawDamage } from "../../shared/sim/damage.js";
-import { blastOn, flashStrength } from "../../shared/sim/grenade.js";
+import { blastOn, flashStrength, flashWhite, smokeState } from "../../shared/sim/grenade.js";
+import { bombNoises } from "../../shared/hearing.js";
 import { playerHitboxes } from "../../shared/sim/health.js";
 import { attackDamageDef, judgeAttack, nearBodies } from "../../shared/sim/versus.js";
 import * as dm from "../../shared/sim/dmath.js";
@@ -34,7 +35,7 @@ const BOARD_TICKS = ticks(1); // 점수판 소식 간격 (기획서 4-7)
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
 export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
-  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [] };
+  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], hits: [], spawns: [], noises: [] };
   if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [], stats: new Map() });
   return room;
 }
@@ -227,6 +228,7 @@ export function roster(room) {
 function explode(room, m, rt) {
   const at = m.bomb.at;
   if (!at) return;
+  room.noises.push({ kind: "bombExplode", by: null, at: [at[0], at[1], at[2] + 0.15] });
   const blast = { damage: BOMB.bombDamage, radius: BOMB.bombRadius };
   const { armorPenetration } = weaponDef("frag");
   const shooter = room.seats.get(m.bomb.planter) ?? { id: 0 };
@@ -343,6 +345,7 @@ export function stepRoom(room) {
   }
   const rt = room.tick + 1; // 이 틱을 돌고 난 방 시각
   const attacks = [];
+  room.noises = []; // 이 틱에 난 소리 (봇의 귀, senseWorld. 기획서 5-2)
   for (const seat of room.seats.values()) {
     if (!seat.conn) continue;
     // 입력은 INPUT_BUFFER 개 모일 때까지 기다렸다 하나씩 쓴다. 모자라면 지난 입력을 들고 간다.
@@ -373,7 +376,12 @@ export function stepRoom(room) {
     seat.lastDigest = tickDigest(seat.game, events);
     seat.applied.push(next ? next.seq : null);
     for (const ev of events) {
-      if (ev.type === "footstep") room.steps.push([seat.id, ev.material, ...ev.at.map((v) => Math.round(v * 100) / 100), rt]);
+      if (ev.type === "footstep") {
+        room.steps.push([seat.id, ev.material, ...ev.at.map((v) => Math.round(v * 100) / 100), rt]);
+        room.noises.push({ kind: "step", by: seat.id, at: ev.at.map((v) => Math.round(v * 100) / 100), material: ev.material });
+      }
+      if (ev.type === "shot") room.noises.push({ kind: "shot", by: seat.id, at: ev.origin.slice(), weapon: ev.weapon ?? seat.game.weapon.id });
+      if (ev.type === "burst") room.noises.push({ kind: "burst", by: seat.id, at: ev.at.slice(), weapon: ev.weapon });
       if (ev.type === "playerRespawn") (seat.life += 1), room.spawns.push([seat.id, seat.game.tick - 1, rt]);
       if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: next ? next.seq : null });
     }
@@ -413,4 +421,27 @@ export function stepRoom(room) {
   if (room.seats.size === 0) room.emptySince ??= room.tick;
   room.tick += 1;
   return count;
+}
+
+// 봇의 감각에 넘기는 세상 (기획서 5-2, docs/봇.md 2-2): 이 틱을 돈 뒤 방에 있는 사람마다 자리, 몸 높이, 눈, 시선, 하얀 정도,
+// 연기 공, 이 틱에 난 소리. 봇의 판단은 이것을 받지 않는다. 감각(shared/bot/senses.js)이 그 봇 자리의 눈과 귀로 거른 것만 받는다
+export function senseWorld(room) {
+  const rt = room.tick;
+  const people = [];
+  const smokes = [];
+  const pos = new Map();
+  for (const s of room.seats.values()) {
+    const g = s.game;
+    const p = g.player;
+    const aim = aimAngles(g);
+    pos.set(s.id, [p.x, p.y, p.z]);
+    people.push({ id: s.id, team: s.team, alive: !!s.conn && !g.health.dead, dead: g.health.dead, hp: g.health.hp, x: p.x, y: p.y, z: p.z, h: bodyHeight(p), eye: eyePosition(p), yaw: aim.yaw, pitch: aim.pitch, white: flashWhite(g.blind, g.tick) });
+    for (const sm of g.smokes) {
+      const st = smokeState(sm, g.tick);
+      if (st.radius > 0) smokes.push({ at: sm.at.slice(), radius: st.radius, density: st.density });
+    }
+  }
+  const noises = room.noises.slice();
+  if (room.match) noises.push(...bombNoises(room.match, rt, (id) => pos.get(id) ?? null, ruleTicks("bombSeconds")));
+  return { tick: rt, people, smokes, noises };
 }

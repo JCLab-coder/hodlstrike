@@ -6,6 +6,7 @@
 // 목표와 까닭은 docs/기획서.md '2-1 더함. 총과 손의 소리', 재는 검사는 harness/soundtap.mjs, harness/soundscene.mjs.
 
 import { resolveSound } from "./soundalias.js";
+import { AIR, BOMB_GAIN, BURST_GAIN, HAND_GAIN, SHOT_GAIN, STEP_GAIN } from "../../shared/hearing.js";
 import { FAR, SLAP, SOUND_SPEED, farMix, slapTaps } from "./view/acoustics.js";
 
 let ctx = null;
@@ -199,7 +200,7 @@ export function setMuffle(amount) {
 // 5m 10.7kHz, 15m 1.4kHz, 25m 1kHz. 바닥을 200Hz 로 두었을 때는 25m 폭발이 낮은 울림만 남아 150Hz 아래를 못 내는
 // 노트북과 폰 스피커로는 들리지 않을 수 있었다 (2026-10-12)
 // 크기는 PannerNode 의 inverse 감쇠 (3m 에서 1, rolloff 1.2: 5m 0.56, 15m 0.17, 25m 0.10)
-export const AIR = { top: 16000, meters: 5, ref: 3, rolloff: 1.2, floor: 1000 };
+export { AIR }; // 수치는 shared/hearing.js (봇의 귀와 같은 셈, 기획서 5-2)
 const SPEED = SOUND_SPEED; // 소리는 1초에 340m (view/acoustics.js 와 같은 값)
 const HRTF_MS = 6; // 크롬의 HRTF 패너가 더하는 처리 지연 (2026-10-12 OfflineAudioContext 로 잼). 거리 늦음에서 미리 뺀다
 
@@ -303,11 +304,11 @@ function play(raw, gain, rate = 0, opts = {}) {
 
 // 무기마다 크기 (파일의 최고점은 모두 -1dBFS). 저격총이 가장 크고, 소총과 연사가 겹쳐도 찢어지지 않게 둔다
 // 총소리 한 발의 10ms 크기는 같은 무기 손 소리보다 6dB 넘게 크다 (기획서 '총과 손의 소리', 2-16 판 권총은 손 소리와 같았다)
-const SHOT_GAIN = { rifle: 0.42, pistol: 0.7, sniper: 0.85 };
+// SHOT_GAIN 은 shared/hearing.js
 
 // 걸음마다 흔드는 정도 (높낮이와 세기). 변주가 여덟이어도 늘 같은 세기로 틀면 '탁탁탁' 이 남는다 (2026-11-02)
 export const STEP_JITTER = { rate: 0.1, gain: 0.25 };
-const HAND_GAIN = 0.09; // 손 소리는 총소리보다 12dB 쯤 작게
+// HAND_GAIN (손 소리는 총소리보다 12dB 쯤 작게) 은 shared/hearing.js
 
 // 부드러운 한계: 0.7 까지는 그대로, 그 위는 0.94 에 다가가게 휜다 (모든 소리가 겹쳐도 클리핑 0.
 // 0.98 로 두었더니 4배 오버샘플의 거르개가 살짝 넘쳐 0.999 넘는 표본이 몇 개 나왔다)
@@ -433,7 +434,7 @@ export const sounds = {
   burst(type, at = null, deaf = false) {
     if (!ctx) return 0;
     // 연막은 쉬익이 같은 자리 권총 한 발보다 24dB 안으로 들리게 (2026-10-12, 0.4 에서는 쉬익이 -25dB 쯤으로 거의 안 들렸다)
-    const gain = { frag: 0.95, flash: 0.75, smoke: 1.1 }[type] ?? 0.5;
+    const gain = BURST_GAIN[type] ?? 0.5;
     // 멀리 터진 폭발은 멀리에서 녹음한 폭발로 건너간다 (2026-11-02, docs/소리.md 2.3: 낮은 쪽이 사라지고 꼬리가 길다)
     const d = at ? Math.hypot(at[0] - listener[0], at[1] - listener[1], at[2] - listener[2]) : 0;
     const k = type === "frag" && clips.grenade_fragfar ? farMix(d) : 0;
@@ -509,7 +510,7 @@ export const sounds = {
   footstep(material = "dirt", at = null) {
     const name = clips[`footstep_${material}`] ? `footstep_${material}` : "footstep_dirt";
     if (!ctx) return name;
-    const g = (name === "footstep_metal" ? 0.11 : 0.14) * (1 + (Math.random() * 2 - 1) * STEP_JITTER.gain);
+    const g = (name === "footstep_metal" ? STEP_GAIN.metal : STEP_GAIN.other) * (1 + (Math.random() * 2 - 1) * STEP_JITTER.gain);
     // 발소리는 꼬리로 조금만 보낸다 (걸음마다 방 울림이 붙으면 그것이 '울려 퍼짐' 으로 들린다)
     play(name, g, STEP_JITTER.rate, at ? { wet: 0.25, at } : { wet: 0.25 });
     return name; // 고른 파일 이름 (하네스가 재질마다 다른 파일인지 본다)
@@ -531,15 +532,15 @@ export const sounds = {
   // 폭탄 (기획서 4-2, view/bomb.js): 똑딱임과 숫자판 버튼은 그 자리의 짧은 삑, 해체 중은 빈 방아쇠 녹음을 낮춰 딸깍. at: 그 자리
   bombBeep(at) {
     if (!ctx) return;
-    play("bomb_beep", 0.32, 0, { at });
+    play("bomb_beep", BOMB_GAIN.beep, 0, { at });
   },
   bombKey(at) {
     if (!ctx) return;
-    play("bomb_key", 0.16, 0, { at });
+    play("bomb_key", BOMB_GAIN.key, 0, { at });
   },
   bombDefuse(at) {
     if (!ctx) return;
-    play("dry_pistol", HAND_GAIN * 1.6, 0.05, { at, speed: 1.3 });
+    play("dry_pistol", BOMB_GAIN.defuse, 0.05, { at, speed: 1.3 });
   },
   // 손 동작 소리: 손 동작이 그 진행도에 닿는 틱에 낸다 (view/viewmodel.js, 진행도는 blender/arms_actions.py)
   magOut(weaponId) {

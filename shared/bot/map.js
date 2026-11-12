@@ -186,6 +186,8 @@ function binBoxes(m) {
         if (boxDist((i + 0.5) * BIN, (j + 0.5) * BIN, b) <= BIN * Math.SQRT1_2) shot[j * bx + i].push(n);
   });
   m.shotBins = shot;
+  // 탄을 막는 상자마다 cos, sin 을 미리 (rayBox 가 부를 때마다 셈하는 값과 같다)
+  m.shotFast = m.all.map((b) => ({ cx: b.cx, cy: b.cy, hx: b.hx, hy: b.hy, zMin: b.zMin, zMax: b.zMax, c: dm.cos(b.yaw), s: dm.sin(b.yaw) }));
   m.shotStamp = new Int32Array(m.all.length);
   m.shotGen = 0;
 }
@@ -939,4 +941,65 @@ function buildPlants(m) {
     cands.sort((a, b) => a.score - b.score || a.k - b.k);
     for (const p of spread(cands, C.plantPerSite, C.plantGap)) m.plants.push({ site: site.id, at: p.at });
   }
+}
+
+// 반직선이 상자에 처음 닿는 거리 (shared/sim/raycast.js 의 rayBox 와 같은 식, cos 와 sin 만 미리 셈한 것). 안 닿거나 상자 안에서
+// 시작하면 null (rayBox 와 같다)
+function slab(q, o, d, maxDist) {
+  const ox = o[0] - q.cx;
+  const oy = o[1] - q.cy;
+  const l0 = q.c * ox + q.s * oy;
+  const l1 = -q.s * ox + q.c * oy;
+  const l2 = o[2] - (q.zMin + q.zMax) / 2;
+  const d0 = q.c * d[0] + q.s * d[1];
+  const d1 = -q.s * d[0] + q.c * d[1];
+  const d2 = d[2];
+  const h2 = (q.zMax - q.zMin) / 2;
+  let tMin = 0;
+  let tMax = maxDist;
+  let axis = -1;
+  for (let i = 0; i < 3; i++) {
+    const lo = i === 0 ? l0 : i === 1 ? l1 : l2;
+    const ld = i === 0 ? d0 : i === 1 ? d1 : d2;
+    const half = i === 0 ? q.hx : i === 1 ? q.hy : h2;
+    if (Math.abs(ld) < 1e-12) {
+      if (lo < -half || lo > half) return null;
+      continue;
+    }
+    let t1 = (-half - lo) / ld;
+    let t2 = (half - lo) / ld;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    if (t1 > tMin) (tMin = t1), (axis = i);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return null;
+  }
+  return axis < 0 ? null : tMin;
+}
+
+/** a 에서 b 까지 (3D) 탄을 막는 상자가 있는가 (서버의 탄 판정과 같은 상자, rayBox 와 같은 셈. 봇의 눈, 기획서 5-2).
+ *  처음 막는 상자에서 멈추고, 줄의 높이 밖에 있는 상자는 셈하지 않는다 */
+export function lineBlocked(m, a, b) {
+  const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const len = dm.hypot(d[0], d[1], d[2]);
+  const dir = [d[0] / len, d[1] / len, d[2] / len];
+  const zlo = Math.min(a[2], b[2]);
+  const zhi = Math.max(a[2], b[2]);
+  const gen = ++m.shotGen;
+  return !walkBins(m, a, b, m.shotBins, (n) => {
+    if (m.shotStamp[n] === gen) return true;
+    m.shotStamp[n] = gen;
+    const q = m.shotFast[n];
+    if (q.zMax < zlo || q.zMin > zhi) return true;
+    const t = slab(q, a, dir, len);
+    return !(t !== null && t < len - 1e-6);
+  });
+}
+
+/** 걷는 칸(끝 칸 말고) 가운데 아무 자리. rng: 0 ~ 1 을 내는 함수 (씨앗을 정한 것) */
+export function randomSpot(m, rng) {
+  for (let k = 0; k < 4000; k++) {
+    const c = Math.floor(rng() * m.nx * m.ny);
+    if (m.reach[c] && m.leaf[c] < 0) return centerOf(m, c);
+  }
+  return null;
 }

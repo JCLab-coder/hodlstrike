@@ -13,15 +13,10 @@ import * as THREE from "three";
 
 import { ticks } from "../config.js";
 import { BOMB } from "../../../shared/rules.js";
+import { BOMB_SOUND, beepInterval } from "../../../shared/hearing.js";
 
-export const BOMB_SOUND = { slow: 1.0, fastFrom: 10, fastStart: 0.3, fastEnd: 0.15, keyEvery: 0.4, defuseEvery: 0.25, ledSeconds: 0.12 };
-
-// 다음 똑딱임까지 간격 (초). left: 터지기까지 남은 초
-export function beepInterval(left) {
-  const S = BOMB_SOUND;
-  if (left > S.fastFrom) return S.slow;
-  return S.fastEnd + (S.fastStart - S.fastEnd) * (Math.max(0, left) / S.fastFrom);
-}
+// 박자(BOMB_SOUND, beepInterval)는 shared/hearing.js (봇의 귀와 같은 박자, 기획서 5-2)
+export { BOMB_SOUND, beepInterval };
 
 const toThree = ([x, y, z]) => new THREE.Vector3(x, z, -y);
 
