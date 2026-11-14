@@ -25,7 +25,9 @@ import { stepBomb } from "../../shared/sim/bomb.js";
 import { BOMB, ruleTicks } from "../../shared/rules.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
-import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
+import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, decodeOther, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
+import { createHistory, othersAt, rewindOf } from "../../shared/net/lagcomp.js";
+import { shownHitboxes } from "../../shared/sim/versus.js";
 
 const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래된 것부터 버린다
 const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
@@ -36,7 +38,8 @@ const HURT_SHOWN = ticks(HURT.shownSeconds); // 맞은 쪽 화살표가 뜨는 �
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
 export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
-  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], shots: [], bursts: [], hits: [], spawns: [], noises: [] };
+  // history: snap 마다 보낸 다른 사람 자리 (렉 보정, 기획서 5-6). lagLog: 한도를 넘어 되돌리지 않은 발 (서버 기록, lobby.js 가 모은다)
+  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], shots: [], bursts: [], hits: [], spawns: [], noises: [], history: createHistory(), lagLog: [] };
   if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [], stats: new Map() });
   return room;
 }
@@ -160,9 +163,10 @@ export function removeSeat(room, seat) {
   room.rosterDirty = true;
 }
 
-export function pushInput(seat, seq, input) {
+// vt: 그 입력을 만들 때 화면이 그린 다른 사람의 방 시각 (렉 보정, 기획서 5-6. 봇은 본 세상의 방 시각). 없으면 되돌리지 않는다
+export function pushInput(seat, seq, input, vt = null) {
   seat.lastSeq = seq;
-  seat.queue.push({ seq, input });
+  seat.queue.push({ seq, input, vt: typeof vt === "number" && Number.isFinite(vt) ? vt : null });
   if (seat.queue.length > MAX_QUEUE) seat.queue.shift();
 }
 
@@ -273,6 +277,18 @@ function people(room, me) {
   return out;
 }
 
+// 렉 보정 (기획서 5-6): 맞을 수 있는 사람(지금 붙어 있고 쓰러지지 않은 사람)을 쏜 사람 화면의 방 시각 vt 의 자리로.
+// 자리는 snap 으로 보낸 것을 화면과 같은 셈(interp.js 의 blendAt)으로 이은 것. 그 snap 들에 없거나 쓰러져 있던 사람은 맞지 않는다
+function peopleAt(room, me, vt) {
+  const then = othersAt(room.history, vt);
+  const out = [];
+  for (const p of people(room, me)) {
+    const o = then?.get(p.id);
+    if (o && !o.dead) out.push({ id: p.id, seat: p.seat, boxes: shownHitboxes(o), then: o });
+  }
+  return out;
+}
+
 // 내 몸을 막을 수 있는 다른 사람의 몸: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 막지 않는다)
 function bodiesOf(room, me) {
   const out = [];
@@ -300,7 +316,7 @@ function hurtSeat(room, shooter, seq, victim, part, raw, penetration, from, poin
 // 폭탄전 방에서 같은 팀인가 (같은 팀 피해 없음은 폭탄전 방만, 자유 방은 3단계 그대로 모두 맞는다. 기획서 4-3)
 const sameTeam = (room, a, b) => !!room.match && a.team === b.team;
 
-function judge(room, seat, ev, seq, rt) {
+function judge(room, seat, ev, seq, rt, vt) {
   if (ev.type === "burst") {
     const { blast, flash, armorPenetration } = weaponDef(ev.weapon);
     // 섬광 (기획서 4-3): 다른 사람 모두 (같은 팀도) 그 사람의 눈과 시선으로 혼자 하는 판과 같은 셈
@@ -326,14 +342,24 @@ function judge(room, seat, ev, seq, rt) {
     }
     return;
   }
-  const h = judgeAttack(ev, people(room, seat), room.boxes);
+  // 렉 보정 (기획서 5-6): 쏜 사람 화면의 방 시각으로 되돌린 상자. 한도를 넘거나 vt 가 없으면 지금 상자로 (넘은 것은 서버 기록에)
+  const lag = rewindOf(rt, vt);
+  const t0 = room.lagTimes ? performance.now() : 0;
+  const who = lag.kind === "rewind" ? peopleAt(room, seat, lag.vt) : people(room, seat);
+  if (room.lagTimes) room.lagMs += performance.now() - t0;
+  if (lag.kind === "over") room.lagLog.push({ id: seat.id, seq, back: Math.round(lag.back * 1000) / 1000, rt });
+  const h = judgeAttack(ev, who, room.boxes);
   seat.judged.push([seq, h ? h.id : 0, h ? h.part : null]);
+  // 하네스만 끼워 넣는 기록 길 (harness/lagtap.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다)
+  lagTap?.attack(room, seat, { ev, seq, rt, vt, lag, who, now: lag.kind === "rewind" ? people(room, seat) : who, hit: h });
   if (!h) return;
   // 같은 팀 몸에 막혀 멈춘다 (피해 0, 판정은 그 사람으로 돌려준다)
   if (sameTeam(room, room.seats.get(h.id), seat)) return;
   const def = attackDamageDef(ev);
   hurtSeat(room, seat, seq, room.seats.get(h.id), h.part, rawDamage(def, h.part, h.dist), def.armorPenetration, ev.origin, h.point, h.dir, h.part, rt, ev.weapon);
 }
+
+const lagTap = globalThis[Symbol.for("hodlstrike.harness.lagTap")];
 
 // 게임 시계 한 틱: 붙어 있는 자리마다 줄 선 입력 하나(없으면 지난 입력을 들고 간다)로 sim 을 돌리고, 같은 방 다른 사람의 자리와 함께
 // 결과를 알린다. 끊긴 자리의 판은 멈춰 두고, 끊긴 지 HOLD_TICKS 가 지나면 지운다. 이 틱에 일어난 일의 수를 돌려준다 (서버 기록용)
@@ -371,6 +397,9 @@ export function stepRoom(room) {
     const input = next ? next.input : heldInput(seat.last);
     seat.last = input;
     if (next) seat.appliedSeq = next.seq;
+    // 이 틱 공격의 되돌릴 방 시각 (기획서 5-6): 받은 입력의 vt. 들고 간 틱은 마지막으로 쓴 vt 에 그 뒤 지난 틱 수를 더한다
+    if (next) (seat.vt = next.vt), (seat.vtTick = room.tick);
+    const vt = seat.vt == null ? null : seat.vt + (room.tick - seat.vtTick);
     // 몸끼리 막기 (기획서 3-7): 자리를 차례로 돌리며 그 순간 다른 사람의 자리(먼저 돈 사람은 돈 뒤)로 막는다. 쓴 몸을 snap 에 싣는다
     const bodies = nearBodies(seat.game.player, bodiesOf(room, seat));
     seat.game.bodies = bodies;
@@ -396,11 +425,12 @@ export function stepRoom(room) {
         room.noises.push({ kind: "burst", by: seat.id, at: ev.at.map(r2), weapon: ev.weapon });
       }
       if (ev.type === "playerRespawn") (seat.life += 1), room.spawns.push([seat.id, seat.game.tick - 1, rt]);
-      if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: next ? next.seq : null });
+      if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: next ? next.seq : null, vt });
     }
   }
   // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
-  for (const { seat, ev, seq } of attacks) judge(room, seat, ev, seq, rt);
+  lagTap?.beforeJudge(room, rt);
+  for (const { seat, ev, seq, vt } of attacks) judge(room, seat, ev, seq, rt, vt);
   if (room.match) stepRoundOf(room, rt);
   // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다)
   if (room.match && rt % BOARD_TICKS === 0) {
@@ -411,6 +441,10 @@ export function stepRoom(room) {
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {
     const everyone = [...room.seats.values()].map((s) => [s.id, shown(s)]);
+    // 렉 보정의 기록 (기획서 5-6): 보낸 것과 같은 값 (encodeOther 의 mm 를 decodeOther 로, 화면이 받는 수와 같다)
+    const t0 = room.lagTimes ? performance.now() : 0;
+    room.history.push(rt, new Map(everyone.map(([id, o]) => [id, decodeOther(o)])));
+    if (room.lagTimes) room.lagMs += performance.now() - t0;
     // 날아가거나 바닥에 놓인 수류탄 (5-5, 규약 판 15): [던진 사람, 수류탄 번호, 종류, x, y, z, 놓임 0|1]. 다른 사람의 화면이 그린다
     const nades = [];
     for (const s of room.seats.values()) for (const gr of s.game.grenades) nades.push([s.id, gr.id, gr.type, cm(gr.x), cm(gr.y), cm(gr.z), gr.resting ? 1 : 0]);

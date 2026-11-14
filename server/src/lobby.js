@@ -64,7 +64,8 @@ export function receive(lobby, conn, text) {
   if (!seat) return "ignored";
   if (msg.t === "input") {
     if (!Number.isInteger(msg.seq) || msg.seq <= seat.lastSeq || !msg.input || typeof msg.input !== "object") return "ignored";
-    pushInput(seat, msg.seq, wireInput(msg.input));
+    // vt: 그 입력을 만들 때 화면이 그린 다른 사람의 방 시각 (렉 보정, 기획서 5-6. room.js 가 숫자인지 보고, 한도는 판정 때)
+    pushInput(seat, msg.seq, wireInput(msg.input), msg.vt);
     return "ok";
   }
   if (msg.t === "team") {
@@ -234,6 +235,11 @@ export function stepLobby(lobby) {
     // 비워 둔 자리가 시간이 다 되어 지워졌으면 token 도 지운다
     for (const s of before) if (!room.seats.has(s.id)) lobby.byToken.delete(s.token);
     if (room.roundLog?.length) for (const r of room.roundLog.splice(0)) (lobby.roundLog ??= []).push({ room: room.name, ...r });
+    // 렉 보정의 한도를 넘어 되돌리지 않은 발 (기획서 5-6): 서버 기록에 남긴다 (main.js 의 --stats 파일). 쌓이지 않게 1,000개까지
+    if (room.lagLog.length) {
+      const l = (lobby.lagLog ??= []);
+      for (const r of room.lagLog.splice(0)) if (l.length < 1000) l.push({ room: room.name, ...r });
+    }
     if (room.seats.size === 0 && room.tick - room.emptySince >= EMPTY_TICKS) lobby.rooms.delete(room.name);
   }
   lobby.tick += 1;

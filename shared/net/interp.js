@@ -33,27 +33,39 @@ export function createInterp({ delayTicks = INTERP_DELAY_TICKS } = {}) {
       buf.push({ rt: snap.rt, others });
       while (buf.length > 2 && buf[0].rt < snap.rt - KEEP_TICKS) buf.shift();
     },
-    // 지금(now, ms) 그릴 방 시각과 다른 사람들. 받은 것이 없으면 null
+    // 지금(now, ms) 그릴 방 시각과 다른 사람들. 받은 것이 없으면 null.
+    // at: 그린 자리가 실제로 어느 방 시각의 것인가 (늦춤을 다 써 마지막 snap 에 세워 두었으면 그 snap 의 방 시각). 렉 보정(기획서 5-6)에서
+    // 화면이 서버에 '이 시각의 자리를 보고 쏘았다' 고 알리는 값(vt)이다. 서버는 같은 snap 들에 같은 함수(blendAt)로 그 자리를 다시 만든다
     sample(now) {
       if (!buf.length) return null;
-      const rt = (now - base) / TICK_MS - delayTicks;
-      let i = buf.findIndex((s) => s.rt > rt);
-      if (i === -1) return { rt, others: buf.at(-1).others, held: true }; // 늦춤을 다 썼다: 마지막 자리
-      if (i === 0) return { rt, others: buf[0].others, held: true };
-      const a = buf[i - 1];
-      const b = buf[i];
-      const w = (rt - a.rt) / (b.rt - a.rt);
-      const others = new Map();
-      for (const [id, ob] of b.others) {
-        const oa = a.others.get(id);
-        // 한쪽에만 있거나 그 사이에 다시 태어났으면 잇지 않는다 (다시 태어난 자리로 미끄러지지 않게)
-        if (!oa || oa.life !== ob.life || oa.dead !== ob.dead) {
-          others.set(id, w < 0.5 && oa ? oa : ob);
-          continue;
-        }
-        others.set(id, { ...ob, x: lerp(oa.x, ob.x, w), y: lerp(oa.y, ob.y, w), z: lerp(oa.z, ob.z, w), yaw: lerpAngle(oa.yaw, ob.yaw, w), pitch: lerp(oa.pitch, ob.pitch, w), h: lerp(oa.h, ob.h, w) });
-      }
-      return { rt, others, held: false };
+      return blendAt(buf, (now - base) / TICK_MS - delayTicks);
     },
   };
+}
+
+// snap 들(방 시각 차례, [{ rt, others: Map(id → decodeOther 의 모양) }]) 에서 방 시각 rt 의 다른 사람들 (화면과 서버의 렉 보정이 함께 쓴다).
+// 늦춤을 다 썼으면 마지막 것에, 처음 것보다 앞이면 처음 것에 세워 둔다 (held). at 은 그린 자리의 방 시각
+export function blendAt(buf, rt) {
+  if (!buf.length) return null;
+  let i = buf.findIndex((s) => s.rt > rt);
+  if (i === -1) return { rt, at: buf.at(-1).rt, others: buf.at(-1).others, held: true }; // 늦춤을 다 썼다: 마지막 자리
+  if (i === 0) return { rt, at: buf[0].rt, others: buf[0].others, held: true };
+  const a = buf[i - 1];
+  const b = buf[i];
+  return { rt, at: rt, others: blendOthers(a, b, (rt - a.rt) / (b.rt - a.rt)), held: false };
+}
+
+// 두 snap 의 다른 사람들을 w (0 ~ 1) 로 곧게 잇는다
+export function blendOthers(a, b, w) {
+  const others = new Map();
+  for (const [id, ob] of b.others) {
+    const oa = a.others.get(id);
+    // 한쪽에만 있거나 그 사이에 다시 태어났으면 잇지 않는다 (다시 태어난 자리로 미끄러지지 않게)
+    if (!oa || oa.life !== ob.life || oa.dead !== ob.dead) {
+      others.set(id, w < 0.5 && oa ? oa : ob);
+      continue;
+    }
+    others.set(id, { ...ob, x: lerp(oa.x, ob.x, w), y: lerp(oa.y, ob.y, w), z: lerp(oa.z, ob.z, w), yaw: lerpAngle(oa.yaw, ob.yaw, w), pitch: lerp(oa.pitch, ob.pitch, w), h: lerp(oa.h, ob.h, w) });
+  }
+  return others;
 }

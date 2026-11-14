@@ -219,14 +219,16 @@ let hitCount = 0;
     step(tickInput) {
       if (!st.welcomed || !st.pred) return null;
       const events = st.pred.local(st.seq, tickInput, nearBodies(game.player, st.latest));
-      // 내 공격: 지금 이어 그린 다른 사람에 대어 맞힘을 먼저 정한다 (화면의 맞힘 표시. 판정은 서버가 해서 돌려준다)
+      // 이 입력을 만들 때 보고 있던 장: 마지막으로 그린 장의 이어 그린 다른 사람 (렉 보정, 기획서 5-6). 아직 그린 장이 없으면 지금 이어 그린 것
+      const s = st.drawn ?? st.view.sample(performance.now());
+      // 내 공격: 그 장의 다른 사람에 대어 맞힘을 먼저 정한다 (화면의 맞힘 표시. 판정은 서버가 같은 장의 자리로 되돌려 해서 돌려준다)
       for (const ev of events) {
         if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") continue;
-        const s = st.view.sample(performance.now());
         const people = s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: shownHitboxes(o) })) : [];
         ev.person = judgeAttack(ev, people, game.boxes);
       }
-      st.conn?.send({ t: "input", seq: st.seq, input: wireInput(tickInput) });
+      // vt: 그 장이 그린 자리의 방 시각 (늦춤을 다 써 마지막 snap 에 세워 두었으면 그 snap 의 방 시각)
+      st.conn?.send({ t: "input", seq: st.seq, input: wireInput(tickInput), ...(s ? { vt: s.at } : {}) });
       st.seq += 1;
       return events;
     },
@@ -235,6 +237,7 @@ let hitCount = 0;
       const s = st.view.sample(now);
       if (!s) return [];
       st.sampleRt = s.rt;
+      st.drawn = s; // 이 장에 그린 다른 사람 (다음 틱의 입력이 '보고 쏜 장' 으로 서버에 알린다, 렉 보정)
       while (st.steps.length && st.steps[0][5] <= s.rt) {
         const [, material, x, y, z] = st.steps.shift();
         onStep?.(material, [x, y, z]);

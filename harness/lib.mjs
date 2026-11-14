@@ -67,7 +67,8 @@ mkdirSync(MY_TMP, { recursive: true });
 process.env.HODLSTRIKE_REAL_TMP = REAL_TMP;
 process.env.TMPDIR = MY_TMP; // os.tmpdir() 는 부를 때마다 이 값을 읽는다. 자식 프로세스(vite 빌드, 크롬)도 물려받는다
 // 주인(이 프로세스)이 SIGKILL 로 죽어도 크롬과 임시 폴더를 치우는 지킴이 (harness/cleanwatch.mjs). 따로 떼어 띄운다
-spawn(process.execPath, [join(ROOT, "harness", "cleanwatch.mjs"), String(process.pid), MY_TMP, join(ROOT, "harness-output")], { detached: true, stdio: "ignore" }).unref();
+const WATCH = spawn(process.execPath, [join(ROOT, "harness", "cleanwatch.mjs"), String(process.pid), MY_TMP, join(ROOT, "harness-output")], { detached: true, stdio: "ignore" });
+WATCH.unref();
 
 // 끝나는 까닭. 검사는 결과를 낸 뒤 exitWith(코드, 실패일 때 까닭, 통과일 때 까닭) 으로 끝낸다
 export function exitWith(code, failReason = "실패가 있다 (위 표의 × 줄)", okReason = "모두 통과") {
@@ -127,8 +128,19 @@ for (const ev of ["uncaughtException", "unhandledRejection"])
     await closeAll();
     process.exit(1);
   });
+// 이 프로세스가 띄운 자식(검사 서버, vite, ffmpeg 등)을 모두 끈다. 지킴이는 빼고 (2026-11-14 5-6 더함, docs/하네스.md 53장 (라)).
+// 검사마다 onShutdown 에 건 서버 끄기는 신호와 잡지 못한 오류로 끝날 때만 돌고 exitWith 로 끝나는 길에서는 돌지 않아, 서버가 부모 1
+// 로 남았다. 그 서버가 편 마무리의 stderr 파이프를 물려받았으면 편 마무리가 그 검사의 close 를 끝없이 기다렸다
+const killChildren = () => {
+  const r = spawnSync("pgrep", ["-P", String(process.pid)], { encoding: "utf8" });
+  for (const pid of (r.stdout ?? "").split("\n").map(Number).filter((n) => n && n !== WATCH.pid))
+    try {
+      process.kill(pid, "SIGTERM");
+    } catch {} // 그새 끝난 자식
+};
 process.on("exit", (code) => {
   for (const s of RUN.servers) s.kill?.();
+  killChildren();
   killChromesUsing(MY_TMP);
   for (const f of RUN.frames) if (existsSync(f.video)) rmSync(f.dir, { recursive: true, force: true });
   rmSync(MY_TMP, { recursive: true, force: true });

@@ -12,7 +12,9 @@
 //                                             받으면 그 자리를 그 주무기로 다시 시작한 새 welcome (keepView: 시선은 그대로)
 //                                             (4-8: 사람이 모자라 다시 연 준비의 welcome 에도 keepView. 혼자 둘러본 시선을 되돌리지 않는다)
 //   { t: "chat", text, team }                 채팅 한 줄 (3-5). team 이 참이면 같은 팀에게만. 틱을 기다리지 않고 바로 보낸다
-//   { t: "input", seq, input }                한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양
+//   { t: "input", seq, input, vt }            한 틱의 입력. seq 는 늘기만 한다. input 은 wireInput 의 모양.
+//                                             vt (5-6, 렉 보정): 그 입력을 만들 때 화면이 마지막으로 그린 다른 사람의 방 시각 (interp 의 at).
+//                                             서버는 그 틱의 공격을 그 시각의 다른 사람 자리로 판정한다 (한도 shared/net/lagcomp.js)
 //   { t: "bye" }                              나가기. 자리를 바로 지운다 (보내지 않고 끊기면 SEAT_HOLD_SECONDS 동안 비워 둔다)
 // 서버 → 클라이언트
 //   { t: "welcome", protocol, id, token, resumed, room, mode, name, team, map, seed, spawn, tickRate, tick, ack, digest, round?,
@@ -49,10 +51,11 @@
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 15; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+export const PROTOCOL = 16; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
 // 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
 // noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7), 13: 남의 총소리와 수류탄 (snap 의 shots, bursts, 5-3),
-// 14: 봇과 함께인 방 (hello 의 bots, roster 의 bot, 자리를 기다리는 wait, 5-4), 15: 남의 수류탄 (snap 의 nades, 5-5)
+// 14: 봇과 함께인 방 (hello 의 bots, roster 의 bot, 자리를 기다리는 wait, 5-4), 15: 남의 수류탄 (snap 의 nades, 5-5),
+// 16: 렉 보정 (input 의 vt, 5-6)
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)

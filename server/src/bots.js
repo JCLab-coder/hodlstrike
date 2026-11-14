@@ -114,7 +114,8 @@ export function stepBots(room) {
       if (seat.game.stats.shots - b.spent0 < b.spend) out.input = { ...out.input, fire: true, pitch: -1.2, forward: false, back: false, left: false, right: false };
       else b.spend = 0;
     }
-    pushInput(seat, b.seq++, wireInput({ ...NEUTRAL, ...out.input }));
+    // vt: 봇이 본 세상의 방 시각 (렉 보정, 기획서 5-6. 사람의 화면이 그린 방 시각과 같은 칸, 같은 셈으로 되돌린다)
+    pushInput(seat, b.seq++, wireInput({ ...NEUTRAL, ...out.input }), world.tick);
     if (out.pick) pickPrimary(room, seat, out.pick);
     if (times) times.push(performance.now() - a);
   }

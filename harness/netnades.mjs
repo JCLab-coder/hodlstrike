@@ -191,6 +191,7 @@ const picked = shots.filter((_, i) => i % 3 === 0);
 for (const s of picked) ffmpegSync(["-v", "error", "-y", "-i", s.f, "-vf", "crop=480:300:400:200,scale=960:600", "-q:v", "3", s.f.replace(/\.jpg$/, "_크게.jpg")]);
 await sheet(browser, picked.map((s) => s.f.replace(/\.jpg$/, "_크게.jpg")), picked.map((s) => s.label), sheetFile, 4, 400);
 await browser.close();
+if (server.exitCode == null) server.kill("SIGTERM"); // 다른 실제 크롬 검사처럼 끝에서 끈다 (빠뜨려 편 마무리가 멈췄다, docs/하네스.md 53장 (라))
 check("nade_shown", Math.min(...record.nades.map((x) => x.shown * 100)), "%", record.nades.map((x) => `${x.id} ${(x.shown * 100).toFixed(1)}% (장 ${x.frames})`).join(", "));
 check("nade_errors", errors.length, "", errors.slice(0, 2).join(" / "));
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));

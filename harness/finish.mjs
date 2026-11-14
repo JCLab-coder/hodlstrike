@@ -12,6 +12,7 @@
 //   cd harness && npm run finish -- --skip perf,live   # 그래픽 카드를 쓸 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
 //   cd harness && npm run finish -- --skip seoul        # 서울 게임 서버에 닿을 수 없을 때 (서울 10명 판)
 //   cd harness && npm run finish -- --only perf        # 그 열쇠의 항목만 (나머지는 '건너뜀')
+//   cd harness && npm run finish -- --from netnades.mjs # 멈춘 편 마무리를 그 검사부터 잇는다 (돌리는 차례에서 앞의 것은 '건너뜀', 53장 (라))
 
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
@@ -40,6 +41,10 @@ const JOBS = [
   ["봇 장면 열둘과 20초 나뉨 (가상 시계. 기획서 5-5)", "node", ["botscene.mjs"], ".", "live"],
   ["봇 장면 영상 (배포 빌드 실제 크롬 한 창, 장면 열둘. 기획서 5-5)", "node", ["botlive.mjs"], ".", "live"],
   ["남의 수류탄이 화면에 보인다 (배포 빌드 크롬 두 창. 기획서 5-5)", "node", ["netnades.mjs"], ".", "live"],
+  // 렉 보정 (docs/하네스.md 53장). 실제 시계와 중계의 흔들림을 재므로 혼자
+  ["렉 보정 (가짜 플레이어, 왕복 150, 300, 500ms, 되돌린 자리, 숨은 상대, 한도, 성능, 봇의 공격. 기획서 5-6)", "node", ["lagcomp.mjs"], ".", "live"],
+  ["렉 보정 일부러 틀린 판 (한도를 끝없게 바꾼 사본, 숨은 상대가 잡히는가. 기획서 5-6)", "node", ["lagcomp.mjs", "--bad"], ".", "live"],
+  ["렉 보정 실제 크롬 (배포 빌드, 왕복 150ms 의 입력에서 화면, 서 있는 상대 100발, 장면 셋. 기획서 5-6)", "node", ["lagcomplive.mjs"], ".", "live"],
   // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
   ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
@@ -128,7 +133,7 @@ const JOBS = [
 // 폭탄전의 배포 빌드 크롬 검사는 실제 시계로 100ms, 1초, 녹음 간격을 잰다 (2026-11-10 4-10 에서 옮김: 4-2 ~ 4-9 에 더할 때 '같이' 에 두었다)
 // 피(bloodlive)는 0.1초 안의 화면 전송 장으로, 프레임 기록 읽기(frametrace)는 느린 1% 로 재므로 혼자 돈다 (2026-11-10 4-10 에서 옮김: '같이' 에서
 // 다른 검사와 겹친 편 마무리에서 화면 전송 장 사이가 233ms 까지 벌어져 피 하나를 0px 로 세었고, 두 프레임 셈의 느린 1% 가 5.3fps 갈렸다)
-const ALONE = new Set(["botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
+const ALONE = new Set(["botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지
@@ -179,7 +184,24 @@ function runJob(k) {
     let log = "";
     p.stdout.on("data", (d) => (log += d));
     p.stderr.on("data", (d) => (log += d));
+    // 검사 프로세스가 끝났는데 그 검사가 남긴 자식이 출력 줄을 쥐고 있으면 close 가 오지 않는다 (2026-11-14 5-6, netnades 의 서버가
+    // 남아 편 마무리가 멈췄다. docs/하네스.md 53장 (라)). 끝나고 10초 안에 close 가 없으면 줄을 끊고 그 검사를 실패로 적는다
+    let held = false;
+    p.on("exit", () => {
+      const t = setTimeout(() => {
+        held = true;
+        log += "\n[편 마무리] 검사는 끝났는데 10초 뒤에도 출력 줄이 닫히지 않았다: 검사가 띄운 프로세스가 남아 있다\n";
+        p.stdout.destroy();
+        p.stderr.destroy();
+        p.emit("close", p.exitCode ?? 1);
+      }, 10_000);
+      p.once("close", () => clearTimeout(t));
+    });
+    let closed = false;
     p.on("close", (code) => {
+      if (closed) return;
+      closed = true;
+      if (held) code = code || 1;
       children.delete(p);
       const sec = Math.round((Date.now() - t0) / 1000);
       const part = args.includes("--part") ? `-${args[args.indexOf("--part") + 1].replace(/,/g, "+")}` : "";
@@ -204,11 +226,24 @@ async function pool(ks, n) {
 }
 
 const all = JOBS.map((_, k) => k);
-if (SERIAL) await pool(all, 1);
-else {
-  await pool(all.filter((k) => !ALONE.has(JOBS[k][2][0])).sort((a, b) => est(JOBS[b]) - est(JOBS[a])), JOBS_AT_ONCE);
-  await pool(all.filter((k) => ALONE.has(JOBS[k][2][0])), 1);
+const together = SERIAL ? all : all.filter((k) => !ALONE.has(JOBS[k][2][0])).sort((a, b) => est(JOBS[b]) - est(JOBS[a]));
+const alone = SERIAL ? [] : all.filter((k) => ALONE.has(JOBS[k][2][0]));
+// --from <검사 파일 [인자]>: 돌리는 차례(같이 묶음 다음 혼자 묶음)에서 그 검사보다 앞의 것은 '건너뜀' 으로 적고 그 검사부터 돈다
+const FROM = process.argv.includes("--from") ? process.argv[process.argv.indexOf("--from") + 1] : null;
+if (FROM) {
+  const order = [...together, ...alone];
+  const at = order.findIndex((k) => JOBS[k][2].join(" ") === FROM || JOBS[k][2][0] === FROM);
+  if (at < 0) {
+    console.error(`--from ${FROM}: 그런 검사가 없다`);
+    exitWith(2, "--from 의 검사를 찾지 못했다");
+    await new Promise(() => {}); // exitWith 가 출력을 내보내고 끝낼 때까지 아무 검사도 띄우지 않는다
+  }
+  for (const k of order.slice(0, at)) rows[k] = [JOBS[k][0], "건너뜀", "-", "--from", "-"];
+  const later = new Set(order.slice(at));
+  for (const list of [together, alone]) list.splice(0, list.length, ...list.filter((k) => later.has(k)));
 }
+await pool(together, SERIAL ? 1 : JOBS_AT_ONCE);
+await pool(alone, 1);
 const total = Math.round((Date.now() - t00) / 1000);
 console.log("\n" + table(["검사", "결과", "걸린 시간", "출력", "돌린 방식"], rows));
 console.log(`모두 ${total}초 (${SERIAL ? "차례로" : `나눠서, 같이 돌리는 묶음은 동시에 ${JOBS_AT_ONCE}개까지`}). 출력: ${out}`);

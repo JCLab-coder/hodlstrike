@@ -66,6 +66,8 @@
     "seatgate": "node seatgate.mjs",
     "badnet": "node badnet.mjs",
     "inputlag": "node inputlag.mjs",
+    "lagcomp": "node lagcomp.mjs",
+    "lagcomplive": "node lagcomplive.mjs",
     "enginesync": "node enginesync.mjs",
     "mathcheck": "node mathcheck.mjs",
     "samefeel": "node samefeel.mjs",

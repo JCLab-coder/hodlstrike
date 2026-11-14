@@ -112,11 +112,13 @@ function bot(name, url, where) {
     b.once = {};
     const seq = b.seq++;
     const events = b.pred.local(seq, input);
+    // 이어 그린 다른 사람과 그 방 시각 (렉 보정 5-6: 화면처럼 입력에 vt 로 싣는다. 없는 판의 interp 는 at 이 없어 rt)
+    const s = b.view.sample(now);
+    const vt = s ? s.at ?? s.rt : null;
     for (const ev of events) {
       if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab") {
         let mine = null;
         if (versus) {
-          const s = b.view.sample(now);
           const people = s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: versus.shownHitboxes(o) })) : [];
           mine = versus.judgeAttack(ev, people, b.pred.game.boxes);
         }
@@ -125,7 +127,7 @@ function bot(name, url, where) {
       if (ev.type === "burst") b.bursts.push({ seq, ev });
       b.events.push(ev.type);
     }
-    ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }));
+    ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input), ...(vt == null ? {} : { vt }) }));
   };
   b.close = () => ws.close();
   return b;
