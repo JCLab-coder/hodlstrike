@@ -142,6 +142,8 @@ function hello(lobby, conn, msg) {
       room.fill = true;
       room.waiting = [];
       room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
+      // 장면 봇 (기획서 5-5, harness/botlive.mjs): 하네스의 시험 자리 길이 켜졌을 때만, 채우는 대신 적힌 봇만 그 자리에 앉힌다
+      if (testSeats() && Array.isArray(msg.botSpec)) room.botSpec = msg.botSpec.slice(0, 9).filter((b) => b && TEAMS.includes(b.team));
     }
     lobby.rooms.set(room.name, room);
   } else {

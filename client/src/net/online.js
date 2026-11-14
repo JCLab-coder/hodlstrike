@@ -33,7 +33,9 @@ export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onB
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
-  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [] };
+  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [], nadeSnaps: [] };
+  // 남의 수류탄 (5-5): 처음 본 내 판 틱 (구르는 모양), 그린 장 수 (하네스 기록)
+  const nadeSeen = new Map();
   const q = new URLSearchParams(location.search);
   // 주소의 ?spawn= 은 그대로 싣지만 서버는 하네스가 띄울 때만 받는다 (harness/testseat.mjs, 시작 자리는 서버가 정한다).
   // 팀은 주소로 고르지 않는다 (방 안의 팀 버튼으로, 서버가 인원으로 정한다)
@@ -166,6 +168,9 @@ let hitCount = 0;
       // 남의 총소리와 수류탄 터짐 (기획서 5-3): 발소리처럼 이어 그리는 시각에 낸다
       st.shots.push(...(msg.shots ?? []));
       st.bursts.push(...(msg.bursts ?? []));
+      // 남의 수류탄 (5-5, 규약 판 15): 받은 snap 마다 자리를 쥐고 이어 그리는 시각에 맞춰 그린다 (없는 snap 도 '없음' 으로 쥔다)
+      st.nadeSnaps.push({ rt: msg.rt, list: msg.nades ?? [] });
+      if (st.nadeSnaps.length > 40) st.nadeSnaps.shift();
       // 다른 사람이 맞은 것은 이어 그리는 시각에 (내가 맞은 것은 내 화면이 맞은 사람이다)
       st.hits.push(...(msg.hits ?? []).filter((h) => h[1] !== st.me));
       if (msg.hits?.length) onHits?.(msg.hits);
@@ -252,6 +257,35 @@ let hitCount = 0;
         document.body.dataset.hitShown = `${hitCount}:${h[1]}:${h[7]}:${s.rt.toFixed(3)}:${dist.toFixed(2)}`;
       }
       return [...s.others.values()];
+    },
+    // 남이 던진 수류탄을 마지막으로 이어 그린 방 시각(others 를 부른 장)에 맞춰 (5-5). tick: 내 판 틱 (구르는 모양)
+    nades(tick) {
+      const rt = st.sampleRt;
+      const snaps = st.nadeSnaps;
+      if (rt == null || !snaps.length) return [];
+      let i = snaps.length - 1;
+      while (i > 0 && snaps[i].rt > rt) i--;
+      const a = snaps[i];
+      if (a.rt > rt) return [];
+      const b = snaps[i + 1] ?? null;
+      const u = b ? Math.min(1, Math.max(0, (rt - a.rt) / (b.rt - a.rt || 1))) : 0;
+      const out = [];
+      for (const n of a.list) {
+        const id = `o${n[0]}:${n[1]}`;
+        const m = b?.list.find((x) => x[0] === n[0] && x[1] === n[1]);
+        const at = m ? [0, 1, 2].map((k) => n[3 + k] + (m[3 + k] - n[3 + k]) * u) : [n[3], n[4], n[5]];
+        let seen = nadeSeen.get(id);
+        if (!seen) nadeSeen.set(id, (seen = { tick, type: n[2], frames: 0, first: rt, last: rt }));
+        seen.frames += 1;
+        seen.last = rt;
+        out.push({ id, type: n[2], x: at[0], y: at[1], z: at[2], resting: !!n[6], thrownTick: seen.tick });
+      }
+      // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/netnades.mjs): 그린 남의 수류탄마다 '번호:종류:장 수:처음 방 시각:마지막 방 시각'
+      if (out.length) {
+        if (nadeSeen.size > 30) nadeSeen.delete(nadeSeen.keys().next().value);
+        document.body.dataset.nades = [...nadeSeen].map(([k, v]) => `${k}:${v.type}:${v.frames}:${v.first.toFixed(1)}:${v.last.toFixed(1)}`).join(",");
+      }
+      return out;
     },
     stats: () => st.pred?.stats ?? null,
     // 무기 고르기 (기획서 4-6): 서버가 준비일 때만 받는다

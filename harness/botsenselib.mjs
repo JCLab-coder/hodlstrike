@@ -275,8 +275,8 @@ export function trimSteps(bots, t) {
 // ------------------------------------------------------------ 판단과 몸이 있는 봇 (5-3)
 
 // stay: { at, lookYaw } 이면 그 자리에 서서 할 일 없이 (장면 판), 싸움은 그대로. level: 'easy' | 'normal'
-export function attachMind(mods, botMap, me, { level = "normal", seed = 1, stay = null } = {}) {
-  me.bot = { senses: mods.SENSES.createSenses({ map: botMap, level }), mind: mods.BOT.createBot({ map: botMap, level, seed, stay }), pc: null, level };
+export function attachMind(mods, botMap, me, { level = "normal", seed = 1, stay = null, site = null } = {}) {
+  me.bot = { senses: mods.SENSES.createSenses({ map: botMap, level }), mind: mods.BOT.createBot({ map: botMap, level, seed, stay, ...(site ? { site } : {}) }), pc: null, level };
   collectSounds(me);
 }
 

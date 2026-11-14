@@ -11,7 +11,7 @@
 // 연결과 자리 (기획서 3-3): 연결이 끊겨도 자리는 SEAT_HOLD_SECONDS 동안 남고, 그동안 그 판은 멈춰 있다. 같은 token 으로 다시 붙으면
 // 그 자리로 돌아간다. 'bye' 나 장난으로 끊긴 자리는 바로 지운다.
 
-import { TICK_RATE, ticks } from "../../shared/config.js";
+import { HURT, TICK_RATE, ticks } from "../../shared/config.js";
 import { aimAngles, aimDirection, blindByOther, bodyPoints, createGame, eyePosition, hurtByOther, setRoundRules, stepGame } from "../../shared/sim/game.js";
 import { rawDamage } from "../../shared/sim/damage.js";
 import { blastOn, flashStrength, flashWhite, smokeState } from "../../shared/sim/grenade.js";
@@ -31,6 +31,7 @@ const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래
 const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
 const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
 const BOARD_TICKS = ticks(1); // 점수판 소식 간격 (기획서 4-7)
+const HURT_SHOWN = ticks(HURT.shownSeconds); // 맞은 쪽 화살표가 뜨는 시간 (봇의 감각, 5-5)
 
 // boxes: 평면도에서 한 번 만든 충돌 상자 (모든 방과 자리가 나눠 쓴다)
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
@@ -263,6 +264,7 @@ function shown(seat) {
 }
 
 const r3 = (v) => Math.round(v * 1000) / 1000;
+const cm = (v) => Math.round(v * 100) / 100;
 
 // 맞을 수 있는 사람: 붙어 있고 쓰러지지 않은 자리 (끊겨 서 있는 사람은 맞지 않는다, 기획서 3-7). 나는 빼고
 function people(room, me) {
@@ -409,6 +411,9 @@ export function stepRoom(room) {
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {
     const everyone = [...room.seats.values()].map((s) => [s.id, shown(s)]);
+    // 날아가거나 바닥에 놓인 수류탄 (5-5, 규약 판 15): [던진 사람, 수류탄 번호, 종류, x, y, z, 놓임 0|1]. 다른 사람의 화면이 그린다
+    const nades = [];
+    for (const s of room.seats.values()) for (const gr of s.game.grenades) nades.push([s.id, gr.id, gr.type, cm(gr.x), cm(gr.y), cm(gr.z), gr.resting ? 1 : 0]);
     for (const seat of room.seats.values()) {
       if (!seat.conn) continue;
       const snap = { t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others: everyone.filter(([id]) => id !== seat.id).map(([, o]) => o), steps: room.steps.filter((s) => s[0] !== seat.id) };
@@ -416,6 +421,8 @@ export function stepRoom(room) {
       const bursts = room.bursts.filter((s) => s[0] !== seat.id);
       if (shots.length) snap.shots = shots;
       if (bursts.length) snap.bursts = bursts;
+      const theirs = nades.filter((n) => n[0] !== seat.id);
+      if (theirs.length) snap.nades = theirs;
       if (seat.hurts.length) snap.hurts = seat.hurts;
       if (seat.judged.length) snap.judged = seat.judged;
       if (seat.near.length) snap.near = seat.near;
@@ -446,6 +453,7 @@ export function senseWorld(room) {
   const rt = room.tick;
   const people = [];
   const smokes = [];
+  const nades = [];
   const pos = new Map();
   for (const s of room.seats.values()) {
     const g = s.game;
@@ -456,7 +464,12 @@ export function senseWorld(room) {
     const def = weaponDef(w.id);
     // 자기 무기는 사람의 화면 아래쪽 칸이 보여 주는 것 (봇에게는 자기 것만 건넨다)
     const weapon = { id: w.id, kind: def.kind, ammo: w.ammo, mag: def.magSize ?? null, reloading: w.reloadEndTick !== null, ready: g.tick >= w.drawEndTick };
-    people.push({ id: s.id, team: s.team, alive: !!s.conn && !g.health.dead, dead: g.health.dead, hp: g.health.hp, x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, h: bodyHeight(p), eye: eyePosition(p), yaw: aim.yaw, pitch: aim.pitch, white: flashWhite(g.blind, g.tick), weapon });
+    // 맞은 것 (5-5): 사람 화면의 붉은 화살표가 쏜 쪽을 가리키는 동안 (main.js 의 HURT_TICKS). 봇에게는 자기 것만 건넨다
+    const lh = g.health.lastHit;
+    const hurt = lh && g.tick - lh.tick >= 0 && g.tick - lh.tick < HURT_SHOWN ? { from: lh.from.slice(), age: g.tick - lh.tick } : null;
+    people.push({ id: s.id, team: s.team, alive: !!s.conn && !g.health.dead, dead: g.health.dead, hp: g.health.hp, x: p.x, y: p.y, z: p.z, vx: p.vx, vy: p.vy, h: bodyHeight(p), eye: eyePosition(p), yaw: aim.yaw, pitch: aim.pitch, white: flashWhite(g.blind, g.tick), weapon, hurt });
+    // 날아가거나 바닥에 놓인 수류탄 (5-5, 규약 판 15 로 사람 화면에도 보인다): 누가 던졌는지는 감각이 건네지 않는다
+    for (const gr of g.grenades) nades.push({ by: s.id, key: `${s.id}:${gr.id}`, type: gr.type, at: [gr.x, gr.y, gr.z], resting: !!gr.resting, left: gr.burstTick - g.tick });
     for (const sm of g.smokes) {
       const st = smokeState(sm, g.tick);
       if (st.radius > 0) smokes.push({ at: sm.at.slice(), radius: st.radius, density: st.density });
@@ -466,5 +479,5 @@ export function senseWorld(room) {
   if (room.match) noises.push(...bombNoises(room.match, rt, (id) => pos.get(id) ?? null, ruleTicks("bombSeconds")));
   // 팀마다 그 팀의 사람 화면이 받는 round 소식 (폭탄 주인과 떨어진 자리는 공격팀에게만, 기획서 4-3)
   const rounds = room.match ? Object.fromEntries(TEAMS.map((t) => [t, roundMessage(room.match, rt, t)])) : null;
-  return { tick: rt, people, smokes, noises, rounds };
+  return { tick: rt, people, smokes, noises, rounds, nades };
 }

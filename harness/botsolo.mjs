@@ -7,10 +7,12 @@
 //
 //   cd harness && npm run botsolo -- --label 고친뒤
 //   cd harness && npm run botsolo -- --root <작업 사본> --label 고치기전 --limit 90
+//   cd harness && npm run botsolo -- --seoul --label 서울    # 배포한 서울 게임 서버와 그 페이지 (서버 기록은 remote.mjs 로, 주소는 찍지 않는다)
 
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build, sheet } from "./playlive.mjs";
@@ -23,6 +25,11 @@ const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] 
 const SRC = resolve(opt("--root", ROOT));
 const LABEL = opt("--label", "지금");
 const LIMIT_S = Number(opt("--limit", 40 * 60));
+// --seoul (5-5 더함): 배포한 서울 게임 서버에서 한 판. 페이지와 서버는 배포된 것 그대로, 서버의 1초 기록은 판이 끝난 뒤 ssh 로 읽는다
+// (remote.mjs, 주소는 가린다). 서버 시계와 이 맥 시계의 차이를 재어 판의 창을 서버 시계로 옮긴다
+const SEOUL = args.includes("--seoul");
+const remote = SEOUL ? await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href) : null;
+const STATS_REMOTE = "/var/lib/hodlstrike/stats.jsonl";
 const SENS = 0.0022;
 const DOC = ruleTable();
 const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
@@ -90,11 +97,21 @@ function trace() {
 }
 
 // ------------------------------------------------------------ 서버와 크롬
-const dist = mkdtempSync(join(tmpdir(), "hodlstrike-botsolo-"));
 const statsFile = join(out, "서버기록.jsonl");
 writeFileSync(statsFile, "");
-await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), dist);
-const { base: BASE } = await startServer(SRC, dist, statsFile);
+let BASE;
+let clockOff = 0; // 서버 시계 - 이 맥 시계 (ms)
+if (SEOUL) {
+  BASE = remote.SITE.replace(/\/$/, "");
+  const a = Date.now();
+  const sv = Number((await remote.ssh("date +%s%3N", { quiet: true })).out.trim());
+  clockOff = sv - (a + Date.now()) / 2;
+  log(`서울 서버: 시계 차이 ${clockOff.toFixed(0)}ms`);
+} else {
+  const dist = mkdtempSync(join(tmpdir(), "hodlstrike-botsolo-"));
+  await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), dist);
+  ({ base: BASE } = await startServer(SRC, dist, statsFile));
+}
 const browser = await launchLive();
 const errors = [];
 const ctx = await browser.newContext({ viewport: VIEWPORT });
@@ -106,7 +123,7 @@ page.on("pageerror", (e) => errors.push(e.message));
 page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
 await page.goto(`${BASE}/`, { timeout: 60_000 });
 await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
-const record = { label: LABEL, root: SRC, gpu: await liveGpu(page) };
+const record = { label: LABEL, root: SEOUL ? "서울" : SRC, seoul: SEOUL, gpu: await liveGpu(page) };
 await page.click("#nick");
 await page.keyboard.type("가람", { delay: 60 });
 await page.click("#make-bomb");
@@ -267,10 +284,20 @@ await page.close({ runBeforeUnload: true });
 await wait(2500);
 
 // ------------------------------------------------------------ 판정
+if (SEOUL) {
+  // 서울: 판이 끝난 뒤 서버 기록(이번 파일과 갈아 낸 앞 파일)을 읽어 이 판의 창만 남긴다. 다른 사람이 같은 때 연 방의 round 줄은 섞일 수
+  // 있어 판의 창 안의 round 줄만 쓴다 (서버 기록은 방 이름을 적지 않는다)
+  const txt = (await remote.ssh(`cat ${STATS_REMOTE}.1 ${STATS_REMOTE} 2>/dev/null`, { quiet: true })).out;
+  writeFileSync(statsFile, remote.mask(txt));
+}
+const T0 = t0 + clockOff;
+const T1 = T0 + record.playedMin * 60000;
 const lines = readFileSync(statsFile, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
-const ticks = lines.filter((l) => l.t === "tick" && l.n && l.at >= t0 && l.at <= t0 + record.playedMin * 60000);
-const rounds = lines.filter((l) => l.t === "round");
-const lost = lines.filter((l) => l.t === "tick" && l.at >= t0 && l.at <= t0 + record.playedMin * 60000).reduce((a, l) => a + (l.lost ?? 0), 0);
+const ticks = lines.filter((l) => l.t === "tick" && l.n && l.at >= T0 && l.at <= T1);
+const rounds = lines.filter((l) => l.t === "round" && (!SEOUL || (l.at >= T0 && l.at <= T1 + 15000)));
+const lost = lines.filter((l) => l.t === "tick" && l.at >= T0 && l.at <= T1).reduce((a, l) => a + (l.lost ?? 0), 0);
+record.ticksSeen = ticks.length;
+record.worstSeconds = ticks.filter((l) => l.max > 33).map((l) => ({ at: l.at - T0, max: l.max, work: l.work, late: l.late, cause: l.cause, cpuMs: l.cpuMs, load1: l.load1, rooms: l.rooms, seats: l.seats }));
 const fp = tr.firstPrep ?? [];
 const botIds = new Set([...(tr.firstPrep ?? []), ...tr.players].filter((p) => p.bot).map((p) => p.id));
 // 설치한 사람: 설치된 소식 바로 앞의 planting, 해체한 사람: 해체로 끝난 소식 바로 앞의 defusing
@@ -327,7 +354,7 @@ for (const [k, e] of tr.events.entries()) {
 record.sheets = sheets.map((f) => relative(ROOT, f));
 await browser.close();
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));
-writeFileSync(join(out, "결과.json"), JSON.stringify({ ...record, rows, failed }, null, 1));
+writeFileSync(join(out, "결과.json"), SEOUL ? remote.mask(JSON.stringify({ ...record, rows, failed }, null, 1)) : JSON.stringify({ ...record, rows, failed }, null, 1));
 console.log(`장면 그림 ${sheets.length}: ${sheets.map((f) => relative(ROOT, f)).join(", ")}`);
 console.log(`\n기록: ${out}`);
 exitWith(failed ? 1 : 0, `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.5)`);

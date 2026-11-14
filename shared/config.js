@@ -40,6 +40,7 @@ export const HURT = {
   flinchYawShare: 0.5, // 좌우로는 위로 튄 것의 이만큼 (왼쪽이나 오른쪽, hurtRng 로 고른다)
   slowSeconds: 0.4, // 맞은 뒤 이 동안
   slowScale: 0.65, // 걷는 빠르기 배율
+  shownSeconds: 1.2, // 맞은 뒤 화면 가장자리가 붉고 쏜 쪽 화살표가 뜨는 시간 (client/src/main.js). 봇의 감각도 이 동안만 맞은 쪽을 안다 (5-5)
 };
 
 export const HEALTH = {

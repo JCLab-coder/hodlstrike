@@ -36,7 +36,7 @@ test("알아챈 것: 칸이 정해져 있고 들은 소리에는 낸 사람이 �
   assert.ok(ax !== undefined);
   const world = { tick: 10, people: [person(1, "wolf", ax, ay), person(2, "tiger", ax, ay + 5, Math.PI)], smokes: [], noises: [{ kind: "step", by: 2, at: [ax, ay + 5, 0], material: "dirt" }] };
   const pc = perceive(s, world, 1);
-  assert.deepEqual(Object.keys(pc).sort(), ["heard", "me", "memory", "round", "seen", "tick"]);
+  assert.deepEqual(Object.keys(pc).sort(), ["heard", "hurt", "me", "memory", "nades", "round", "seen", "tick"]);
   assert.deepEqual(Object.keys(pc.memory).sort(), ["heard", "seen"]);
   assert.equal(pc.seen.length, 1);
   assert.deepEqual(Object.keys(pc.seen[0]).sort(), ["at", "dist", "id", "team"]);
@@ -51,6 +51,15 @@ test("알아챈 것: 칸이 정해져 있고 들은 소리에는 낸 사람이 �
   // 내가 쏜 소리는 남의 소리로 듣지 않는다
   const mine = perceive(s, { ...world, tick: 12, noises: [{ kind: "shot", by: 1, at: [ax, ay, 1.7], weapon: "rifle" }] }, 1);
   assert.equal(mine.heard.length, 0);
+  // 남의 수류탄 (5-5): 보이면 종류와 자리만 (던진 사람은 싣지 않는다), 내 것은 남의 것으로 보지 않는다, 뒤에 있으면 못 본다
+  const nade = (by, y) => ({ by, key: `${by}:1`, type: "frag", at: [ax, y, 1.0], resting: false, left: 30 });
+  const seeNade = perceive(s, { ...world, tick: 14, nades: [nade(2, ay + 3), nade(1, ay + 2), nade(2, ay - 3)] }, 1);
+  assert.equal(seeNade.nades.length, 1);
+  assert.deepEqual(Object.keys(seeNade.nades[0]).sort(), ["at", "key", "resting", "type"]);
+  // 맞음 (5-5): 화면의 화살표처럼 쏜 쪽만 (쏜 사람은 싣지 않는다)
+  const hurtPc = perceive(s, { ...world, tick: 15, people: [{ ...person(1, "wolf", ax, ay), hurt: { from: [ax, ay - 10, 1.7], age: 3 } }, person(2, "tiger", ax, ay + 5)] }, 1);
+  assert.deepEqual(Object.keys(hurtPc.hurt).sort(), ["age", "dir"]);
+  assert.ok(Math.abs(Math.abs(hurtPc.hurt.dir) - Math.PI) < 1e-6, "등 뒤에서 맞으면 뒤쪽");
   // 하얀 화면이면 못 본다
   const white = perceive(s, { ...world, tick: 13, people: [{ ...person(1, "wolf", ax, ay), white: 0.9 }, person(2, "tiger", ax, ay + 5)] }, 1);
   assert.equal(white.seen.length, 0);

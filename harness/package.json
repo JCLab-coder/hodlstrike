@@ -100,7 +100,11 @@
     "netshots": "node netshots.mjs",
     "botmind": "node botmind.mjs",
     "botteam": "node botteam.mjs",
-    "botsolo": "node botsolo.mjs"
+    "botsolo": "node botsolo.mjs",
+    "botcheck": "node botcheck.mjs",
+    "botscene": "node botscene.mjs",
+    "botlive": "node botlive.mjs",
+    "netnades": "node netnades.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

@@ -51,7 +51,7 @@ function smoked(smokes, a, b) {
 export function perceive(s, world, selfId) {
   const me = world.people.find((q) => q.id === selfId);
   const t = world.tick;
-  if (!me) return Object.freeze({ tick: t, me: null, round: null, seen: [], heard: [], memory: { seen: [], heard: [] } });
+  if (!me) return Object.freeze({ tick: t, me: null, round: null, seen: [], heard: [], nades: [], hurt: null, memory: { seen: [], heard: [] } });
   const P = s.p;
   const seen = [];
   if (me.alive && me.white < P.blindWhite) {
@@ -83,6 +83,30 @@ export function perceive(s, world, selfId) {
     }
   }
   for (const x of seen) s.seen.set(x.id, { id: x.id, team: x.team, at: x.at.slice(), tick: t });
+  // 수류탄 (5-5): 날아가거나 바닥에 놓인 남의 수류탄 가운데 사람 화면에 보이는 것 (규약 판 15 로 화면이 그린다). 사람과 같은 눈:
+  // 시야, seeMeters, 탄 판정 선의 가림, 짙은 연기. 누가 던졌는지는 건네지 않는다 (날아오는 것만 보인다)
+  const nades = [];
+  if (me.alive && me.white < P.blindWhite && world.nades?.length) {
+    const eye = me.eye;
+    const sy = dm.sin(me.yaw);
+    const cy = dm.cos(me.yaw);
+    const sp = dm.sin(me.pitch);
+    const cp = dm.cos(me.pitch);
+    for (const n of world.nades) {
+      if (n.by === selfId) continue;
+      const v0 = n.at[0] - eye[0];
+      const v1 = n.at[1] - eye[1];
+      const v2 = n.at[2] - eye[2];
+      if (dm.hypot(v0, v1, v2) > P.seeMeters) continue;
+      const z = v0 * -sy * cp + v1 * cy * cp + v2 * sp;
+      if (z <= 0 || Math.abs(v0 * cy + v1 * sy) > z * s.tanH || Math.abs(v0 * sy * sp - v1 * cy * sp + v2 * cp) > z * s.tanV) continue;
+      const pt = [n.at[0], n.at[1], Math.max(n.at[2], 0.05)];
+      if (lineBlocked(s.map, eye, pt) || (world.smokes.length && smoked(world.smokes, eye, pt))) continue;
+      nades.push({ key: n.key, type: n.type, at: n.at.slice(), resting: n.resting });
+    }
+  }
+  // 맞음 (5-5): 사람 화면의 붉은 화살표가 뜨는 동안 쏜 쪽 (main.js 의 hitDirection 과 같은 셈, 화살표는 맞은 자리에서 쏜 자리 쪽)
+  const hurt = me.alive && me.hurt ? { dir: dm.atan2(-(me.hurt.from[0] - me.x), me.hurt.from[1] - me.y), age: me.hurt.age } : null;
   // 귀: 소리 종류, 16 방위 어림, 거리 세 칸 어림. 누가 냈는지는 건네지 않는다
   const heard = [];
   if (me.alive) {
@@ -117,6 +141,8 @@ export function perceive(s, world, selfId) {
     round: world.rounds?.[me.team] ? structuredClone(world.rounds[me.team]) : null,
     seen,
     heard,
+    nades,
+    hurt,
     memory: { seen: memSeen, heard: memHeard },
   });
 }

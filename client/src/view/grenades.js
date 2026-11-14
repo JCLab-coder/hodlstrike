@@ -170,10 +170,11 @@ export function createGrenadeViews(scene, models) {
     },
 
     // 매 화면마다. tick 은 소수점이 있는 게임 시계, game 은 sim 의 게임 상태, blastFx 는 폭발 겉모습 상태(view/blastfx.js).
-    update(tick, game, blastFx, camera) {
+    // others: 남이 던진 수류탄 (5-5, 규약 판 15. net/online.js 가 이어 그리는 시각에 맞춘 자리) [{ id, type, x, y, z, resting, thrownTick }]
+    update(tick, game, blastFx, camera, others = []) {
       // 날아가는 수류탄: 새로 생긴 것은 만들고, 터진 것은 치운다. 날아가는 동안 굴러 돈다.
       const alive = new Set();
-      for (const gr of game.grenades) {
+      for (const gr of others.length ? [...game.grenades, ...others] : game.grenades) {
         alive.add(gr.id);
         let m = flying.get(gr.id);
         if (!m) {

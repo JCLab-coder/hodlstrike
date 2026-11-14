@@ -37,7 +37,7 @@ import holeDirtUrl from "../../assets/fx/hole_dirt.png?url";
 import holeTileUrl from "../../assets/fx/hole_tile.png?url";
 import bloodUrl from "../../assets/fx/blood_splat.png?url";
 
-import { HEALTH, TICK_SECONDS, VIEW, ticks } from "./config.js";
+import { HEALTH, HURT, TICK_SECONDS, VIEW, ticks } from "./config.js";
 import { WEAPON_ORDER, weaponDef } from "./weapons.js";
 import { createClock, advanceClock } from "../../shared/clock.js";
 import { afterTickInput, createInput, takeTickInput } from "./input.js";
@@ -87,7 +87,7 @@ const SLOT_HINT_SECONDS = 1.5; // 무기 칸 안내가 떠 있는 시간 (docs/�
 const HEADSHOT_SHOW_TICKS = ticks(0.8);
 const HEADSHOT_FADE_TICKS = ticks(0.2);
 // 맞았을 때: 화면 가장자리가 붉어지고 맞은 방향 화살표가 뜬다. 이 시간 동안 고르게 옅어진다.
-const HURT_TICKS = ticks(1.2);
+const HURT_TICKS = ticks(HURT.shownSeconds); // shared/config.js (봇의 감각도 같은 시간, 5-5)
 const DEAD_EYE_HEIGHT = 0.35; // 쓰러졌을 때 눈높이 (바닥에 누운 높이)
 // 무기 id 마다 1인칭 모양 파일과 그 안의 맨 위 물체 이름 (blender/weapons_v1.py)
 const WEAPON_MODELS = {
@@ -1015,7 +1015,7 @@ function placeView(alpha) {
     document.body.dataset.cam = `${tickNow.toFixed(3)}:${c.x.toFixed(4)}:${(-c.z).toFixed(4)}:${c.y.toFixed(4)}:${camera.rotation.y.toFixed(4)}:${camera.rotation.x.toFixed(4)}`;
   }
   updateFootShadows();
-  grenadeViews.update(tickNow, game, blastFx, camera);
+  grenadeViews.update(tickNow, game, blastFx, camera, online.active ? online.nades(tickNow) : []);
   bombView.frame(online.roomNow(performance.now()), performance.now());
   hudView.frame(online.roomNow(performance.now()), performance.now());
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));

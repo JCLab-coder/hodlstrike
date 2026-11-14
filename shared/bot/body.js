@@ -9,10 +9,10 @@ import { clearanceAt, findRoute, walkable } from "./map.js";
 import * as dm from "../sim/dmath.js";
 
 export const BODY = {
-  easy: { reactSeconds: 0.43, turnDeg: 5, turnShare: 0.25, aimSigmaDeg: 2.0, fireWithinDeg: 1.5, burstShots: 2, burstRest: 30 },
-  normal: { reactSeconds: 0.2, turnDeg: 10, turnShare: 0.4, aimSigmaDeg: 0.9, fireWithinDeg: 1.5, burstShots: 3, burstRest: 14 },
+  easy: { reactSeconds: 0.42, turnDeg: 9, turnShare: 0.35, aimSigmaDeg: 1.45, fireWithinDeg: 1.5, burstShots: 3, burstRest: 12 },
+  normal: { reactSeconds: 0.28, turnDeg: 10, turnShare: 0.4, aimSigmaDeg: 1.15, fireWithinDeg: 1.5, burstShots: 3, burstRest: 14 },
 };
-const MOVE = { arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
+const MOVE = { dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -51,7 +51,7 @@ function walkTo(b, pc, goal, arrive) {
     return { keys, moveYaw: null, arrived: true };
   }
   // 목표 자리에 같은 팀이 서 있으면 (0.7m 안) 3m 안에서 다 온 것으로 친다 (같은 자리로 둘이 밀지 않게)
-  if (pc.seen.some((x) => x.team === me.team && dm.hypot(x.at[0] - goal[0], x.at[1] - goal[1]) < 0.7) && dm.hypot(goal[0] - here[0], goal[1] - here[1]) < 3) {
+  if (!b.mustReach && pc.seen.some((x) => x.team === me.team && dm.hypot(x.at[0] - goal[0], x.at[1] - goal[1]) < 0.7) && dm.hypot(goal[0] - here[0], goal[1] - here[1]) < 3) {
     b.route = null;
     return { keys, moveYaw: null, arrived: true };
   }
@@ -90,7 +90,9 @@ function walkTo(b, pc, goal, arrive) {
     const near = dm.hypot(goal[0] - here[0], goal[1] - here[1]);
     // 좁은 곳(문간, 골목)에서는 멈춰 서지 않는다: 그 자리에 서면 뒤에 오는 같은 팀이 막힌다 (2026-11-12 5-3, 장터 가게 문)
     const wide = clearanceAt(b.map, here[0], here[1]) >= MOVE.parkClear;
-    if (near < 1.0 || (wide && (near < MOVE.parkMeters || (b.stuckOnGoal >= 2 && near < MOVE.parkFar && !b.mustReach)))) {
+    // 닿아야 하는 일(줍기, 해체의 둘레 칸, mustReach)은 서지 않는다: 비켜서 둘레의 다음 칸으로 (5-5: 떨어뜨린 같은 팀이 폭탄 곁에 서 있으면
+    // 부딪친 뒤 2.5m 앞에 영영 섰다. 장면 영상의 줍기와 설치)
+    if (!b.mustReach && (near < 1.0 || (wide && (near < MOVE.parkMeters || (b.stuckOnGoal >= 2 && near < MOVE.parkFar))))) {
       b.parked = goal.slice(0, 2);
       b.route = null;
       return { keys, moveYaw: null, arrived: true };
@@ -142,6 +144,21 @@ function mateInLine(pc, eye, tp) {
     }
   }
   return false;
+}
+
+// 돌아볼 쪽 (없으면 null). walking: 길을 걷는 중 (그때는 맞은 쪽만)
+const ALERT = { hurtTicks: 72, heardTicks: 90, mateDeg: 25 };
+function alertOf(b, pc, walking) {
+  if (pc.hurt && pc.hurt.age < ALERT.hurtTicks) return (b.alert = { dir: pc.hurt.dir, until: pc.tick + ALERT.hurtTicks - pc.hurt.age }).dir;
+  if (b.alert && pc.tick <= b.alert.until && !walking) return b.alert.dir;
+  if (walking) return null;
+  const me = pc.me;
+  const mates = [...pc.seen, ...pc.memory.seen].filter((x) => x.team === me.team).map((x) => bearing([me.x, me.y], x.at));
+  const fresh = pc.heard.filter((h) => (h.kind === "step" || h.kind === "shot") && !mates.some((d) => Math.abs(wrap(d - h.dir)) < ALERT.mateDeg * DEG));
+  if (!fresh.length) return null;
+  const h = fresh.find((x) => x.dist === "near") ?? fresh.find((x) => x.dist === "mid") ?? fresh[0];
+  b.alert = { dir: h.dir, until: pc.tick + ALERT.heardTicks };
+  return h.dir;
 }
 
 function keysFor(keys, moveYaw, yaw) {
@@ -215,6 +232,9 @@ export function act(b, pc, intent) {
   if (intent.ring?.length) {
     if (b.ringFor !== intent.ring) (b.ringFor = intent.ring), (b.ringAt = me.id % Math.min(4, intent.ring.length)); // 가까운 넷 가운데 자리 번호로
     if (b.ringStuck !== b.stuckOnGoal && b.stuckOnGoal > 0) (b.ringStuck = b.stuckOnGoal), (b.ringAt = (b.ringAt + 1) % intent.ring.length);
+    // 같은 팀이 서 있는 둘레 칸은 건너뛴다 (5-5: 떨어뜨린 사람이 폭탄 곁에 서 있으면 그 칸 앞에서 '다 왔다' 로 섰다)
+    const taken = (c) => pc.seen.some((x) => x.team === me.team && dm.hypot(x.at[0] - c[0], x.at[1] - c[1]) < 0.7);
+    for (let k = 0; k < intent.ring.length && taken(intent.ring[b.ringAt]); k++) b.ringAt = (b.ringAt + 1) % intent.ring.length;
     goal = intent.ring[b.ringAt];
   }
   let backing = false;
@@ -223,14 +243,29 @@ export function act(b, pc, intent) {
   if (!fighting) {
     // 걷는 동안은 가는 쪽을 보고, 지킬 쪽(intent.look)은 다 온 뒤에 본다. 지킬 쪽을 보며 여덟 방향 키로 비스듬히 걸으면 길에서
     // 20도 넘게 벗어나 담에 붙어 끼였다 (2026-11-12, 우물터 문지기 집)
-    const want = moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
+    // 돌아보기 (5-5): 맞으면 화면의 붉은 화살표 쪽을 (걷는 중에도. 키는 시선에 대해 다시 셈하므로 길은 그대로 간다), 서 있을 때 상대의
+    // 발소리나 총소리를 들으면 그쪽을 ALERT 틱 동안 본다. 보이는 같은 팀 쪽에서 난 소리는 그 사람 것으로 보고 돌아보지 않는다
+    // 설치나 해체를 하려고 E 를 누르는 동안은 돌아보지 않는다 (해체는 폭탄 쪽 45도 안을 보아야 한다. 맞은 쪽으로 돌아서 폭탄 곁에서
+    // 해체를 시작하지 못하고 쓰러졌다, 2026-11-12 5-5)
+    const alert = intent.use || intent.keepUse ? null : alertOf(b, pc, moveYaw !== null && moveYaw !== undefined);
+    const want = alert !== null ? alert : moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
     if (want !== null && want !== undefined) b.yaw = wrap(b.yaw + clamp(wrap(want - b.yaw), MOVE.lookDeg * DEG));
     b.pitch += clamp((intent.lookPitch ?? 0) - b.pitch, 3 * DEG);
   }
   if (!backing) keysFor(keys, moveYaw, b.yaw);
   Object.assign(out, keys);
-  // E: 서서 (빠르기가 거의 0 일 때) 누르고 있는다
-  if (intent.keepUse || (intent.use && dm.hypot(me.vx ?? 0, me.vy ?? 0) < 0.3)) out.use = true;
+  // 싸우며 걸을 때 (push) 는 Shift 로 걷는다: 뛰면 탄이 2.5° 퍼지고 걸으면 0.6° (shared/weapons.js 의 자세 퍼짐, 5-5)
+  // 마지막 dashMeters 는 뛰어 들어간다 (폭탄 곁에 서서 E 를 눌러야 해체가 시작된다. 걸어 들어가다 문간에서 쓰러졌다)
+  if (fighting && intent.push && moveYaw !== null && !(intent.dashTo && dm.hypot(intent.dashTo[0] - me.x, intent.dashTo[1] - me.y) < MOVE.dashMeters)) out.walk = true;
+  // E: 서서 (빠르기가 거의 0 일 때) 누르고 있는다. 누르던 설치나 해체가 끊기면 (맞음 등) 규칙대로 E 를 떼었다 다시 누른다 (4-2: 끊긴 뒤에는
+  // 떼었다 눌러야 처음부터 센다. 계속 누르고 있어 다시 시작하지 못했다, 2026-11-12 5-5 장면 '해체 중 맞으면 다시')
+  const bomb = pc.round?.bomb;
+  const mine = bomb?.defusing?.id === me.id || bomb?.planting?.id === me.id;
+  if (b.wasMine && !mine && b.usedLast) b.release = 3;
+  b.wasMine = mine;
+  if (b.release > 0) b.release--;
+  else if (intent.keepUse || (intent.use && dm.hypot(me.vx ?? 0, me.vy ?? 0) < 0.3)) out.use = true;
+  b.usedLast = out.use;
   out.fire = fire;
   out.yaw = b.yaw;
   out.pitch = Math.max(-1.4, Math.min(1.4, b.pitch));

@@ -30,12 +30,17 @@ export const humans = (room) => [...room.seats.values()].filter((s) => !s.bot);
 const botsOf = (room, team) => [...room.seats.values()].filter((s) => s.bot && (!team || s.team === team));
 
 // 봇 하나를 그 팀에 앉힌다. nextId: 로비의 자리 번호 (사람과 같은 번호 줄)
-export function addBot(room, { id, team, level = room.botLevel ?? "normal" }) {
+// spec (장면 봇, 하네스의 시험 자리 길이 켜졌을 때만 lobby.js 가 넘긴다, harness/botlive.mjs): { spawn: 'at:x,y,yaw', stay: true 면 그 자리에서
+// 그쪽을 보고 서 있기, site: 지킬 지점, spend: 싸움이 열리면 먼저 땅에 쏠 발 수 (사람과 같은 입력으로) }
+export function addBot(room, { id, team, level = room.botLevel ?? "normal", spec = null }) {
   const taken = new Set([...room.seats.values()].map((s) => s.name));
   const conn = { bot: true, send() {}, kick() {} };
-  const seat = addSeat(room, { id, token: `bot-${id}`, name: botName(taken, id), team, conn, spawn: undefined, tick: room.tick });
+  const spawn = typeof spec?.spawn === "string" && /^at:-?[\d.]+,-?[\d.]+,-?[\d.]+$/.test(spec.spawn) ? spec.spawn : undefined;
+  const seat = addSeat(room, { id, token: `bot-${id}`, name: botName(taken, id), team, conn, spawn, tick: room.tick });
   const map = botMapOf(room.plan);
-  seat.bot = { level, senses: createSenses({ map, level }), brain: createBot({ map, level, seed: ((room.seed * 7919 + id * 104729) >>> 0) || 1 }), seq: 0 };
+  const at = spawn ? spawn.slice(3).split(",").map(Number) : null;
+  const stay = spec?.stay && at ? { at: [at[0], at[1]], lookYaw: (at[2] * Math.PI) / 180 } : null;
+  seat.bot = { level, senses: createSenses({ map, level }), brain: createBot({ map, level, seed: ((room.seed * 7919 + id * 104729) >>> 0) || 1, stay, site: typeof spec?.site === "string" ? spec.site : null }), seq: 0, spend: Number.isInteger(spec?.spend) ? Math.min(30, Math.max(0, spec.spend)) : 0 };
   room.botLog?.push({ rt: room.tick, kind: "in", id, team, phase: room.match?.phase ?? null });
   return seat;
 }
@@ -57,6 +62,12 @@ export function pickHumanTeam(room, want) {
 // 준비가 열린 틱 (startRound 바로 앞)과 방을 연 때: 기다린 사람을 앉히고, 팀마다 사람 + 봇 = 5 로 맞춘다
 export function fillRoom(lobby, room, seatWaiting) {
   if (!room.fill) return;
+  // 장면 봇 (하네스의 시험 자리 길에서만, harness/botlive.mjs): 채우는 대신 적힌 봇만 한 번 앉힌다
+  if (room.botSpec) {
+    if (!room.botSpecDone) for (const spec of room.botSpec) addBot(room, { id: lobby.nextId++, team: spec.team, spec });
+    room.botSpecDone = true;
+    return;
+  }
   // 기다린 사람: 그 팀 봇 하나를 빼고 앉힌다
   for (const w of (room.waiting ?? []).splice(0)) {
     const bot = botsOf(room, w.team).at(-1);
@@ -87,15 +98,25 @@ export function stepBots(room) {
   const t0 = performance.now();
   const world = senseWorld(room);
   room.boards ??= createBoards();
+  // 봇 한 명 한 틱의 시간 (하네스가 room.botTimes 를 켤 때만 적는다, harness/botcheck.mjs 의 성능 줄. 기획서 5-5)
+  const times = room.botTimes;
   for (const seat of bots) {
+    const a = times ? performance.now() : 0;
     const b = seat.bot;
     const base = perceive(b.senses, world, seat.id);
     const board = boardOf(room.boards, base.round, seat.team);
     b.pc = Object.freeze({ ...base, team: board });
     const out = think(b.brain, b.pc);
     post(board, out.say, seat.id, world.tick);
+    // 장면 봇의 spend (시험 자리 길에서만): 싸움이 열리면 먼저 그만큼 땅에 쏜다 (탄이 적은 봇의 장면, 사람과 같은 입력)
+    if (b.spend > 0 && base.round?.phase === "fight") {
+      b.spent0 ??= seat.game.stats.shots;
+      if (seat.game.stats.shots - b.spent0 < b.spend) out.input = { ...out.input, fire: true, pitch: -1.2, forward: false, back: false, left: false, right: false };
+      else b.spend = 0;
+    }
     pushInput(seat, b.seq++, wireInput({ ...NEUTRAL, ...out.input }));
     if (out.pick) pickPrimary(room, seat, out.pick);
+    if (times) times.push(performance.now() - a);
   }
   const ms = performance.now() - t0;
   room.botMs = Math.max(room.botMs ?? 0, ms);

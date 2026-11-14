@@ -25,7 +25,7 @@ const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SR
 const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
 const EVENTS = Number(arg("--events", 100));
-const LATE = new Set(QUICK ? ["team_site", "team_split", "team_rotate", "team_ff"] : []);
+const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff"] : []);
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
 const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
@@ -36,7 +36,7 @@ for (const [name, key, min, max] of tm[1].split("\n").filter((l) => l.trim().sta
   const num = (s) => (s === "-" ? null : Number(s.replace(/[>, ]/g, "")));
   GOLD[key.replace(/`/g, "")] = { name, min: num(min), max: num(max) };
 }
-const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", "team_split", "team_rotate", "team_ff", "names", "names_unlisted"];
+const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", "names", "names_unlisted"];
 for (const k of KEYS) if (!GOLD[k]) throw new Error(`봇 팀 목표 표에 '${k}' 줄이 없다`);
 const rows = [];
 let failed = 0;
@@ -173,6 +173,9 @@ const split1 = Rall.filter((r) => r.split);
 const split1Ok = split1.filter((r) => Object.values(r.split.sites).every((n) => n >= 1)).length;
 const splitR = Rall.filter((r) => r.split2);
 const splitOk = splitR.filter((r) => Object.values(r.split2.sites).every((n) => n >= 1)).length;
+// 20초 전에 수비가 아무도 쓰러지지 않은 라운드만 (2026-11-12 5-5 에서 저자가 더함, 금 90%): 쓰러진 자리를 넣는 둘째 셈이 너그러운지 본다
+const splitClean = splitR.filter((r) => r.split2.clean);
+const splitCleanOk = splitClean.filter((r) => Object.values(r.split2.sites).every((n) => n >= 1)).length;
 const rotR = Rall.filter((r) => r.rotate);
 const rotOk = rotR.filter((r) => r.rotate.moved === r.rotate.n).length;
 const shots = results.reduce((a, r) => ({ all: a.all + r.shots.all, mate: a.mate + r.shots.mate, enemy: a.enemy + r.shots.enemy }), { all: 0, mate: 0, enemy: 0 });
@@ -208,6 +211,7 @@ check("fill_fight", BOTS ? fill.fight : NaN, "", `봇이 들고 난 ${fill.botLo
 check("fill_swap", fill.joins ? (fill.swapped / fill.joins) * 100 : NaN, "%", `${fill.swapped} / ${fill.joins} (기다린 ${fill.waited}). 참고: 나간 뒤 봇이 들어옴 ${fill.refilled} / ${fill.leaves}`);
 check("team_site", planted.length ? (four / planted.length) * 100 : NaN, "%", `${four} / ${planted.length}`);
 check("team_split", splitR.length ? (splitOk / splitR.length) * 100 : NaN, "%", `${splitOk} / ${splitR.length}, 처음 셈 (산 수비만) ${split1Ok} / ${split1.length}`);
+check("team_split_clean", splitClean.length ? (splitCleanOk / splitClean.length) * 100 : NaN, "%", `${splitCleanOk} / ${splitClean.length}`);
 check("team_rotate", rotR.length ? (rotOk / rotR.length) * 100 : NaN, "%", `${rotOk} / ${rotR.length}`);
 check("team_ff", shots.all ? (shots.mate / shots.all) * 100 : NaN, "%", `${shots.mate} / ${shots.all}`);
 check("names", names ? names.length : NaN, "", names ? names.join(", ") : "shared/bot/names.js 없음");

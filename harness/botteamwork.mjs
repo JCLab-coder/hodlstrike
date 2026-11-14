@@ -97,7 +97,7 @@ if (!BOTS) {
         }
         // 둘째 셈 (2026-11-12 더함): 수비 모두, 20초 전에 쓰러졌으면 쓰러진 자리로
         const every = all.filter((s) => s.team !== m.attack).map((s) => nearerSite(s.game.health.dead ? cur.downAt?.[s.id] ?? s.game.player : s.game.player));
-        cur.split2 = { n: every.length, sites: Object.fromEntries(sites.map((x) => [x.id, every.filter((y) => y === x.id).length])) };
+        cur.split2 = { n: every.length, sites: Object.fromEntries(sites.map((x) => [x.id, every.filter((y) => y === x.id).length])), clean: !cur.downAt || Object.keys(cur.downAt).length === 0 };
       }
       if (m.plantTick !== null && !cur.planted) {
         cur.planted = true;
