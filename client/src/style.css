@@ -469,6 +469,18 @@ body.picking #net {
 #rb-time {
   min-height: 1.15em;
 }
+/* 팀 점수가 이긴 라운드 수라는 이름 (2026-11-15 5-7 둘째 지시: 쓰러뜨림인 줄 알았다) */
+/* 점수 옆에 (아래 줄에 두면 라운드 줄이 길어져 1920×1080 에서 폭탄 상태 줄에 닿았다, firstlive 의 겹침) */
+#roundbar .score-line {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6vh;
+}
+#roundbar .won {
+  color: var(--hud-label);
+  font-size: var(--font-label);
+  white-space: nowrap;
+}
 #rb-time.bomb {
   color: var(--hud-warn);
 }
@@ -499,19 +511,36 @@ body.picking #net {
   color: var(--hud-bomb);
 }
 
-/* 라운드 끝 글자: 이긴 팀과 까닭 */
+/* 라운드 끝 판: 이긴 팀과 까닭, 점수, 판의 규칙. 화면 가운데에 크게, 폭발 빛과 피격 빨강, 섬광의 하얀 화면보다 위 (2026-11-15 5-7 둘째
+   지시: 위쪽 16vh 에 작게 떠서 쓰러짐 글자와 폭발 빛에 가려 누가 이겼는지 몰랐다). 떠 있는 동안 쓰러짐 글자는 숨긴다 */
 #round-end {
+  z-index: 11;
   position: fixed;
   left: 50%;
-  top: 16vh;
+  top: 30vh;
   transform: translateX(-50%);
-  padding: 1vh 3vh 1.2vh;
+  padding: 1.6vh 4vh 1.8vh;
+  border: 1px solid rgba(242, 234, 216, 0.35);
   border-radius: 2px;
-  background: var(--hud-panel);
+  background: rgba(8, 8, 8, 0.88);
   color: var(--hud-text);
   text-align: center;
   white-space: nowrap;
   pointer-events: none;
+}
+body.round-ended #down {
+  display: none;
+}
+#round-end-score {
+  margin-top: 1vh;
+  font-size: var(--font-text);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+#round-end-rule {
+  margin-top: 0.6vh;
+  color: var(--hud-label);
+  font-size: var(--font-label);
 }
 #round-end-winner {
   font-size: 5vh;
@@ -696,6 +725,35 @@ body.picking #net {
 
 body[data-net="in-room"] #hud .solo-only {
   display: none;
+}
+
+/* 내 쓰러뜨림 (2026-11-15 5-7 둘째 지시: Tab 점수판에만 있었다). 방에 있을 때만, 오른쪽 위 (채팅은 왼쪽 위, 체력 판은 화면 너비 30% 안) */
+#mystat {
+  position: fixed;
+  right: var(--hud-edge);
+  top: var(--hud-edge);
+  display: flex;
+  align-items: baseline;
+  gap: 0.8vh;
+  padding: 0.5vh 1.2vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+body:not([data-net="in-room"]) #mystat,
+body.menu #mystat,
+body.spectating #mystat {
+  display: none;
+}
+#mystat .label {
+  font-size: var(--font-label);
+  color: var(--hud-label);
+}
+#kills {
+  font-size: var(--font-big);
+  font-weight: 800;
 }
 
 #hud .label {
@@ -1110,4 +1168,152 @@ body.menu #waiting {
 #waiting .small {
   color: var(--hud-label);
   font-size: var(--font-label);
+}
+
+/* 처음 온 사람의 길잡이 (기획서 5-7 둘째 지시, src/view/guide.js). 첫 화면이 떠 있는 동안은 숨긴다 */
+#marks .mark {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: 0.3vh 1vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  font-size: var(--font-text);
+  white-space: nowrap;
+  pointer-events: none;
+}
+#marks .mark[hidden] {
+  display: none;
+}
+#marks .mark b {
+  color: var(--hud-bomb);
+}
+#marks .mark.bomb b {
+  color: var(--hud-warn);
+}
+#marks .mark .dist {
+  color: var(--hud-label);
+  font-size: var(--font-label);
+  font-variant-numeric: tabular-nums;
+}
+#use-hint,
+#use-progress {
+  position: fixed;
+  left: 50%;
+  top: calc(50% + 9vh);
+  transform: translateX(-50%);
+  padding: 0.5vh 1.6vh 0.7vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-bomb);
+  font-size: var(--font-text);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  text-align: center;
+}
+#use-progress {
+  width: 30vh;
+  color: var(--hud-text);
+}
+#use-progress .bar {
+  height: 1vh;
+  margin-top: 0.5vh;
+  background: rgba(242, 234, 216, 0.2);
+}
+#use-progress .bar i {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--hud-bomb);
+}
+#task {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--hud-edge) + 14vh);
+  transform: translateX(-50%);
+  padding: 0.7vh 2vh 0.9vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#task-last {
+  color: var(--hud-label);
+  font-size: var(--font-label);
+}
+#task-line {
+  color: var(--hud-bomb);
+  font-size: var(--font-text);
+  font-weight: 700;
+}
+#task-rule {
+  margin-top: 0.3vh;
+  color: var(--hud-label);
+  font-size: var(--font-label);
+}
+#swap {
+  z-index: 4;
+  position: fixed;
+  left: 50%;
+  top: 30vh;
+  transform: translateX(-50%);
+  padding: 1.4vh 4vh 1.6vh;
+  border: 1px solid rgba(242, 234, 216, 0.35);
+  border-radius: 2px;
+  background: rgba(8, 8, 8, 0.86);
+  color: var(--hud-text);
+  text-align: center;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#swap b {
+  display: block;
+  color: var(--hud-bomb);
+  font-size: 4.4vh;
+  font-weight: 800;
+}
+#swap-side {
+  margin-top: 0.8vh;
+  font-size: var(--font-text);
+}
+#marks[hidden],
+#use-hint[hidden],
+#use-progress[hidden],
+#task[hidden],
+#task [hidden],
+#swap[hidden] {
+  display: none;
+}
+body.menu #marks,
+body.menu #use-hint,
+body.menu #use-progress,
+body.menu #task,
+body.menu #swap,
+.result-open #task,
+.result-open #swap,
+.result-open #marks {
+  display: none;
+}
+
+/* 첫 화면의 열린 방 목록 (기획서 5-7 둘째 지시, 5-11 에서 앞당김): 메뉴 판 안 아래에. 줄을 누르면 그 방에 들어간다 */
+#room-list h4 {
+  margin: 14px 0 4px;
+  color: var(--hud-label);
+  font-size: max(12px, 1.8vh);
+  font-weight: 400;
+}
+#room-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+#room-list .item {
+  font-weight: 400;
+}
+#room-list .item b {
+  color: var(--hud-bomb);
 }

@@ -2,6 +2,7 @@
 //
 // 클라이언트 → 서버
 //   { t: "hello", protocol, name, create?, mode?, room?, team?, spawn?, resume?, tick? }
+//   { t: "rooms" }                             (들어가기 전에도) 열린 방 목록을 달라 (규약 판 17, 기획서 5-7)
 //                                             들어오기 (3-4). name 은 닉네임 (validName). create: true 면 새 방을 열고 (mode 가 "bomb" 이면
 //                                             폭탄전 방, 없으면 자유 방. 4-1), room 이면 그 방에
 //                                             들어간다. team 은 바라는 팀 (없으면 사람이 적은 쪽). spawn 은 시험이 시작 자리를 고를 때만.
@@ -46,16 +47,19 @@
 //                                             phase 가 over (판 끝, 4-4) 이면 final: { winner, score, players: [{ id, name, team, kills, deaths }] }
 //   { t: "board", players }                   폭탄전 방의 점수판 (4-7): 1초마다 [[id, 쓰러뜨린 수, 쓰러진 수, 핑 ms 또는 null]]
 //   { t: "roster", room, players }            방 사람 목록 [{ id, name, team, connected }]. 들고 나거나 팀이 바뀔 때
+//   { t: "rooms", rooms }                     열린 방 목록 [{ name, mode, people, bots, round, phase, open }] (규약 판 17. 혼자 연습 방과 붙어 있는 사람이 없는 방은 뺀다)
 //   { t: "chat", from, name, team, scope, text }  채팅 한 줄. team 은 보낸 사람의 팀, scope 는 "all" 이나 "team"
 //   { t: "error", code, reason }              code: badname, noroom, full, teamfull, busy, protocol, chattext, chatfast
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 16; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+export const PROTOCOL = 17; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
 // 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
 // noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7), 13: 남의 총소리와 수류탄 (snap 의 shots, bursts, 5-3),
 // 14: 봇과 함께인 방 (hello 의 bots, roster 의 bot, 자리를 기다리는 wait, 5-4), 15: 남의 수류탄 (snap 의 nades, 5-5),
-// 16: 렉 보정 (input 의 vt, 5-6)
+// 16: 렉 보정 (input 의 vt, 5-6), 17: 열린 방 목록 (rooms, 5-7)
+export const ROOM_LIST_MS = 1000; // 첫 화면이 열린 방 목록을 다시 묻는 간격 (실제 시간, 규칙 시간이 아니다. 기획서 5-7 의 '2초 안에 반영')
+export const ROOM_LIST_MAX = 30; // 목록에 싣는 방 수 상한
 export const MAX_MESSAGE = 16 * 1024; // 이보다 긴 메시지는 읽지 않고 그 연결을 끊는다 (기획서 3-3)
 export const MAX_PER_SECOND = 120; // 한 연결이 1초에 보내는 메시지가 이보다 많으면 끊는다. 입력은 초당 60개 (기획서 3-3)
 export const SEAT_HOLD_SECONDS = 30; // 끊긴 사람의 자리를 비워 두는 시간 (서버 게임 시계로 잰다)

@@ -107,7 +107,10 @@
     "botscene": "node botscene.mjs",
     "botlive": "node botlive.mjs",
     "netnades": "node netnades.mjs",
-    "humanplay": "node humanplay.mjs"
+    "humanplay": "node humanplay.mjs",
+    "seoulbots": "node seoulbots.mjs",
+    "newcomer": "node newcomer.mjs",
+    "roomlist": "node roomlist.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

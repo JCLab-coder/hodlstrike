@@ -189,7 +189,11 @@ async function changed(page, a, b, diffPath) {
 const dir = join(out, "사진");
 mkdirSync(dir, { recursive: true });
 try {
-  const A = await open(`${OPEN}/`, "A");
+  // 봇 없는 방에서 (2026-11-15 5-7 둘째 지시에서 고침, 금은 그대로): 5-7 첫 커밋부터 배포 빌드의 '자유 방 만들기' 는 봇과 함께라
+  // 봇이 적호 시작 자리 앞쪽을 먼저 차지해 둘이 defend_4, defend_5 에 섰다 (편 마무리 `https-2026-11-15T06-43-34`). 하네스의 옛 길
+  // (`?mode=bomb` 의 #make-room) 은 봇 없는 폭탄전 방이고, 첫 라운드의 수비(적호)는 같은 defend_1, defend_2 에 선다. 준비 동안은
+  // 움직일 수 없으므로 싸움이 열린 뒤 비켜난다
+  const A = await open(`${OPEN}/?mode=bomb`, "A");
   record.gpu = await liveGpu(A);
   await join_(A, "가람", "#make-room");
   const link = await A.inputValue("#room-link");
@@ -199,6 +203,7 @@ try {
   await join_(B, "벼리", "#join-room");
   const spawns = [await A.evaluate(() => document.body.dataset.spawn), await B.evaluate(() => document.body.dataset.spawn)];
   if (spawns[0] !== "defend_1" || spawns[1] !== "defend_2") throw new Error(`시작 자리가 defend_1, defend_2 가 아니다 (${spawns})`);
+  for (const p of [A, B]) await p.waitForFunction(() => !document.querySelector("#roundbar")?.hidden && !/준비/.test(document.querySelector("#rb-phase")?.textContent ?? ""), null, { timeout: 30_000 });
   await A.mouse.click(VIEWPORT.width / 2, VIEWPORT.height - 120);
   await B.mouse.click(VIEWPORT.width / 2, VIEWPORT.height - 120);
   await turn(B, Math.PI);

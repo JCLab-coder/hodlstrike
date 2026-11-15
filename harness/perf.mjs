@@ -21,7 +21,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize } from "node:path";
 
-import { CLIENT, exitWith, HEADED, launchLive, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
+import { answerRoomList, CLIENT, exitWith, HEADED, launchLive, makeOutDir, pointerLockStandIn, startServer, table, VIEWPORT, VITE } from "./lib.mjs";
 import { yard } from "./spots.mjs";
 
 const out = makeOutDir("perf");
@@ -60,6 +60,7 @@ function serveStatic(dir, port) {
       res.end();
     }
   });
+  answerRoomList(server);
   return new Promise((resolve) => server.listen(port, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${port}/`, stop: () => server.close() })));
 }
 

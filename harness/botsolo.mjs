@@ -66,8 +66,14 @@ function trace() {
   window.WebSocket = class extends Orig {
     constructor(...a) {
       super(...a);
-      tr.opened++;
-      this.addEventListener("close", () => tr.closed++);
+      // 게임 연결만 센다 (hello 를 보낸 연결). 첫 화면의 열린 방 목록 연결 (기획서 5-7 둘째 지시) 은 끊김이 아니다
+      let game = false;
+      const send = this.send.bind(this);
+      this.send = (d) => {
+        if (!game && typeof d === "string" && d.includes('"t":"hello"')) (game = true), tr.opened++;
+        return send(d);
+      };
+      this.addEventListener("close", () => game && tr.closed++);
       this.addEventListener("message", (e) => {
         try {
           const m = JSON.parse(e.data);

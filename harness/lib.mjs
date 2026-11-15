@@ -1,6 +1,7 @@
 // 하네스 스크립트들이 함께 쓰는 것: 개발 서버 띄우기, 화면 없는 크롬 열기, 출력 폴더, 표 출력, 뒷정리.
 
 import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { get as httpGet } from "node:http";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, statfsSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -376,4 +377,36 @@ export function table(header, rows) {
   const cols = header.map((h, i) => Math.max(width(h), ...rows.map((r) => width(r[i]))));
   const line = (cells) => `| ${cells.map((c, i) => pad(c, cols[i])).join(" | ")} |`;
   return [line(header), `|${cols.map((n) => "-".repeat(n + 2)).join("|")}|`, ...rows.map(line)].join("\n");
+}
+
+// 게임 서버 없이 배포 빌드를 정적으로 띄운 하네스 (perf.mjs 의 첫 로딩): 첫 화면이 여는 열린 방 목록 연결 (기획서 5-7 둘째 지시,
+// client/src/net/online.js 의 listRooms) 에 빈 목록으로 답한다. 실제 서버처럼 /ws 를 받아 주어 콘솔에 연결 실패가 찍히지 않게.
+// 웹소켓의 아주 작은 부분만 (가면 쓴 짧은 글 틀을 읽고, 'rooms' 에 빈 목록, 닫기에 닫기)
+export function answerRoomList(httpServer) {
+  httpServer.on("upgrade", (req, socket) => {
+    if (new URL(req.url, "http://x").pathname !== "/ws") return socket.destroy();
+    const key = req.headers["sec-websocket-key"];
+    const accept = createHash("sha1").update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    const send = (text) => {
+      const body = Buffer.from(text);
+      socket.write(Buffer.concat([Buffer.from([0x81, body.length]), body]));
+    };
+    let buf = Buffer.alloc(0);
+    socket.on("data", (d) => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 6) {
+        const op = buf[0] & 0x0f;
+        const len = buf[1] & 0x7f; // 짧은 글만 ('rooms' 묻기와 닫기)
+        if (len > 125 || buf.length < 6 + len) return;
+        const mask = buf.subarray(2, 6);
+        const data = Buffer.from(buf.subarray(6, 6 + len).map((b, i) => b ^ mask[i % 4]));
+        buf = buf.subarray(6 + len);
+        if (op === 8) return socket.end(Buffer.from([0x88, 0]));
+        if (op === 1 && data.toString().includes('"rooms"')) send('{"t":"rooms","rooms":[]}');
+      }
+    });
+    socket.on("error", () => {});
+  });
+  return httpServer;
 }

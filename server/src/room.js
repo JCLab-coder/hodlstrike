@@ -375,6 +375,8 @@ export function stepRoom(room) {
     for (const seat of room.seats.values()) seat.conn?.send(r);
   }
   const rt = room.tick + 1; // 이 틱을 돌고 난 방 시각
+  // 방 진행의 나눔 (서버의 1초 기록, 기획서 5-7 둘째 지시): 자리마다 sim, 판정, 라운드, snap 보내기 (ms)
+  const pt0 = performance.now();
   const attacks = [];
   room.noises = []; // 이 틱에 난 소리 (봇의 귀, senseWorld. 기획서 5-2)
   for (const seat of room.seats.values()) {
@@ -407,7 +409,9 @@ export function stepRoom(room) {
     if (bodies.length) seat.near.push([seat.applied.length, bodies]);
     const events = stepGame(seat.game, input);
     count += events.length;
-    seat.lastDigest = tickDigest(seat.game, events);
+    // 상태 지문은 사람 화면이 제 판과 견주는 것 (snap 과 다시 붙을 때의 welcome). 봇 자리는 쓸 곳이 없어 셈하지 않는다 (2026-11-15 5-7 둘째
+    // 지시: 서버 프로파일에서 지문 셈이 서버 코드 가운데 가장 큰 몫이었다, 봇 열 방에서는 그 아홉이 봇)
+    seat.lastDigest = seat.bot ? null : tickDigest(seat.game, events);
     seat.applied.push(next ? next.seq : null);
     for (const ev of events) {
       if (ev.type === "footstep") {
@@ -430,9 +434,12 @@ export function stepRoom(room) {
     }
   }
   // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
+  const pt1 = performance.now();
   lagTap?.beforeJudge(room, rt);
   for (const { seat, ev, seq, vt } of attacks) judge(room, seat, ev, seq, rt, vt);
+  const pt2 = performance.now();
   if (room.match) stepRoundOf(room, rt);
+  const pt3 = performance.now();
   // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다)
   if (room.match && rt % BOARD_TICKS === 0) {
     const b = board(room);
@@ -477,6 +484,8 @@ export function stepRoom(room) {
     room.hits = [];
     room.spawns = [];
   }
+  const pt4 = performance.now();
+  room.roomPart = { sim: pt1 - pt0, judge: pt2 - pt1, rounds: pt3 - pt2, snap: pt4 - pt3, seats: room.seats.size };
   if (room.seats.size === 0) room.emptySince ??= room.tick;
   room.tick += 1;
   return count;

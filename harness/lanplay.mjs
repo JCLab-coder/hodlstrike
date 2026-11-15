@@ -84,9 +84,13 @@ try {
   await ctx.addInitScript(pointerLockStandIn);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(e.message));
+  // 게임 연결만 센다 (hello 를 보낸 연결). 첫 화면의 열린 방 목록 연결 (기획서 5-7 둘째 지시) 은 끊김이 아니다
   page.on("websocket", (ws) => {
-    sockets.opened += 1;
-    ws.on("close", () => (sockets.closed += 1));
+    let game = false;
+    ws.on("framesent", (f) => {
+      if (!game && String(f.payload).includes('"t":"hello"')) (game = true), (sockets.opened += 1);
+    });
+    ws.on("close", () => game && (sockets.closed += 1));
   });
   await page.goto(lan.url, { timeout: 60_000 });
   record.gpu = await liveGpu(page);

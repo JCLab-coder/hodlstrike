@@ -44,6 +44,17 @@ export function framesFromTrace(buf) {
   return { dt, spanS: ts.length ? (ts.at(-1) - ts[0]) / 1e6 : 0, events: events.length };
 }
 
+// 기록 파일의 ts 를 가장 이른 ts 에서 잰 값으로 바꿔 다시 쓴다
+export function rebaseTrace(file) {
+  const j = JSON.parse(readFileSync(file, "utf8"));
+  const events = Array.isArray(j) ? j : j.traceEvents ?? [];
+  let t0 = Infinity;
+  for (const e of events) if (typeof e.ts === "number" && e.ts > 0 && e.ts < t0) t0 = e.ts;
+  if (!Number.isFinite(t0)) return;
+  for (const e of events) if (typeof e.ts === "number" && e.ts > 0) e.ts -= t0;
+  writeFileSync(file, JSON.stringify(j));
+}
+
 // 직접 돌릴 때만 (seoulplay.mjs 가 frameStats 만 가져다 쓴다)
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
@@ -89,6 +100,9 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         10_000,
       );
       await browser.stopTracing();
+      // 크롬 추적의 ts 는 이 맥을 켠 뒤 지난 마이크로초라, 켠 지 1.16일이 넘으면 12자리 숫자가 되어 커밋 전 검사의
+      // '계정 번호 모양' 에 걸린다 (2026-11-15, 진짜 값은 아니다). 기록에는 첫 사건에서 잰 때를 적는다 (장 사이는 그대로)
+      rebaseTrace(file);
       const rafDt = raf.slice(1).map((t, i) => t - raf[i]);
       const a = frameStats(rafDt);
       const { dt, spanS } = framesFromTrace(readFileSync(file));

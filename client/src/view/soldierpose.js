@@ -53,11 +53,13 @@ export function soldierPose(t, tick, len, fall = [0, -1]) {
   const deathLen = len.death;
   const riseStart = TARGET.respawnTicks - SOLDIER.riseTicks;
 
-  // 쓰러져 있다: 쓰러지고, 누워 있다가, 다시 서는 틱에 맞춰 거꾸로 일어난다
+  // 쓰러져 있다: 쓰러지고, 누워 있다가, 다시 서는 틱에 맞춰 거꾸로 일어난다.
+  // stayDown (다른 사람의 군인, view/peers.js): 언제 다시 서는지는 서버가 정하므로 누운 채로 있는다. 다시 태어나면 up 이 된다.
+  // (2026-11-15 5-7 둘째 지시: 과녁의 '3초에 다시 선다' 가 다른 사람에게도 따라와 폭탄전에서 쓰러진 몸이 2.3초 뒤 일어섰다)
   if (!t.up && t.downTick !== null) {
     const d = tick - t.downTick;
     let time, turn;
-    if (d < riseStart) {
+    if (d < riseStart || t.stayDown) {
       time = Math.min(deathLen, sec(d) * SOLDIER.deathSpeed);
       turn = turnTo * smooth(clamp01(d / SOLDIER.turnTicks));
     } else {

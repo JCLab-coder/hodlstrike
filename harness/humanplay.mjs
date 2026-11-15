@@ -17,10 +17,10 @@ import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { CLIENT, exitWith, ffmpegSync, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, TEST_SEAT, VIEWPORT } from "./lib.mjs";
 import { build, sheet } from "./playlive.mjs";
 import { aimAt, BOXES, PLAN, steer, targetOf } from "./bombplay.mjs";
-import { isOpen } from "./bomblib.mjs";
+import { atSpawn, isOpen } from "./bomblib.mjs";
 import { clearLine } from "../shared/sim/grenade.js";
 import { BOMB } from "../shared/rules.js";
 const BOMB_TICKS = BOMB.bombSeconds * 60;
@@ -33,9 +33,11 @@ const BAD = args.includes("--bad");
 const LABEL = opt("--label", BAD ? "일부러틀린판_서있는봇" : "지금");
 const SEOUL = args.includes("--seoul");
 const HARNESS_BUILD = args.includes("--harness-build");
-const PARTS = opt("--parts", args.includes("--bad") ? "solo,free" : "solo,free,wolf,tiger").split(",");
+// peek: 머리만 내놓기 판 (5-7 둘째 지시, 감독이 정함: 시험 자리 길로 봇 하나를 정한 자리에 세운다. 이 맥의 서버, 서울 판에서도 이 맥에서)
+const PARTS = opt("--parts", args.includes("--bad") ? "solo,free" : "solo,free,wolf,tiger,peek,direct").split(",");
+const PEEK_TRIALS = Number(opt("--peek-trials", 12));
 const ROUNDS = Number(opt("--rounds", 7));
-const FREE_S = Number(opt("--seconds", 150));
+const FREE_S = Number(opt("--seconds", 180));
 const remote = SEOUL ? await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href) : null;
 const P = await import(pathToFileURL(join(SRC, "shared", "net", "protocol.js")).href);
 const SENS = 0.0022;
@@ -98,6 +100,48 @@ for (const w of PLAN.windows ?? [])
     const at = [w.at[0] + Math.cos(a) * 0.6, w.at[1] + Math.sin(a) * 0.6];
     if (isOpen(PLAN, BOXES, at[0], at[1], 0.5)) HIDES.push({ crate: w.id, c: w.at, at });
   }
+// 낮은 담 (5-7 둘째 지시, 엄폐 장면의 '낮은 담' 과 같은 것): 0.7m 자루 더미와 0.8m 상자. 사람은 그 뒤 0.3 ~ 0.6m 에 앉는다 (몸 1.15m).
+// 서 있는 봇의 눈에서 앉은 몸 세 점(0.32, 0.70, 1.02m) 가운데 머리 점만 보이는 자리를 고른다 (1.2m 상자 뒤에 서는 것보다 봇의 눈 높이와
+// 거리에 덜 민감하다. 지난 판들에서 1.2m 상자와 창턱으로는 머리만 보인 때가 끝내 나오지 않았다, docs/하네스.md 54장 (사))
+const LOWS = [];
+{
+  const lowCovers = [...PLAN.props.filter((x) => x.kind === "sacks").map((x) => ({ at: x.at, half: 0.3 })), ...PLAN.crates.filter((c) => c.size === 0.8 && lone(c)).map((c) => ({ at: c.at, half: 0.4 }))];
+  for (const c of lowCovers)
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      const r = c.half + 0.45;
+      const at = [c.at[0] + Math.cos(a) * r, c.at[1] + Math.sin(a) * r];
+      if (isOpen(PLAN, BOXES, at[0], at[1], 0.45)) LOWS.push({ c: c.at, at });
+    }
+}
+const CROUCH_PTS = [0.5, 1.1, 1.6].map((k) => (k * 1.15) / 1.8);
+// 길목 상자 자리 (5-7 둘째 지시): 1.2m 상자 뒤 서는 자리 가운데, 상자 너머로 12m 가 트인 자리 (그 끝이 걸을 곳이고 눈 높이 줄이 트였다).
+// 상자 너머 4.3m 보다 먼 서 있는 눈에서는 서 있는 내 다리와 가슴이 상자에 가리고 머리만 보인다 (0.85m 뒤, 상자 1.2m). 봇이 그 길로
+// 오면 '머리만 내놓은' 때가 된다
+const LANES = [];
+for (const h of HIDES) {
+  if (!PLAN.crates.some((c) => `${c.at}` === `${h.c}`)) continue; // 창턱은 빼고 상자만
+  const u = [h.c[0] - h.at[0], h.c[1] - h.at[1]];
+  const L = Math.hypot(...u);
+  const far = [h.at[0] + (u[0] / L) * 13, h.at[1] + (u[1] / L) * 13];
+  if (isOpen(PLAN, BOXES, far[0], far[1], 0.4) && clearLine(BOXES, [h.at[0], h.at[1], 1.6], [far[0], far[1], 1.6])) LANES.push({ ...h, look: bearing(h.at, far), far });
+}
+function crouchHeadOnly(at, eye) {
+  const v = CROUCH_PTS.map((h) => clearLine(BOXES, eye, [at[0], at[1], h]));
+  return !v[0] && !v[1] && v[2];
+}
+// 낮은 담 뒤 앉을 자리: 그 상대의 지금 눈에서 앉은 내 머리만 보이고, 상대에서 6 ~ 30m, 나에게서 가장 가까운 자리
+function lowHeadOnly(me, foe) {
+  const eye = [foe.x, foe.y, foe.z + (foe.h ?? 1.8) - 0.1];
+  let best = null;
+  for (const h of LOWS) {
+    const d = dist(h.at, me);
+    const df = dist(h.at, [foe.x, foe.y]);
+    if (d > 35 || df < 6 || df > 30 || (best && d >= best.d)) continue;
+    if (crouchHeadOnly(h.at, eye)) best = { ...h, d, look: bearing(h.at, [foe.x, foe.y]) };
+  }
+  return best;
+}
 function headOnlyFrom(at, eye) {
   const v = [0.5, 1.1, 1.6].map((k) => clearLine(BOXES, eye, [at[0], at[1], k]));
   return !v[0] && !v[1] && v[2];
@@ -128,11 +172,62 @@ function hideHeadOnly(me, foe) {
 }
 // 설치 자리: 봇의 지도의 설치 자리 (지점마다 넷, 서버의 설치 조건을 넘는다. 5-1)
 const MAPM = await import(pathToFileURL(join(ROOT, "shared", "bot", "map.js")).href);
-const PLANTS = MAPM.buildBotMap(PLAN).plants;
+const BOTMAP = MAPM.buildBotMap(PLAN);
+// 적호의 숨을 자리 (5-7 둘째 지시, 앞장서 해체하기): 지점마다 그 가운데에서 6 ~ 16m (12 ~ 28m 에서는 같은 팀 봇이 먼저 닿았다), 지점 가운데의 눈 높이 (1.6m) 에서 서 있는 내
+// 머리 (1.6m) 가 보이지 않는 걸을 곳 (1m 격자). 가까운 차례
+const SAFE = {};
+for (const site of PLAN.sites) {
+  const c = [(site.rect[0] + site.rect[2]) / 2, (site.rect[1] + site.rect[3]) / 2];
+  const list = [];
+  for (let gx = Math.floor(c[0] - 16); gx <= c[0] + 16; gx++)
+    for (let gy = Math.floor(c[1] - 16); gy <= c[1] + 16; gy++) {
+      const d = Math.hypot(gx - c[0], gy - c[1]);
+      if (d < 6 || d > 16) continue;
+      if (!isOpen(PLAN, BOXES, gx, gy, 0.45)) continue;
+      if (clearLine(BOXES, [c[0], c[1], 1.6], [gx, gy, 1.6])) continue;
+      if (!MAPM.findRoute(BOTMAP, [gx, gy], c)) continue;
+      list.push({ at: [gx, gy], d });
+    }
+  SAFE[site.id] = list.sort((a, b) => a.d - b.d);
+}
+const PLANTS = BOTMAP.plants;
+// 봇이 오는 길 위에서 머리만 보이는 상자 뒤 자리 (5-7 둘째 지시): 봇은 들은 총소리 자리로 길 찾기를 따라 온다 (2-6 의 찾아다니기, 같은 findRoute).
+// 상자 뒤 자리마다 봇에서 그 자리까지의 길을 찾아, 그 길 위 1m 마다의 점 가운데 그 자리에서 6 ~ 25m 이고 그 점의 선 눈(1.7m)에서 서 있는 내
+// 머리만 보이는 점이 있으면 후보. 나에게서 가까운 것
+function laneFor(me, foes) {
+  let best = null;
+  for (const h of HIDES) {
+    const dMe = dist(h.at, me);
+    if (dMe > 40 || (best && dMe >= best.dMe)) continue;
+    for (const f of foes) {
+      const route = MAPM.findRoute(BOTMAP, [f.x, f.y], h.at);
+      if (!route) continue;
+      let hit = null;
+      for (let k = 1; k < route.length && !hit; k++) {
+        const a = route[k - 1];
+        const b = route[k];
+        const n = Math.max(1, Math.ceil(dist(a, b)));
+        for (let q = 0; q <= n; q++) {
+          const pt = [a[0] + ((b[0] - a[0]) * q) / n, a[1] + ((b[1] - a[1]) * q) / n];
+          const d = dist(pt, h.at);
+          if (d >= 6 && d <= 25 && headOnlyFrom(h.at, [pt[0], pt[1], 1.7])) {
+            hit = pt;
+            break;
+          }
+        }
+      }
+      if (hit) {
+        best = { spot: h.at, dMe, look: bearing(h.at, hit), foe: f.id, hit };
+        break;
+      }
+    }
+  }
+  return best;
+}
 
 // ------------------------------------------------------------ 페이지 안 (init script): 받은 소식과 받은 때
 function trace() {
-  const tr = (window.__hp = { me: null, team: null, r: null, rounds: [], players: [], others: [], snapRt: 0, shots: [], hits: [], welcomes: [], opened: 0, closed: 0 });
+  const tr = (window.__hp = { me: null, team: null, r: null, rounds: [], players: [], others: [], snapRt: 0, shots: [], hits: [], welcomes: [], boards: [], opened: 0, closed: 0 });
   const Orig = window.WebSocket;
   window.WebSocket = class extends Orig {
     constructor(...a) {
@@ -146,9 +241,11 @@ function trace() {
           if (m.t === "welcome") (tr.me = m.id), (tr.team = m.team), tr.welcomes.push({ at: now, team: m.team, mode: m.mode, noTargets: !!m.noTargets }), m.round && (tr.r = m.round);
           else if (m.t === "round") (tr.r = m), tr.rounds.push({ at: now, m });
           else if (m.t === "roster") tr.players = m.players;
+          else if (m.t === "board") tr.boards.push({ at: now, mine: (m.players ?? []).find((p) => p[0] === tr.me)?.[1] ?? null });
           else if (m.t === "snap") {
             tr.others = m.others ?? [];
             tr.snapRt = m.rt;
+            tr.snapAt = performance.now();
             for (const s of m.shots ?? []) tr.shots.push([s[0], s[5], now]);
             for (const h of m.hits ?? []) tr.hits.push([h[0], h[1], h[2], h[6], h[7], now]);
           }
@@ -167,11 +264,16 @@ const FRAME_PROBE = `(() => {
 const out = join(makeOutDir("humanplay"), LABEL);
 mkdirSync(join(out, "장면"), { recursive: true });
 let BASE;
+let DIST = null; // 이 맥의 배포 빌드 (머리만 내놓기 판의 시험 자리 서버도 이것을 내준다)
 if (SEOUL) BASE = remote.SITE.replace(/\/$/, "");
-else {
-  const dist0 = mkdtempSync(join(tmpdir(), "hodlstrike-humanplay-"));
-  onShutdown(() => rmSync(dist0, { recursive: true, force: true }));
-  await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), dist0, {}, { deploy: !HARNESS_BUILD });
+if (!SEOUL || PARTS.includes("peek")) {
+  DIST = mkdtempSync(join(tmpdir(), "hodlstrike-humanplay-"));
+  const d = DIST;
+  onShutdown(() => rmSync(d, { recursive: true, force: true }));
+  await build(SRC === resolve(ROOT) ? CLIENT : join(SRC, "client"), DIST, {}, { deploy: !HARNESS_BUILD });
+}
+if (!SEOUL) {
+  const dist0 = DIST;
   const statsFile = join(out, "서버기록.jsonl");
   let serverRoot = SRC;
   if (BAD) {
@@ -248,11 +350,13 @@ const extraTargets = {};
 }
 
 // ------------------------------------------------------------ 한 판
-async function playPart(part) {
+async function playPart(part, partKey = part) {
   const P_ = { part, targets: null, foes: null, eps: [], peeks: [], given: 0, taken: 0, plants: 0, defuses: 0, idle: [], segs: 0, rounds: 0, events: [], notes: [] };
-  record.parts[part] = P_;
+  // 5-7 둘째 지시: 누운 몸, 쓰러뜨림 칸, 라운드 끝 판, 준비의 할 일, 지난 라운드 줄, 공수 바뀜
+  Object.assign(P_, { body: { ids: {}, up: 0, samples: 0, ex: [] }, killSamples: [], myKills: [], banner: { end: 0, shown: 0, top: 0 }, task: { n: 0, bad: 0, ex: [] }, lastLine: {}, swap: { shown: 0, bad: 0 }, lows: 0, atLow: 0 });
+  record.parts[partKey] = P_;
   const { ctx, page } = await openPage();
-  const frameDir = join(out, "장", part);
+  const frameDir = join(out, "장", partKey);
   mkdirSync(frameDir, { recursive: true });
   const cdp = await ctx.newCDPSession(page);
   const shots = [];
@@ -337,7 +441,8 @@ async function playPart(part) {
 
   // 재기: 봇이 나를 볼 수 있었던 토막, 머리만 내놓은 토막, 맞힘, 서 있기만 한 봇
   const t0 = Date.now();
-  const cursor = { shots: 0, hits: 0, rounds: 0 };
+  const cursor = { shots: 0, hits: 0, rounds: 0, boards: 0 };
+  const boards = [];
   const eps = new Map(); // 봇 번호 → 열린 토막
   const segs = new Map(); // '봇:라운드나 목숨' → { first, last, x0, y0, maxD, yaw0, ymin, ymax, shots }
   const closeEp = (e) => {
@@ -358,15 +463,33 @@ async function playPart(part) {
   for (;;) {
     const s = await page.evaluate((c) => {
       const t = window.__hp;
-      const o = { cam: document.body.dataset.cam, hp: Number(document.getElementById("hp")?.textContent ?? "0"), ammo: document.getElementById("ammo")?.textContent, spec: !!document.body.dataset.spectate && document.getElementById("spectate") && !document.getElementById("spectate").hidden, locked: !!document.pointerLockElement, r: t.r, players: t.players, others: t.others, me: t.me, team: t.team, rt: t.snapRt, shots: t.shots.slice(c.shots), hits: t.hits.slice(c.hits), rounds: t.rounds.slice(c.rounds).map((x) => ({ at: x.at, m: x.m })) };
+      const vis = (id) => {
+        const e = document.getElementById(id);
+        return !!e && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+      };
+      const end = document.getElementById("round-end");
+      let top = null;
+      if (vis("round-end")) {
+        // 화면 정보 칸은 pointer-events: none 이라 elementFromPoint 가 건너뛴다. 잠깐 모두 받게 하고 그 점의 맨 위 요소를 본다 (그리는 차례)
+        const b = end.getBoundingClientRect();
+        const st = document.createElement("style");
+        st.textContent = "* { pointer-events: auto !important; }";
+        document.head.appendChild(st);
+        top = !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest("#round-end");
+        st.remove();
+      }
+      const screen = { downs: document.body.dataset.downs ?? "", kills: document.getElementById("kills")?.textContent ?? null, killsShown: vis("kills"), banner: vis("round-end"), top, task: vis("task"), taskLine: document.getElementById("task-line")?.textContent ?? "", taskRule: document.getElementById("task-rule")?.textContent ?? "", taskLast: vis("task-last") ? document.getElementById("task-last").textContent : "", waiting: vis("waiting"), swap: vis("swap"), boards: t.boards.slice(c.boards), hint: vis("use-hint") ? document.getElementById("use-hint").textContent : "", prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null, rtNow: t.snapRt == null || !t.snapAt ? null : t.snapRt + ((performance.now() - t.snapAt) / 1000) * 60 };
+      const o = { screen, cam: document.body.dataset.cam, hp: Number(document.getElementById("hp")?.textContent ?? "0"), ammo: document.getElementById("ammo")?.textContent, spec: !!document.body.dataset.spectate && document.getElementById("spectate") && !document.getElementById("spectate").hidden, locked: !!document.pointerLockElement, r: t.r, players: t.players, others: t.others, me: t.me, team: t.team, rt: t.snapRt, shots: t.shots.slice(c.shots), hits: t.hits.slice(c.hits), rounds: t.rounds.slice(c.rounds).map((x) => ({ at: x.at, m: x.m })) };
       return o;
     }, cursor).catch(() => null);
     if (!s) break;
     cursor.shots += s.shots.length;
     cursor.hits += s.hits.length;
     cursor.rounds += s.rounds.length;
+    cursor.boards += s.screen.boards.length;
     const now = Date.now();
     const bomb = part === "wolf" || part === "tiger";
+    const bomb0 = bomb;
     // 맞힘
     for (const h of s.hits) {
       if (h[0] === s.me && isBot(h[1], s.players)) P_.given++;
@@ -375,11 +498,78 @@ async function playPart(part) {
         if (P_.taken === 1) P_.events.push({ kind: "처음 맞음", at: h[5] });
       }
     }
+    // 5-7 둘째 지시: 화면 쪽 재기
+    for (const h of s.hits) if (h[0] === s.me && h[3] && h[1] !== s.me) {
+      P_.myKills.push(h[5]);
+      if (P_.myKills.length === 1 || (bomb0 && P_.myKills.length === 2)) P_.events.push({ kind: "쓰러뜨림", at: h[5] });
+      P_.watch = { until: now + 6000, id: h[1] };
+    }
+    boards.push(...s.screen.boards);
+    if (s.screen.kills !== null) P_.killSamples.push([now, Number(s.screen.kills)]);
+    {
+      const camTick = Number(s.cam?.split(":")[0] ?? 0);
+      for (const d of s.screen.downs.split(";").filter(Boolean)) {
+        const [id, ticks, head] = d.split(":");
+        if (head === "-") continue;
+        const tk = Number(ticks);
+        P_.body.ids[`${id}:${Math.round((camTick - tk) / 60)}`] = true;
+        P_.body.samples++;
+        if (tk >= 60 && Number(head) > 0.9) (P_.body.up++, P_.body.ex.length < 5 && P_.body.ex.push({ id, ticks: tk, head: Number(head) }));
+      }
+    }
+    const r0 = s.r;
+    if (bomb0 && r0?.phase === "end" && r0.result) {
+      P_.banner.end++;
+      if (s.screen.banner) (P_.banner.shown++, s.screen.top && P_.banner.top++);
+      if (!P_.endShot) (P_.endShot = true), P_.events.push({ kind: "라운드 끝", at: now });
+    }
+    if (bomb0 && r0?.phase === "prep" && !s.screen.waiting) {
+      P_.task.n++;
+      const side = s.team === r0.attack ? "공격:" : "수비:";
+      // 소식을 받은 장과 그린 장 사이 (준비가 막 열린 장) 를 빼려고 두 장 내리 틀린 것만 센다
+      const bad = !s.screen.task || !s.screen.taskLine.startsWith(side) || !s.screen.taskRule.includes(`${BOMB.winRounds}라운드`);
+      if (bad && P_.task.prevBad) (P_.task.bad++, P_.task.ex.length < 3 && P_.task.ex.push({ round: r0.round, line: s.screen.taskLine, task: s.screen.task }));
+      P_.task.prevBad = bad;
+      if (r0.round >= 2) {
+        const L = (P_.lastLine[r0.round] ??= { seen: false, n: 0 });
+        L.n++;
+        L.seen ||= s.screen.taskLast.startsWith("지난 라운드");
+      }
+      if (!P_.prepShot) (P_.prepShot = true), P_.events.push({ kind: "준비", at: now });
+    }
+    if (bomb0) {
+      const swapTime = r0?.phase === "prep" && r0.round === BOMB.halfRounds + 1;
+      if (s.screen.swap && swapTime) {
+        if (!P_.swap.shown) P_.events.push({ kind: "공수 바뀜", at: now });
+        P_.swap.shown++;
+      }
+      if (s.screen.swap && !swapTime) P_.swap.bad++;
+    }
+    // 해체 안내와 진행 막대 (적호 판): 수비, 설치됨, 폭탄 1.5m 안, 싸움, 산 몸일 때만 안내 (바뀌는 두 장 사이는 빼고)
+    if (part === "tiger" && r0) {
+      const camA = s.cam?.split(":").map(Number);
+      const b = r0.bomb;
+      const okHint = !!camA && r0.phase === "fight" && !r0.result && r0.planted != null && s.team !== r0.attack && s.hp > 0 && !!b?.at && dist([camA[1], camA[2]], b.at) <= BOMB.defuseReach;
+      if (s.screen.hint.includes("해체") && !okHint && P_.prevHintBad) P_.hintBad = (P_.hintBad ?? 0) + 1;
+      P_.prevHintBad = s.screen.hint.includes("해체") && !okHint;
+      P_.hintChecked = (P_.hintChecked ?? 0) + 1;
+      if (s.screen.prog !== null && b?.defusing?.id === s.me && s.screen.rtNow !== null) {
+        const want = Math.max(0, Math.min(100, ((s.screen.rtNow - b.defusing.since) / (BOMB.defuseSeconds * 60)) * 100));
+        P_.progDiff = Math.max(P_.progDiff ?? 0, Math.abs(s.screen.prog - want));
+        P_.progN = (P_.progN ?? 0) + 1;
+      }
+    }
     // 설치와 해체 (설치된 소식 바로 앞의 planting, 해체로 끝난 소식 바로 앞의 defusing 이 나)
     for (const x of s.rounds) {
       const a = P_.prev;
       const b = x.m;
       if (a && b.planted != null && a.planted == null && a.bomb?.planting?.id === s.me) P_.plants++;
+      // 적호 판: 설치된 때 내가 살아 있었는지와 폭탄까지 거리, 해체로 끝난 라운드에 누가 풀었는지 (진단)
+      if (part === "tiger" && a && b.planted != null && a.planted == null && b.bomb?.at) {
+        const c = s.cam?.split(":").map(Number);
+        (P_.plantSeen ??= []).push({ round: b.round, alive: s.hp > 0, dist: c ? +dist([c[1], c[2]], b.bomb.at).toFixed(1) : null });
+      }
+      if (part === "tiger" && a && b.result?.reason === "defused" && !a.result) (P_.defusedBy ??= []).push({ round: b.round, me: a.bomb?.defusing?.id === s.me, alive: s.hp > 0 });
       if (a && b.result?.reason === "defused" && !a.result && a.bomb?.defusing?.id === s.me) P_.defuses++;
       if (b.bomb?.planting?.id === s.me && !(a?.bomb?.planting?.id === s.me)) P_.events.push({ kind: "설치 시작", at: x.at });
       if (b.bomb?.defusing?.id === s.me && !(a?.bomb?.defusing?.id === s.me)) P_.events.push({ kind: "해체 시작", at: x.at });
@@ -402,12 +592,23 @@ async function playPart(part) {
         bombGoal = null;
         st.path = null;
       }
-      const enough = part === "wolf" ? P_.plants >= 1 && P_.rounds >= 2 : P_.defuses >= 1 && P_.rounds >= 2;
-      if ((r?.phase === "prep" && (P_.rounds >= ROUNDS || enough)) || elapsed > 20 * 60 || r?.phase === "over") break;
+      // 청랑 판은 공수가 바뀌는 라운드(halfRounds + 1)의 준비까지 (공수 바뀜 알림을 본다, 5-7 둘째 지시), 적호 판은 해체하면 (적호가 수비인
+      // halfRounds 라운드까지)
+      if (part === "wolf") {
+        if (r?.phase === "prep" && r.round === BOMB.halfRounds + 1) P_.swapSeenAt ??= now;
+        if (P_.swapSeenAt && now - P_.swapSeenAt > 4000) break;
+      } else {
+        const enough = P_.defuses >= 1 && P_.rounds >= 2;
+        if (r?.phase === "prep" && (P_.rounds >= ROUNDS || enough)) break;
+      }
+      if (elapsed > 20 * 60 || r?.phase === "over") break;
     }
     if (!s.locked) await relock();
     const cam = s.cam?.split(":").map(Number);
     const alive = s.hp > 0 && !s.spec && !!cam;
+    // 목숨 번호 (다시 태어나면 길목 상자 자리를 다시 고른다)
+    if (alive && P_.wasDead) P_.lifeKey = (P_.lifeKey ?? 0) + 1;
+    P_.wasDead = !alive;
     if (!alive || !fight) {
       await release();
       eHeld = false;
@@ -482,7 +683,12 @@ async function playPart(part) {
     const myBomb = r?.bomb;
     const busy = myBomb?.planting?.id === me || myBomb?.defusing?.id === me;
     const { target } = targetOf(s.team, s.players, others, eye);
-    const fightNow = target && Math.hypot(target.x - x, target.y - y) < 35 && !busy;
+    // 혼자 연습과 자유 방에서 머리만 내놓을 상자 자리를 골랐으면 그 자리에 닿을 때까지는 쏘지 않고 간다 (엄폐물로 먼저 뛰어든다, 5-7 둘째 지시)
+    const toCover = !bomb && P_.near && !P_.near.none && dist([x, y], P_.near.spot) > 0.3;
+    // 적호 판에서 설치되면 앞장서서 폭탄으로 곧장 간다: 6m 안의 상대가 아니면 서서 쏘지 않는다 (같은 팀 봇이 먼저 해체하던 일, 5-7 둘째 지시)
+    // (지키는 상대가 폭탄 12m 안에 없을 때만. 있으면 싸우며 간다)
+    const toBomb = part === "tiger" && r?.planted != null && !!myBomb?.at && dist([x, y], myBomb.at) > 1.0 && !enemies.some((e) => dist([e.x, e.y], myBomb.at) < 12);
+    const fightNow = target && Math.hypot(target.x - x, target.y - y) < (toBomb ? 6 : 35) && !busy && !toCover;
     if (fightNow) {
       await key("KeyW", false);
       if (eHeld) (await key("KeyE", false), (eHeld = false));
@@ -499,28 +705,70 @@ async function playPart(part) {
       await wait(25);
       continue;
     }
+    // 쓰러뜨린 몸을 6초 본다 (누운 몸 사진, 5-7 둘째 지시): 싸울 상대가 없을 때만
+    if (P_.watch?.until > now) {
+      const v = others.find((o) => o.id === P_.watch.id);
+      if (v && v.dead && dist([v.x, v.y], [x, y]) < 40) {
+        await key("KeyW", false);
+        const a = { yaw: bearing([x, y], [v.x, v.y]), pitch: Math.atan2(v.z + 0.2 - z, Math.max(0.5, dist([v.x, v.y], [x, y]))) };
+        const dyaw = wrap(a.yaw - yaw);
+        const dp = a.pitch - pitch;
+        if (Math.abs(dyaw) > 0.04 || Math.abs(dp) > 0.05) await look(dyaw, dp);
+        await wait(60);
+        continue;
+      }
+    }
     // 갈 곳과 할 일
     let goal = null;
     let faceYaw = null;
     let facePitch = 0;
     let useE = false;
+    let lowHold = false;
     if (!bomb) {
       const near = enemies.sort((a, b) => dist([a.x, a.y], [x, y]) - dist([b.x, b.y], [x, y]))[0];
-      // 60초 뒤부터는 상자 뒤에서 지킨다 (30초마다, 그리고 다시 태어나면 다시 고른다)
-      // 30m 안에 상대가 있으면 2초마다 그 상대의 지금 눈에서 머리만 보이는 자리로 다시 고른다
-      const close = near && dist([near.x, near.y], [x, y]) < 30;
-      if (elapsed > 60 && close && (!P_.hide || now - P_.hide.at > 2000)) {
-        const hh = hideHeadOnly([x, y], near);
-        if (hh) (P_.hide = { ...hh, at0: hh.at, at: now }), (P_.hides = (P_.hides ?? 0) + 1);
+      // 20초 뒤부터 (5-7 둘째 지시, 일부러 머리만 내놓기): 가까운 길목 상자 뒤 자리로 가서 앉아 숨고 (상자 너머를 본다), 4초마다
+      // 하늘로 한 발 쏘아 봇을 꾀고, 30m 안 상대 봇의 지금 눈에서 서 있는 내 머리만 보이면 2.5초 일어서서 그쪽을 본다. 다시 태어나면 다시 고른다
+      // 길목 상자 뒤에 숨어 기다리기는 봇이 거의 오지 않아 (판마다 3,400장 넘게 앉아 토막 1 ~ 2) 쓰지 않는다. 찾아다니다가 봇이 6 ~ 30m 에 있으면 아래 '가까운 상자'
+      if (false) {
+        const lane = LANES.filter((h) => dist(h.at, [x, y]) < 60).sort((a, b) => dist(a.at, [x, y]) - dist(b.at, [x, y]))[0];
+        P_.low = lane ? { spot: lane.at, look: lane.look, at: now, life: P_.lifeKey } : { at: now, none: true, life: P_.lifeKey };
+        if (lane) P_.lows++;
       }
-      if (elapsed > 60 && near && (!P_.hide || now - P_.hide.at > 30_000 || (P_.hide.at0 && dist([x, y], P_.hide.at0) > 25))) {
-        const h = hideFrom([x, y], near);
-        P_.hide = h ? { ...h, at0: h.at, at: now } : { at: now, none: true };
-        if (h) P_.hides = (P_.hides ?? 0) + 1;
+      // 봇이 오는 길 위에서 머리만 보이는 상자 뒤 자리 (laneFor). 고른 자리는 다시 태어날 때까지 지키고, 없으면 3초마다 다시
+      if (elapsed > 20 && enemies.length && (!P_.near || P_.near.life !== P_.lifeKey || (P_.near.none && now - P_.near.at > 3000))) {
+        const foes = enemies.slice().sort((a, b) => dist([a.x, a.y], [x, y]) - dist([b.x, b.y], [x, y])).slice(0, 3);
+        const c = laneFor([x, y], foes);
+        P_.near = c ? { ...c, at: now, life: P_.lifeKey } : { at: now, none: true, life: P_.lifeKey };
+        if (c) P_.nearPicks = (P_.nearPicks ?? 0) + 1;
       }
-      if (P_.hide && !P_.hide.none && elapsed > 60) {
-        if (dist([x, y], P_.hide.at0) > 0.3) goal = P_.hide.at0;
-        else (faceYaw = P_.hide.look), (P_.atHide = (P_.atHide ?? 0) + 1);
+      const spot = P_.near && !P_.near.none ? P_.near.spot : P_.low && !P_.low.none ? P_.low.spot : null;
+      if (spot && elapsed > 20) {
+        if (dist([x, y], spot) > 0.3) goal = spot;
+        else {
+          lowHold = !(P_.near && !P_.near.none);
+          // 그 자리에서: 40m 안 봇 가운데 서 있는 내 가슴까지 보는 봇이 있으면 앉아 숨고, 머리만 보는 봇만 있으면 일어선다 (머리만 내놓음),
+          // 아무도 안 보면 앉아 기다린다
+          if (!lowHold) {
+            let head = false;
+            let more = false;
+            for (const e of enemies) {
+              if (dist([e.x, e.y], [x, y]) > 40) continue;
+              const v = [0.5, 1.1, 1.6].map((q) => clearLine(BOXES, [e.x, e.y, e.z + (e.h ?? 1.8) - 0.1], [x, y, q]));
+              if (v[0] || v[1]) more = true;
+              else if (v[2]) head = true;
+            }
+            P_.standUp = head && !more;
+            if (P_.standUp) P_.standN = (P_.standN ?? 0) + 1;
+          }
+          P_.atLow++;
+          faceYaw = P_.near && !P_.near.none ? P_.near.look : P_.low.look;
+          // 3초마다 하늘로 한 발 (봇을 부른다). 보이는 봇이 없을 때만
+          if (P_.near && !P_.near.none && !target && now - (P_.lureAt ?? 0) > 3000) {
+            P_.lureAt = now;
+            P_.lures = (P_.lures ?? 0) + 1;
+            P_.lureShot = true;
+          }
+        }
       } else goal = near ? [near.x, near.y] : null;
     } else if (part === "wolf") {
       if (r.planted == null && myBomb?.carrier === me) {
@@ -540,13 +788,18 @@ async function playPart(part) {
         goal = near ? [near.x, near.y] : null;
       }
     } else {
+      P_.hiding = false;
       // 설치 뒤: 폭탄 12m 안에 산 상대가 있고 폭탄 시계가 15초 넘게 남았으면 기다리며 (머리만 내놓는 상자 뒤에서) 싸우고, 없어지면 들어가 해체
       const left = r.planted != null ? (r.planted + BOMB_TICKS - s.rt) / 60 : null;
       const guards = r.planted != null && myBomb?.at ? enemies.filter((e) => dist([e.x, e.y], myBomb.at) < 12) : [];
       const near = enemies.sort((a, b) => dist([a.x, a.y], [x, y]) - dist([b.x, b.y], [x, y]))[0];
       // 지키는 봇이 둘 넘거나, 이 라운드에 아직 내다보지 않았으면 기다린다 (한 번 내다본 뒤에는 하나 남짓이면 들어간다)
       const peeked = P_.peekRound === r.round && P_.peekAt && now - P_.peekAt > 2500;
-      const holdBack = r.planted != null && myBomb?.at && guards.length && left > 12 && !busy && (guards.length > 1 || !peeked);
+      // 5-7 둘째 지시: 앞장선다. 같은 팀 봇보다 먼저 해체하러 가도록, 지키는 봇이 셋 이상일 때만 기다린다 (서울 판에서 기다리는 동안 같은 팀 봇이
+      // 넷 라운드를 먼저 해체했다)
+      // 지키는 상대가 둘 이상이고 폭탄 시계가 12초 넘게 남았으면 숨은 자리에 앉아 기다린다 (같은 팀 봇이 싸우는 동안. 설치될 때 내가 쓰러져 있던 일이
+      // 14번 가운데 13번, 곧장 달려가면 지키는 상대에게 쓰러졌다)
+      const holdBack = r.planted != null && myBomb?.at && guards.length > 1 && left > 12 && !busy;
       if (r.planted != null && myBomb?.at && !holdBack) {
         const b = myBomb.at;
         if (dist([x, y], b) < 1.0) {
@@ -556,15 +809,22 @@ async function playPart(part) {
         } else goal = b.slice(0, 2);
       } else {
         // 설치 전 (와 설치 뒤 기다림): 가장 가까운 상대 봇에게 머리만 내놓는 상자 뒤 자리 (3초마다 다시 본다), 없으면 장터의 지킬 자리
-        if (holdBack && (!P_.hide || now - P_.hide.at > 3000)) {
-          const h = hideHeadOnly([x, y], guards[0]);
-          if (h && (!P_.hide?.at0 || dist(h.at, P_.hide.at0) > 0.3)) P_.hides = (P_.hides ?? 0) + 1;
-          P_.hide = h ? { ...h, at0: h.at, at: now } : { at: now, none: true };
+        P_.hide = null;
+        if (holdBack) (P_.hiding = true), (P_.held = (P_.held ?? 0) + 1);
+        // 앞장서기 (5-7 둘째 지시): 설치 전에는 상대들(산 상대 봇)의 가운데에서 가까운 지점의 설치 자리 둘레에서 기다린다. 설치되면 가장 가까이 있다
+        let pk = holdBack ? { at: [x, y], look: bearing([x, y], myBomb.at) } : PEEKS[peekIdx % PEEKS.length];
+        if (!holdBack && r.planted == null && enemies.length) {
+          const cx = enemies.reduce((t, e) => t + e.x, 0) / enemies.length;
+          const cy = enemies.reduce((t, e) => t + e.y, 0) / enemies.length;
+          const site = PLAN.sites.slice().sort((p1, p2) => dist([cx, cy], [(p1.rect[0] + p1.rect[2]) / 2, (p1.rect[1] + p1.rect[3]) / 2]) - dist([cx, cy], [(p2.rect[0] + p2.rect[2]) / 2, (p2.rect[1] + p2.rect[3]) / 2]))[0];
+          const spots = PLANTS.filter((q) => q.site === site.id);
+          const mid = [spots.reduce((t, q) => t + q.at[0], 0) / spots.length, spots.reduce((t, q) => t + q.at[1], 0) / spots.length];
+          // 그 지점 둘레의 숨을 자리 (지점 가운데에서 보이지 않는 곳) 가운데 상대들의 가운데에서 먼 쪽, 앉아 숨는다
+          const safe = (SAFE[site.id] ?? []).slice(0, 40).sort((p1, p2) => dist(p2.at, [cx, cy]) - dist(p1.at, [cx, cy]))[0];
+          if (safe) (pk = { at: safe.at, look: bearing(safe.at, mid) }), (P_.hiding = true);
+          else if (isOpen(PLAN, BOXES, mid[0], mid[1], 0.4)) pk = { at: mid, look: bearing(mid, [cx, cy]) };
+          else pk = { at: spots[0].at, look: bearing(spots[0].at, [cx, cy]) };
         }
-        if (!holdBack) P_.hide = null;
-        // 설치 뒤 기다림인데 머리만 내놓을 자리가 없으면 기다리지 않고 해체하러 간다
-        if (holdBack && P_.hide?.none) (goal = myBomb.at.slice(0, 2)), (P_.hide = null);
-        const pk = P_.hide && !P_.hide.none ? { at: P_.hide.at0, look: P_.hide.look } : PEEKS[peekIdx % PEEKS.length];
         if (goal) {
           // 해체하러 간다 (위)
         } else if (dist([x, y], pk.at) > 0.3) goal = pk.at;
@@ -593,8 +853,26 @@ async function playPart(part) {
     // 내다보기 (상자 뒤 자리에 서 있을 때): 앉아 숨어 있다가, 30m 안 상대 봇 가운데 하나의 지금 눈에서 서 있는 내 머리만 보이면 2초 일어서서
     // 그쪽을 본다 (사람이 상자 위로 머리를 내미는 것). 그 밖에는 앉는다
     let wantPitch = 0;
-    const atHide = !goal && faceYaw !== null && P_.hide && !P_.hide.none && P_.hide.at0 && dist([x, y], P_.hide.at0) < 0.4;
-    if (atHide) {
+    const atHide = !lowHold && !goal && faceYaw !== null && P_.hide && !P_.hide.none && P_.hide.at0 && dist([x, y], P_.hide.at0) < 0.4;
+    if (part === "tiger" && P_.hiding && !goal) await key("KeyC", true);
+    else if (!lowHold && !goal && P_.near && !P_.near.none && dist([x, y], P_.near.spot) <= 0.3) await key("KeyC", !P_.standUp);
+    else if (lowHold) {
+      if (!(P_.peekUntil > now) && now - (P_.peekAt ?? 0) > 1500) {
+        const foe = enemies.find((e) => dist([e.x, e.y], [x, y]) < 30 && dist([e.x, e.y], [x, y]) > 4.5 && headOnlyFrom([x, y], [e.x, e.y, e.z + (e.h ?? 1.8) - 0.1]));
+        if (foe) (P_.peekUntil = now + 2500), (P_.peekAt = now), (P_.peekYaw = bearing([x, y], [foe.x, foe.y])), (P_.peekTries = (P_.peekTries ?? 0) + 1);
+      }
+      const up = P_.peekUntil > now;
+      await key("KeyC", !up);
+      if (up) faceYaw = P_.peekYaw;
+      else if (now - (P_.lureAt ?? 0) > 4000 && Math.abs(pitch - 0.9) < 0.1) {
+        P_.lureAt = now;
+        P_.lures = (P_.lures ?? 0) + 1;
+        await page.mouse.down();
+        await wait(40);
+        await page.mouse.up();
+      }
+      if (!up) wantPitch = 0.9;
+    } else if (atHide) {
       for (const e of enemies) {
         const ey = [e.x, e.y, e.z + (e.h ?? 1.8) - 0.1];
         const k = dist([e.x, e.y], [x, y]) >= 30 ? "far" : [0.5, 1.1, 1.6].map((q) => (clearLine(BOXES, ey, [x, y, q]) ? 1 : 0)).join("");
@@ -634,6 +912,15 @@ async function playPart(part) {
       await key("KeyW", Math.abs(dyaw) < 0.6);
     } else {
       await key("KeyW", false);
+      // 봇을 부르는 한 발: 하늘로 고개를 들어 쏘고 내린다
+      if (P_.lureShot) {
+        P_.lureShot = false;
+        await look(0, 1.0 - pitch);
+        await page.mouse.down();
+        await wait(40);
+        await page.mouse.up();
+        await look(0, -1.0);
+      }
       if (faceYaw !== null) {
         const dyaw = wrap(faceYaw - yaw);
         if (Math.abs(dyaw) > 0.05 || Math.abs(pitch - wantPitch) > 0.05) await look(dyaw, wantPitch - pitch);
@@ -650,6 +937,7 @@ async function playPart(part) {
     P_.segs++;
     if (sg.maxD < 1 && (sg.ymax - sg.ymin) * (180 / Math.PI) < 20 && sg.shots === 0) P_.idle.push({ key: k, sec: +((sg.last - sg.first) / 60).toFixed(1), maxD: +sg.maxD.toFixed(2) });
   }
+  P_.boardsGot = boards;
   P_.frames = await page.evaluate(() => window.__frames.length).catch(() => null);
   clearInterval(prune);
   await cdp.send("Page.stopScreencast").catch(() => {});
@@ -660,7 +948,7 @@ async function playPart(part) {
     const win = kept.filter((q) => q.t >= e.at - 1000 && q.t <= e.at + 6000);
     if (win.length < 4) continue;
     const pick = Array.from({ length: 8 }, (_, i) => win[Math.min(win.length - 1, Math.floor((i * win.length) / 8))]);
-    const name = `${part}_${String(k + 1).padStart(2, "0")}_${e.kind.replace(/ /g, "")}`;
+    const name = `${partKey}_${String(k + 1).padStart(2, "0")}_${e.kind.replace(/ /g, "")}`;
     const file = join(out, "장면", `${name}.png`);
     await sheet(browser, pick.map((q) => q.file), pick.map((q) => `${PART_NAME[part]} ${e.kind} ${((q.t - e.at) / 1000).toFixed(1)}초`), file, 4, 400);
     P_.sheets.push(relative(ROOT, file));
@@ -669,37 +957,485 @@ async function playPart(part) {
   await ctx.close().catch(() => {});
   rmSync(frameDir, { recursive: true, force: true });
   const reacted = P_.eps.filter((e) => e.shot !== null && e.shot - e.start <= 90).length;
-  log(`${PART_NAME[part]} 보인 표본 (다리 몸통 머리) ${JSON.stringify(P_.visSamples ?? {})}, 상자 뒤 고른 번 ${P_.hides ?? 0}, 상자 뒤에 선 표본 ${P_.atHide ?? 0}, 내다본 번 ${P_.peekTries ?? 0}, 꾀기 ${P_.lures ?? 0}, 상자 뒤에서 상대 눈의 내 선 몸 ${JSON.stringify(P_.peekCheck ?? {})}`);
+  log(`${PART_NAME[part]} 보인 표본 (다리 몸통 머리) ${JSON.stringify(P_.visSamples ?? {})}, 상자 뒤 고른 번 ${P_.hides ?? 0}, 상자 뒤에 선 표본 ${P_.atHide ?? 0}, 내다본 번 ${P_.peekTries ?? 0}, 꾀기 ${P_.lures ?? 0}, 길목 상자 고른 번 ${P_.lows}, 길 위 상자 고른 번 ${P_.nearPicks ?? 0}, 머리만 보여 일어선 표본 ${P_.standN ?? 0}, 상자 뒤에 머문 표본 ${P_.atLow}, 상자 뒤에서 상대 눈의 내 선 몸 ${JSON.stringify(P_.peekCheck ?? {})}`);
+  if (part === "tiger") log(`${PART_NAME[part]} 설치된 때 ${JSON.stringify(P_.plantSeen ?? [])}, 해체로 끝난 라운드 ${JSON.stringify(P_.defusedBy ?? [])}`);
   log(`${PART_NAME[part]} 끝: 토막 ${P_.eps.length} (1.5초 안 쏨 ${reacted}), 머리만 ${P_.peeks.length}, 맞힘 ${P_.given}, 맞음 ${P_.taken}, 설치 ${P_.plants}, 해체 ${P_.defuses}, 서 있기만 ${P_.idle.length} / ${P_.segs}`);
   return P_;
 }
 
-for (const part of PARTS) await playPart(part);
+
+// ------------------------------------------------------------ 머리만 내놓기 판 (5-7 둘째 지시, 감독이 정함)
+// 실제 판에서는 봇의 길이 판마다 달라 사람이 상자 뒤로 가 머리만 내놓는 때가 잘 나오지 않았다 (열 번 남짓). 그래서 따로 판을 세운다:
+// 시험 자리 길(testseat.mjs)로 띄운 이 맥의 서버 (같은 배포 빌드를 내준다) 에 폭탄전 방을 열 때 hello 에 botSpec 을 실어 상대 봇 하나를
+// 정한 자리에 세운다 (장면 봇, 처음에는 반대쪽을 본다, 창턱 판은 앉은 봇). 사람은 배포 빌드 실제 크롬에서 정한 엄폐물 뒤 자리에서 시작한다
+// (상자와 창턱은 서서, 낮은 담은 앉아서). 엄폐물과 거리는 판마다 씨앗으로 고른다 (엄폐 장면 botscene 의 고르기와 같다: 봇 8 ~ 16m, 그 눈에서
+// 사람 몸 세 점 가운데 머리 점만 탄 판정 선이 트인 자리). 싸움이 열리고 1초 뒤 사람이 하늘로 한 발 쏜다. 봇은 소리를 듣고 돌아선다.
+// 재는 것은 실제 판과 같다: 크롬이 받은 snap 의 봇 자리와 시선으로 봇 화면에 내 머리 점만 보인 때부터 (토막), 그 봇의 첫 총소리까지
+// 시험 자리 길로 띄운 이 맥의 서버 (같은 배포 빌드를 내준다). 장면 판 둘 (머리만 내놓기, 직접 설치와 해체) 이 함께 쓴다
+let TEST_SERVER = null;
+async function testServer() {
+  if (TEST_SERVER && TEST_SERVER.server.exitCode == null) return TEST_SERVER;
+  const statsFile = join(out, "장면판_서버기록.jsonl");
+  const server = spawn(process.execPath, [...TEST_SEAT, join(SRC, "server", "src", "main.js"), "--static", DIST, "--stats", statsFile], { env: { ...process.env, PORT: "0", HOST: "127.0.0.1" }, stdio: ["ignore", "pipe", "ignore"] });
+  onShutdown(() => server.exitCode == null && server.kill("SIGTERM"));
+  const port = await new Promise((res, rej) => {
+    let buf = "";
+    const t = setTimeout(() => rej(new Error("장면 판 서버가 20초 안에 듣기 시작하지 않았다")), 20_000);
+    server.stdout.on("data", (d) => {
+      const m = (buf += d).match(/"listening":(\d+)/);
+      if (m) clearTimeout(t), res(Number(m[1]));
+    });
+  });
+  TEST_SERVER = { server, port };
+  return TEST_SERVER;
+}
+
+async function peekPart() {
+  const P_ = { part: "peek", targets: null, foes: null, eps: [], peeks: [], given: 0, taken: 0, plants: 0, defuses: 0, idle: [], segs: 0, rounds: 0, events: [], notes: [], trials: [], sheets: [] };
+  record.parts.peek = P_;
+  const { server, port } = await testServer();
+  // 엄폐물 (botscene 의 coverList 와 같다)
+  const covers = [];
+  for (const c of PLAN.crates) if (c.size === 1.2 && lone(c)) covers.push({ kind: "crate", at: c.at, half: 0.6, crouch: false });
+  for (const w of PLAN.windows ?? []) covers.push({ kind: "window", at: w.at, half: 0.05, crouch: false });
+  for (const q of PLAN.props.filter((x) => x.kind === "sacks")) covers.push({ kind: "low", at: q.at, half: 0.3, crouch: true });
+  for (const c of PLAN.crates) if (c.size === 0.8 && lone(c)) covers.push({ kind: "low", at: c.at, half: 0.4, crouch: true });
+  const KIND = { crate: "상자", window: "창턱", low: "낮은 담" };
+  let seed = 907;
+  const rng = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const deg = (r) => Math.round((r * 180) / Math.PI);
+  const shots = [];
+  for (let n = 0; n < PEEK_TRIALS; n++) {
+    const kind = ["crate", "window", "low"][n % 3];
+    const cs = covers.filter((c) => c.kind === kind);
+    let pick = null;
+    for (let tries = 0; !pick && tries < 20000; tries++) {
+      const c = cs[Math.floor(rng() * cs.length)];
+      const th = rng() * Math.PI * 2;
+      const back = c.half + 0.3 + rng() * (c.crouch ? 0.5 : 0.7);
+      const hum = [c.at[0] + Math.cos(th) * back, c.at[1] + Math.sin(th) * back];
+      if (!isOpen(PLAN, BOXES, hum[0], hum[1], 0.4)) continue;
+      const d = 8 + rng() * 8;
+      const ph = th + Math.PI + (rng() - 0.5) * 0.5;
+      const bot = [hum[0] + Math.cos(ph) * d, hum[1] + Math.sin(ph) * d];
+      if (!isOpen(PLAN, BOXES, bot[0], bot[1], 0.4)) continue;
+      const botCrouch = kind === "window" ? true : n % 2 === 1;
+      const eyeZ = botCrouch ? 1.05 : 1.7;
+      const h = c.crouch ? 1.15 : 1.8;
+      const vis = [0.5, 1.1, 1.6].map((k) => clearLine(BOXES, [bot[0], bot[1], eyeZ], [hum[0], hum[1], (k * h) / 1.8]));
+      if (vis[0] || vis[1] || !vis[2]) continue;
+      pick = { c, hum, bot, d, botCrouch, h };
+    }
+    if (!pick) {
+      P_.notes.push(`${KIND[kind]} 판의 자리를 찾지 못했다`);
+      continue;
+    }
+    const T = { n, kind, cover: pick.c.at, hum: pick.hum, bot: pick.bot, dist: +pick.d.toFixed(1), botCrouch: pick.botCrouch, headStart: null, headLast: null, shot: null, team: null, notes: [] };
+    P_.trials.push(T);
+    const spec = [{ team: "tiger", spawn: atSpawn(pick.bot[0], pick.bot[1], deg(bearing(pick.bot, pick.hum) + Math.PI)), stay: true, crouch: pick.botCrouch }];
+    const ctx = await browser.newContext({ viewport: VIEWPORT });
+    await ctx.addInitScript(pointerLockStandIn);
+    await ctx.addInitScript(trace);
+    // 방을 여는 hello 에만 장면 봇과 내 시작 자리를 싣는다 (시험 자리 길이 켜진 서버만 받는다)
+    await ctx.addInitScript(({ spec, spawn }) => {
+      const send = WebSocket.prototype.send;
+      WebSocket.prototype.send = function (d) {
+        if (typeof d === "string" && d.includes('"t":"hello"') && d.includes('"create":true')) {
+          const m = JSON.parse(d);
+          Object.assign(m, { botSpec: spec, spawn });
+          d = JSON.stringify(m);
+        }
+        return send.call(this, d);
+      };
+    }, { spec, spawn: atSpawn(pick.hum[0], pick.hum[1], deg(bearing(pick.hum, pick.bot))) });
+    const page = await ctx.newPage();
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+    await page.goto(`http://127.0.0.1:${port}/`, { timeout: 60_000 });
+    await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
+    await page.click("#nick");
+    await page.keyboard.type("가람", { delay: 40 });
+    await page.click("#make-bomb");
+    await page.waitForFunction(() => document.body.dataset.net === "in-room", null, { timeout: 20_000 }).catch(() => T.notes.push("방에 들어가지 않았다"));
+    T.team = await page.evaluate(() => window.__hp.team);
+    await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+    await page.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 5000 }).catch(() => {});
+    if (pick.c.crouch) await page.keyboard.down("KeyC");
+    await page.waitForFunction(() => window.__hp.r?.phase === "fight", null, { timeout: 20_000 }).catch(() => T.notes.push("싸움이 열리지 않았다"));
+    await wait(1000);
+    // 하늘로 한 발 (봇이 소리를 듣고 돌아선다): 고개를 들어 쏘고 내린다
+    for (let k = 1; k <= 3; k++) await page.mouse.move(VIEWPORT.width / 2, VIEWPORT.height / 2 - (k * 1.0) / 3 / SENS);
+    await page.mouse.down();
+    await wait(40);
+    await page.mouse.up();
+    for (let k = 1; k <= 3; k++) await page.mouse.move(VIEWPORT.width / 2, VIEWPORT.height / 2 - 1.0 / SENS + (k * 1.0) / 3 / SENS);
+    const until = Date.now() + 6000;
+    let shotFile = null;
+    let lastRt = null;
+    while (Date.now() < until) {
+      const sm = await page.evaluate(() => ({ cam: document.body.dataset.cam, others: window.__hp.others, shots: window.__hp.shots.slice(), rt: window.__hp.snapRt, hp: Number(document.getElementById("hp")?.textContent ?? "0") })).catch(() => null);
+      if (!sm || !sm.cam) break;
+      if (sm.rt === lastRt) {
+        await wait(30);
+        continue;
+      }
+      lastRt = sm.rt;
+      const [, x, y, z] = sm.cam.split(":").map(Number);
+      const myH = pick.c.crouch ? 1.15 : 1.8;
+      const feet = z - (pick.c.crouch ? 1.05 : 1.7);
+      const o = sm.others.map((a) => ({ id: a[0], x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1) })).find((q) => !q.dead);
+      if (o) {
+        T.botId = o.id;
+        const ey = [o.x, o.y, o.z + o.h - 0.1];
+        const sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), sp = Math.sin(o.pitch), cp = Math.cos(o.pitch);
+        const vis = [0.5, 1.1, 1.6].map((k) => {
+          const v = [x - ey[0], y - ey[1], feet + (k * myH) / 1.8 - ey[2]];
+          if (Math.hypot(...v) > 40) return false;
+          const zz = v[0] * -sy * cp + v[1] * cy * cp + v[2] * sp;
+          if (zz <= 0 || Math.abs(v[0] * cy + v[1] * sy) > zz * Math.tan((107.5 / 2) * (Math.PI / 180)) || Math.abs(v[0] * sy * sp - v[1] * cy * sp + v[2] * cp) > zz * Math.tan((75 / 2) * (Math.PI / 180))) return false;
+          return clearLine(BOXES, ey, [x, y, feet + (k * myH) / 1.8]);
+        });
+        T.visSeen = T.visSeen ?? {};
+        T.visSeen[vis.map((v) => (v ? 1 : 0)).join("")] = (T.visSeen[vis.map((v) => (v ? 1 : 0)).join("")] ?? 0) + 1;
+        if (!vis[0] && !vis[1] && vis[2]) {
+          if (T.headStart === null) T.headStart = sm.rt;
+          T.headLast = sm.rt;
+        }
+      }
+      const s0 = sm.shots.find(([id, rt]) => id === T.botId && T.headStart !== null && rt >= T.headStart);
+      if (s0 && T.shot === null) {
+        T.shot = s0[1];
+        await wait(300);
+        shotFile = join(out, "장면", `머리만_${String(n + 1).padStart(2, "0")}_${KIND[kind]}.jpg`);
+        await page.screenshot({ path: shotFile, type: "jpeg", quality: 80 });
+        break;
+      }
+      if (sm.hp <= 0) break;
+      await wait(30);
+    }
+    if (!shotFile) {
+      shotFile = join(out, "장면", `머리만_${String(n + 1).padStart(2, "0")}_${KIND[kind]}.jpg`);
+      await page.screenshot({ path: shotFile, type: "jpeg", quality: 80 }).catch(() => {});
+    }
+    shots.push({ file: shotFile, label: `${n + 1} ${KIND[kind]} ${T.dist}m${T.botCrouch ? " 앉은 봇" : ""}: ${T.shot !== null && T.headStart !== null ? `${((T.shot - T.headStart) / 60).toFixed(2)}초에 쏨` : "쏘지 않음"}` });
+    // 토막: 머리만 보인 때가 1초 넘게 이어졌거나 그 동안 그 봇이 쏜 것 (실제 판과 같은 셈)
+    if (T.headStart !== null && (T.headLast - T.headStart >= 60 || T.shot !== null)) P_.peeks.push({ id: T.botId, start: T.headStart, shot: T.shot });
+    log(`머리만 ${n + 1} (${KIND[kind]}, ${T.dist}m${T.botCrouch ? ", 앉은 봇" : ""}, 내 팀 ${T.team}): 머리만 보인 때 ${T.headStart !== null ? "있음" : "없음"}, 첫 발 ${T.shot !== null && T.headStart !== null ? `${((T.shot - T.headStart) / 60).toFixed(2)}초` : "없음"} ${JSON.stringify(T.visSeen ?? {})}`);
+    await ctx.close().catch(() => {});
+  }
+  if (shots.length) {
+    const file = join(out, "장면", "머리만_모음.png");
+    await sheet(browser, shots.map((q) => q.file), shots.map((q) => q.label), file, 4, 400);
+    P_.sheets.push(relative(ROOT, file));
+  }
+  return P_;
+}
+
+// ------------------------------------------------------------ 직접 설치와 해체 판 (5-7 둘째 지시, 감독이 정함)
+// 실제 판에서는 같은 팀 봇이 먼저 해체해 (적호 판을 두 번 열고 손을 네 번 바꿔도 14라운드에 0) 사람이 직접 하는 것을 잴 수 없었다. 장면으로 세운다.
+// 시험 자리 길로 띄운 이 맥의 서버 (같은 배포 빌드), '폭탄전 방 만들기' 의 hello 에만 장면 봇과 내 팀, 시작 자리를 싣는다.
+//  - 설치 (청랑): 상대는 우물터 쪽에 반대쪽을 보고 서 있는 봇 하나 (stay). 사람은 공격 시작 자리에서 폭탄을 들고 화면의 장터 표시 쪽으로 걸어가
+//    (걷는 길은 걸을 곳 지도로) 지점 안에서 E 안내가 뜨면 E 를 누르고 있는다
+//  - 해체 (적호): 상대는 장터에 설치하러 오는 봇 하나 (spec.site), 같은 팀 봇은 없다. 사람은 장터 둘레의 지점 가운데에서 보이지 않는 자리에 앉아
+//    숨어 있다가, 설치되면 화면의 폭탄 표시 쪽으로 걸어가 (상대가 보이면 쏜다) E 안내가 뜨면 E 를 누르고 있는다
+// 판마다 새 방. 설치와 해체가 저마다 될 때까지 (판 넷까지). 화면의 지점 표시, E 안내, 진행 막대를 사진으로 남긴다
+async function directPart() {
+  const P_ = { part: "direct", eps: [], peeks: [], given: 0, taken: 0, plants: 0, defuses: 0, idle: [], segs: 0, rounds: 0, events: [], notes: [], trials: [], sheets: [] };
+  record.parts.direct = P_;
+  const { port } = await testServer();
+  const deg = (r) => Math.round((r * 180) / Math.PI);
+  const marketPlants = PLANTS.filter((q) => q.site === "market");
+  const well = PLAN.sites.find((q) => q.id === "well").rect;
+  const wellC = [(well[0] + well[2]) / 2, (well[1] + well[3]) / 2];
+  const hide = (SAFE.market ?? [])[0]?.at ?? null;
+  for (const kind of ["plant", "defuse"]) {
+    for (let n = 0; n < 4; n++) {
+      const T = { kind, n, ok: false, hintSeen: false, progSeen: false, markSeen: false, notes: [] };
+      P_.trials.push(T);
+      const spec = kind === "plant" ? [{ team: "tiger", spawn: atSpawn(wellC[0], wellC[1], deg(bearing(wellC, [wellC[0] + 10, wellC[1]]))), stay: true }] : [{ team: "wolf", site: "market" }];
+      const extra = kind === "plant" ? { botSpec: spec } : { botSpec: spec, team: "tiger", ...(hide ? { spawn: atSpawn(hide[0], hide[1], 0) } : {}) };
+      const ctx = await browser.newContext({ viewport: VIEWPORT });
+      await ctx.addInitScript(pointerLockStandIn);
+      await ctx.addInitScript(trace);
+      await ctx.addInitScript((extra) => {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (d) {
+          if (typeof d === "string" && d.includes('"t":"hello"') && d.includes('"create":true')) d = JSON.stringify({ ...JSON.parse(d), ...extra });
+          return send.call(this, d);
+        };
+      }, extra);
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      const frameDir = join(out, "장", `direct_${kind}${n}`);
+      mkdirSync(frameDir, { recursive: true });
+      const cdp = await ctx.newCDPSession(page);
+      const frames = [];
+      cdp.on("Page.screencastFrame", async (f) => {
+        const file = join(frameDir, String(frames.length + 1).padStart(6, "0") + ".jpg");
+        writeFileSync(file, Buffer.from(f.data, "base64"));
+        frames.push({ file, t: f.metadata.timestamp * 1000 });
+        await cdp.send("Page.screencastFrameAck", { sessionId: f.sessionId }).catch(() => {});
+      });
+      await page.goto(`http://127.0.0.1:${port}/`, { timeout: 60_000 });
+      await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
+      await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, maxWidth: 1280, maxHeight: 720, everyNthFrame: 3 });
+      await page.click("#nick");
+      await page.keyboard.type("가람", { delay: 40 });
+      await page.click("#make-bomb");
+      await page.waitForFunction(() => document.body.dataset.net === "in-room", null, { timeout: 20_000 }).catch(() => T.notes.push("방에 들어가지 않았다"));
+      const mouse = { x: VIEWPORT.width / 2, y: VIEWPORT.height / 2 };
+      const relock = async () => {
+        if (await page.evaluate(() => !!document.pointerLockElement)) await page.keyboard.press("Escape");
+        await page.mouse.move(VIEWPORT.width / 2, VIEWPORT.height / 2);
+        await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+        await page.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 5000 }).catch(() => {});
+        mouse.x = VIEWPORT.width / 2;
+        mouse.y = VIEWPORT.height / 2;
+      };
+      const look = async (dyaw, dpitch = 0) => {
+        const dx = Math.max(-220, Math.min(220, -dyaw / SENS));
+        const dy = Math.max(-120, Math.min(120, -dpitch / SENS));
+        if (mouse.x + dx < 30 || mouse.x + dx > VIEWPORT.width - 30 || mouse.y + dy < 120 || mouse.y + dy > VIEWPORT.height - 120) await relock();
+        for (let q = 1; q <= 3; q++) await page.mouse.move(mouse.x + (dx * q) / 3, mouse.y + (dy * q) / 3);
+        mouse.x += dx;
+        mouse.y += dy;
+      };
+      const keys = new Set();
+      const key = async (code, on) => {
+        if (on === keys.has(code)) return;
+        on ? (keys.add(code), await page.keyboard.down(code)) : (keys.delete(code), await page.keyboard.up(code));
+      };
+      await relock();
+      T.team = await page.evaluate(() => window.__hp.team);
+      const st = { path: null, pathGoal: null, walkFrom: 1.0 };
+      let eAt = 0;
+      let lastShot = 0;
+      let endAt = null;
+      const t0 = Date.now();
+      for (;;) {
+        const s = await page.evaluate(() => {
+          const t = window.__hp;
+          const vis = (id) => {
+            const e = document.getElementById(id);
+            return !!e && e.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+          };
+          return {
+            cam: document.body.dataset.cam,
+            r: t.r,
+            me: t.me,
+            team: t.team,
+            players: t.players,
+            others: t.others,
+            hp: Number(document.getElementById("hp")?.textContent ?? "0"),
+            locked: !!document.pointerLockElement,
+            hint: vis("use-hint") ? document.getElementById("use-hint").textContent : "",
+            prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null,
+            marks: [...document.querySelectorAll("#marks .mark")].filter((e) => e.checkVisibility()).map((e) => e.querySelector("b")?.textContent),
+            rtNow: t.snapRt == null || !t.snapAt ? null : t.snapRt + ((performance.now() - t.snapAt) / 1000) * 60,
+          };
+        }).catch(() => null);
+        const now = Date.now();
+        if (!s || !s.cam || !s.r) {
+          if (now - t0 > 30_000) break;
+          await wait(100);
+          continue;
+        }
+        const r = s.r;
+        const b = r.bomb ?? {};
+        if (r.phase === "fight" && !T.fightAt) (T.fightAt = now), P_.events.push({ kind: `${kind === "plant" ? "설치" : "해체"} 판 지점 표시`, at: now + 500, trial: `${kind}${n}` });
+        if (s.marks.length) T.markSeen = true;
+        if (s.hint && !T.hintSeen) (T.hintSeen = true), P_.events.push({ kind: `${s.hint.includes("설치") ? "설치" : "해체"} 안내`, at: now, trial: `${kind}${n}` });
+        if (s.prog !== null && !T.progSeen) (T.progSeen = true), P_.events.push({ kind: `${kind === "plant" ? "설치" : "해체"} 중 진행 막대`, at: now, trial: `${kind}${n}` });
+        if (kind === "plant" && r.planted != null && T.prev?.bomb?.planting?.id === s.me && !T.ok) (T.ok = true), P_.plants++;
+        if (kind === "defuse" && r.result?.reason === "defused" && T.prev?.bomb?.defusing?.id === s.me && !T.ok) (T.ok = true), P_.defuses++;
+        if (kind === "defuse" && r.planted != null && !T.plantedAt) (T.plantedAt = now), P_.events.push({ kind: "폭탄 표시", at: now + 500, trial: `${kind}${n}` });
+        // 해체 안내와 진행 막대 (적호 판의 셈과 같다)
+        if (kind === "defuse") {
+          const okHint = r.phase === "fight" && !r.result && r.planted != null && s.team !== r.attack && s.hp > 0 && !!b.at && dist([Number(s.cam.split(":")[1]), Number(s.cam.split(":")[2])], b.at) <= BOMB.defuseReach;
+          if (s.hint.includes("해체") && !okHint && T.prevHintBad) P_.hintBad = (P_.hintBad ?? 0) + 1;
+          T.prevHintBad = s.hint.includes("해체") && !okHint;
+          P_.hintChecked = (P_.hintChecked ?? 0) + 1;
+          if (s.prog !== null && b.defusing?.id === s.me && s.rtNow !== null) {
+            const want = Math.max(0, Math.min(100, ((s.rtNow - b.defusing.since) / (BOMB.defuseSeconds * 60)) * 100));
+            P_.progDiff = Math.max(P_.progDiff ?? 0, Math.abs(s.prog - want));
+            P_.progN = (P_.progN ?? 0) + 1;
+          }
+        }
+        T.prev = r;
+        if (r.phase === "end" || r.phase === "over") endAt ??= now;
+        if ((endAt && now - endAt > 2500) || now - t0 > 150_000) break;
+        if (!s.locked) await relock();
+        const cam = s.cam.split(":").map(Number);
+        const [, x, y, z, yaw, pitch] = cam;
+        if (r.phase !== "fight" || s.hp <= 0 || r.result) {
+          for (const c of [...keys]) await key(c, false);
+          await wait(80);
+          continue;
+        }
+        const eye = [x, y, z];
+        const others = s.others.map((a) => ({ id: a[0], team: a[1] ? "tiger" : "wolf", x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1) }));
+        // 해체 판: 보이는 상대는 쏜다 (설치하러 온 봇)
+        const { target } = targetOf(s.team, s.players, others, eye);
+        if (kind === "defuse" && target && r.planted != null && Math.hypot(target.x - x, target.y - y) < 35 && !b.defusing) {
+          await key("KeyW", false);
+          await key("KeyC", false);
+          const a = aimAt(eye, target);
+          const dyaw = wrap(a.yaw - yaw);
+          const dp = a.pitch - pitch;
+          if (Math.abs(dyaw) > 0.03 || Math.abs(dp) > 0.04) await look(dyaw, dp);
+          else if (now - lastShot > 200) {
+            lastShot = now;
+            await page.mouse.down();
+            await wait(30);
+            await page.mouse.up();
+          }
+          await wait(25);
+          continue;
+        }
+        // 해체 판의 설치 전: 숨은 자리에 앉아 기다린다
+        if (kind === "defuse" && r.planted == null) {
+          await key("KeyC", true);
+          await wait(100);
+          continue;
+        }
+        await key("KeyC", false);
+        // E: 안내가 뜬 뒤에만 누르고 있는다. 끊겼는데 쥐고 있으면 떼었다 다시
+        const mine = kind === "plant" ? b.planting?.id === s.me : b.defusing?.id === s.me;
+        if (s.hint || mine) {
+          await key("KeyW", false);
+          if (kind === "defuse" && b.at) {
+            const dyaw = wrap(bearing([x, y], b.at) - yaw);
+            const dp = Math.atan2((b.at[2] ?? 0) + 0.1 - z, Math.max(0.3, dist([x, y], b.at))) - pitch;
+            if (Math.abs(dyaw) > 0.1 || Math.abs(dp) > 0.1) await look(dyaw, dp);
+          }
+          if (keys.has("KeyE") && !mine && now - eAt > 500) {
+            await key("KeyE", false);
+            await wait(300);
+            continue;
+          }
+          if (!keys.has("KeyE")) (await key("KeyE", true)), (eAt = now);
+          await wait(60);
+          continue;
+        }
+        if (keys.has("KeyE")) await key("KeyE", false);
+        // 갈 곳: 설치 판은 장터의 설치 자리 (표시가 가리키는 지점), 해체 판은 폭탄
+        const goal = kind === "plant" ? marketPlants[n % marketPlants.length].at : b.at ? b.at.slice(0, 2) : null;
+        if (!goal) {
+          await wait(80);
+          continue;
+        }
+        const step = steer(st, [x, y], goal, now / 1000, 0.5);
+        if (!step) {
+          await wait(60);
+          continue;
+        }
+        if (step.back) {
+          await key("KeyW", false);
+          await key("KeyS", true);
+          await key(step.side === "left" ? "KeyA" : "KeyD", true);
+          await wait(450);
+          await key("KeyS", false);
+          await key(step.side === "left" ? "KeyA" : "KeyD", false);
+          continue;
+        }
+        const dyaw = wrap(step.yaw - yaw);
+        if (Math.abs(dyaw) > 0.08) await look(dyaw, -pitch);
+        await key("KeyW", Math.abs(dyaw) < 0.6);
+        await wait(40);
+      }
+      for (const c of [...keys]) await key(c, false);
+      await cdp.send("Page.stopScreencast").catch(() => {});
+      for (const [k, e] of P_.events.filter((q) => q.trial === `${kind}${n}`).entries()) {
+        const win = frames.filter((q) => q.t >= e.at - 1000 && q.t <= e.at + 6000);
+        if (win.length < 4) continue;
+        const pick = Array.from({ length: 8 }, (_, i) => win[Math.min(win.length - 1, Math.floor((i * win.length) / 8))]);
+        const file = join(out, "장면", `direct_${kind}${n + 1}_${String(k + 1).padStart(2, "0")}_${e.kind.replace(/ /g, "")}.png`);
+        await sheet(browser, pick.map((q) => q.file), pick.map((q) => `직접 ${kind === "plant" ? "설치" : "해체"} ${n + 1} ${e.kind} ${((q.t - e.at) / 1000).toFixed(1)}초`), file, 4, 400);
+        P_.sheets.push(relative(ROOT, file));
+      }
+      rmSync(frameDir, { recursive: true, force: true });
+      delete T.prev;
+      log(`직접 ${kind === "plant" ? "설치" : "해체"} ${n + 1} (내 팀 ${T.team}): ${T.ok ? "됨" : "못 함"}, 지점 표시 ${T.markSeen ? "봄" : "못 봄"}, E 안내 ${T.hintSeen ? "봄" : "못 봄"}, 진행 막대 ${T.progSeen ? "봄" : "못 봄"}${T.notes.length ? `, ${T.notes.join(", ")}` : ""}`);
+      await ctx.close().catch(() => {});
+      if (T.ok) break;
+    }
+  }
+  return P_;
+}
+for (const part of PARTS) await (part === "peek" ? peekPart() : part === "direct" ? directPart() : playPart(part));
 await browser.close();
 
 // ------------------------------------------------------------ 판정
-const parts = PARTS.map((p) => record.parts[p]);
+const peekP = record.parts.peek ?? null;
+const directP = record.parts.direct ?? null;
+const parts = Object.values(record.parts).filter((p) => p.part !== "peek" && p.part !== "direct");
 const name = (p) => PART_NAME[p.part];
 const tgt = [...parts.map((p) => p.targets), extraTargets.query, extraTargets.hello];
 check("hp_targets", tgt.some((v) => v === null || v === undefined) ? NaN : tgt.reduce((a, b) => a + b, 0), `${parts.map((p) => `${name(p)} ${p.targets ?? "모름"}`).join(", ")}, 주소로 켜 봄 ${extraTargets.query ?? "모름"}, hello 로 켜 봄 ${extraTargets.hello ?? "모름"}`);
 check("hp_foes", Math.min(...parts.map((p) => p.foes ?? 0)), parts.map((p) => `${name(p)} ${p.foes}`).join(", "));
 const eps = parts.flatMap((p) => p.eps);
-const peeks = parts.flatMap((p) => p.peeks);
+// 머리만 내놓은 토막의 금은 머리만 내놓기 판으로 잰다 (5-7 둘째 지시, 감독이 정함). 실제 판의 것은 참고로
+const peeks = peekP ? peekP.peeks : parts.flatMap((p) => p.peeks);
+const realPeeks = parts.flatMap((p) => p.peeks);
 const firsts = eps.filter((e) => e.shot !== null).map((e) => (e.shot - e.start) / 60).sort((a, b) => a - b);
 check("hp_react_n", eps.length, parts.map((p) => `${name(p)} ${p.eps.length}`).join(", "));
 check("hp_react", eps.length ? (100 * eps.filter((e) => e.shot !== null && e.shot - e.start <= 90).length) / eps.length : NaN, `${eps.filter((e) => e.shot !== null && e.shot - e.start <= 90).length} / ${eps.length}`);
 check("hp_react_med", firsts.length ? firsts[Math.floor(firsts.length / 2)] : NaN, `쏜 토막 ${firsts.length}`);
-check("hp_peek_n", peeks.length, parts.map((p) => `${name(p)} ${p.peeks.length}`).join(", "));
-check("hp_peek", peeks.length ? (100 * peeks.filter((e) => e.shot !== null && e.shot - e.start <= 120).length) / peeks.length : NaN, `${peeks.filter((e) => e.shot !== null && e.shot - e.start <= 120).length} / ${peeks.length}`);
+check("hp_peek_n", peeks.length, peekP ? `머리만 내놓기 판 ${peekP.trials.length}판 (상자 ${peekP.trials.filter((t) => t.kind === "crate").length}, 창턱 ${peekP.trials.filter((t) => t.kind === "window").length}, 낮은 담 ${peekP.trials.filter((t) => t.kind === "low").length}). 참고: 실제 판 ${parts.map((p) => `${name(p)} ${p.peeks.length}`).join(", ")}` : parts.map((p) => `${name(p)} ${p.peeks.length}`).join(", "));
+check("hp_peek", peeks.length ? (100 * peeks.filter((e) => e.shot !== null && e.shot - e.start <= 120).length) / peeks.length : NaN, `${peeks.filter((e) => e.shot !== null && e.shot - e.start <= 120).length} / ${peeks.length}${peekP ? `. 참고: 실제 판 ${realPeeks.filter((e) => e.shot !== null && e.shot - e.start <= 120).length} / ${realPeeks.length}` : ""}`);
 check("hp_given", Math.min(...parts.map((p) => p.given)), parts.map((p) => `${name(p)} ${p.given}`).join(", "));
 check("hp_taken", Math.min(...parts.map((p) => p.taken)), parts.map((p) => `${name(p)} ${p.taken}`).join(", "));
-if (record.parts.wolf) check("hp_plant", record.parts.wolf.plants, `${record.parts.wolf.rounds}라운드`);
-if (record.parts.tiger) check("hp_defuse", record.parts.tiger.defuses, `${record.parts.tiger.rounds}라운드`);
+// 내가 설치, 해체한 번의 금은 직접 설치와 해체 판으로 잰다 (5-7 둘째 지시, 감독이 정함). 실제 판의 수는 참고로
+if (directP || record.parts.wolf) check("hp_plant", directP ? directP.plants : record.parts.wolf.plants, directP ? `직접 설치 판 ${directP.trials.filter((t) => t.kind === "plant").length}번 가운데. 참고: 실제 청랑 판 ${record.parts.wolf?.plants ?? "-"} (${record.parts.wolf?.rounds ?? "-"}라운드)` : `${record.parts.wolf.rounds}라운드`);
+const tigers = parts.filter((p) => p.part === "tiger");
+if (directP || tigers.length) check("hp_defuse", directP ? directP.defuses : tigers.reduce((a, p) => a + p.defuses, 0), (directP ? `직접 해체 판 ${directP.trials.filter((t) => t.kind === "defuse").length}번 가운데. 참고: 실제 적호 판 ${tigers.reduce((a, p) => a + p.defuses, 0)} (` : "") + tigers.map((p) => `${p.rounds}라운드`).join(", ") + (tigers.length > 1 ? ", 적호 판 두 번" : "") + (directP ? ")" : ""));
 check("hp_idle", parts.reduce((a, p) => a + p.idle.length, 0), `잰 싸움과 목숨 ${parts.reduce((a, p) => a + p.segs, 0)}${parts.some((p) => p.idle.length) ? `: ${parts.flatMap((p) => p.idle.map((i) => `${name(p)} ${i.key} ${i.sec}초`)).join(", ")}` : ""}`);
 check("hp_errors", errors.length, errors.slice(0, 3).join(" / "));
+// 5-7 둘째 지시 (화면 쪽)
+const bodyN = parts.reduce((a, p) => a + Object.keys(p.body?.ids ?? {}).length, 0);
+check("hp_body_n", bodyN, parts.map((p) => `${name(p)} ${Object.keys(p.body?.ids ?? {}).length}`).join(", "));
+check("hp_body_up", parts.reduce((a, p) => a + (p.body?.up ?? 0), 0), `표본 ${parts.reduce((a, p) => a + (p.body?.samples ?? 0), 0)}${parts.some((p) => p.body?.ex.length) ? `, 보기 ${JSON.stringify(parts.flatMap((p) => p.body.ex).slice(0, 3))}` : ""}`);
+const bombParts = parts.filter((p) => p.part === "wolf" || p.part === "tiger");
+if (bombParts.length) {
+  let kn = 0;
+  let kbad = 0;
+  const kex = [];
+  for (const p of bombParts) {
+    const ks = p.myKills ?? [];
+    for (const [i, tk] of ks.entries()) {
+      if (ks[i + 1] !== undefined && ks[i + 1] < tk + 2500) continue; // 1초 셈 안에 다음 쓰러뜨림이 있으면 빼고 (그다음 것으로 센다)
+      const b = (p.boardsGot ?? []).find((q) => q.at >= tk + 100 && q.mine !== null);
+      const sm = (p.killSamples ?? []).find(([t]) => t >= tk + 1000);
+      if (!b || !sm) continue;
+      kn++;
+      if (sm[1] !== b.mine) (kbad++, kex.push(`${name(p)} 칸 ${sm[1]} 점수판 ${b.mine}`));
+    }
+  }
+  check("hp_kills_n", kn, bombParts.map((p) => `${name(p)} ${(p.myKills ?? []).length}`).join(", "));
+  check("hp_kills_bad", kn ? kbad : NaN, kex.slice(0, 3).join(", "));
+  const end = bombParts.reduce((a, p) => a + p.banner.end, 0);
+  const shownB = bombParts.reduce((a, p) => a + p.banner.shown, 0);
+  const topB = bombParts.reduce((a, p) => a + p.banner.top, 0);
+  check("hp_banner", end ? (100 * shownB) / end : NaN, `${shownB} / ${end} 장`);
+  check("hp_banner_top", shownB ? (100 * topB) / shownB : NaN, `${topB} / ${shownB} 장`);
+  check("hp_task_bad", bombParts.reduce((a, p) => a + p.task.n, 0) ? bombParts.reduce((a, p) => a + p.task.bad, 0) : NaN, `준비 장 ${bombParts.reduce((a, p) => a + p.task.n, 0)}${bombParts.some((p) => p.task.ex.length) ? `, 보기 ${JSON.stringify(bombParts.flatMap((p) => p.task.ex).slice(0, 2))}` : ""}`);
+  // 판을 끝내는 준비처럼 표본이 몇 장뿐인 (화면이 그리기 전 장만 본) 라운드는 빼고 (준비 표본 3장 넘는 라운드)
+  const lastR = bombParts.flatMap((p) => Object.values(p.lastLine ?? {})).filter((L) => L.n > 3);
+  check("hp_last", lastR.length ? (100 * lastR.filter((L) => L.seen).length) / lastR.length : NaN, `${lastR.filter((L) => L.seen).length} / ${lastR.length} 라운드`);
+  if (record.parts.wolf) check("hp_swap", record.parts.wolf.swap.shown ? 1 : 0, `${BOMB.halfRounds + 1}라운드 준비에 보인 장 ${record.parts.wolf.swap.shown}`);
+  check("hp_swap_bad", bombParts.reduce((a, p) => a + p.swap.bad, 0), "");
+  if (tigers.length || directP) {
+    if (directP) tigers.push(directP);
+    const hc = tigers.reduce((a, p) => a + (p.hintChecked ?? 0), 0);
+    const pn = tigers.reduce((a, p) => a + (p.progN ?? 0), 0);
+    check("hp_hint_bad", hc ? tigers.reduce((a, p) => a + (p.hintBad ?? 0), 0) : NaN, `잰 장 ${hc}`);
+    check("hp_prog_diff", pn ? Math.max(...tigers.map((p) => p.progDiff ?? 0)) : NaN, `해체 중 표본 ${pn}`);
+  }
+}
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));
 const text = JSON.stringify({ ...record, extraTargets, rows, failed, errors: errors.slice(0, 20) }, null, 1);
 writeFileSync(join(out, "결과.json"), SEOUL ? remote.mask(text) : text);
-console.log(`장면 그림: ${parts.flatMap((p) => p.sheets ?? []).join(", ")}`);
+console.log(`장면 그림: ${Object.values(record.parts).flatMap((p) => p.sheets ?? []).join(", ")}`);
 console.log(`\n기록: ${relative(ROOT, out)}`);
 exitWith(failed ? 1 : 0, `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.10)`);

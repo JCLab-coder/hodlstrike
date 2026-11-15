@@ -14,8 +14,10 @@ import { join, relative, resolve } from "node:path";
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { atSpawn, plantSpot } from "./bomblib.mjs";
 import { build, sheet } from "./playlive.mjs";
-import { hudMeasure, hudRules, joinRoom, openPage, ruleTable, startServer } from "./hudlib.mjs";
+import { hudMeasure, hudRules, joinRoom, openPage, overlapsNow, ruleTable, startServer } from "./hudlib.mjs";
 import { buildColliders } from "../shared/sim/collision.js";
+import { BOMB } from "../shared/rules.js";
+const BOMB_HALF = BOMB.halfRounds;
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -59,6 +61,8 @@ async function measureBoth(pg, stage, label, before = null) {
       continue;
     }
     M[stage][s.name] = await pg.evaluate(hudMeasure);
+    // 칸끼리 겹침과 창 밖 (5-7 둘째 지시: 새 칸까지, hudlib.mjs 의 overlapsNow)
+    M[stage][s.name].overlaps = await pg.evaluate(overlapsNow);
     const file = join(out, `${stage}_${s.name}.png`);
     await pg.screenshot({ path: file });
     shots[s.name].push({ file, label });
@@ -96,6 +100,13 @@ try {
   if (await waitPhase(A, 1, "fight", DOC.prepSeconds + 10)) {
     await wait(400);
     await measureBoth(A, "싸움", "A 싸움");
+    // 설치 안내와 진행 막대 (5-7 둘째 지시): A 는 설치 자리에 서 있다
+    await A.bringToFront();
+    await measureBoth(A, "설치안내", "A 설치 안내 (지점 안 폭탄 주인)");
+    await A.keyboard.down("KeyE");
+    await wait(500);
+    await measureBoth(A, "설치중", "A 설치 중 (진행 막대)");
+    await A.keyboard.up("KeyE");
     await A.bringToFront();
     await A.keyboard.press("Digit2");
     await wait(700);
@@ -131,6 +142,11 @@ try {
   }
   // 2 ~ 8라운드: 고개 0 이면 조준점이 B 의 머리 높이다. 소총으로 한 발씩
   for (let k = 2; k <= 8; k++) {
+    // 공수가 바뀐 라운드의 준비 (5-7 둘째 지시의 공수 바뀜 알림)
+    if (k === BOMB_HALF + 1 && (await waitPhase(A, k, "prep", DOC.endSeconds + 10))) {
+      await wait(1200);
+      await measureBoth(A, "공수바뀜", `A ${k}라운드 준비 (공수 바뀜 알림)`);
+    }
     if (!(await waitPhase(A, k, "fight", DOC.prepSeconds + DOC.endSeconds + 10))) break;
     await A.bringToFront();
     for (let i = 0; i < 30; i++) {
@@ -179,8 +195,9 @@ function rule(key, stage, get) {
 }
 const vh = (arr, m) => (arr?.length ? arr.map((v) => pct(v, m.H)) : null);
 const rectOf = (g) => (g?.shown && g.rect ? g.rect : null);
-const always = (m) => [m.vitals?.shown ? m.vitals.rect : null, rectOf(m.roundbar), rectOf(m.bomb)];
-const allTexts = (m) => [m.vitals, m.roundbar, m.bomb, m.feed, m.dmg, m.banner, m.board, m.result, m.spectate].flatMap((g) => g?.texts ?? []);
+// 늘 떠 있는 것 (5-7 둘째 지시: 내 쓰러뜨림 칸을 더함)
+const always = (m) => [m.vitals?.shown ? m.vitals.rect : null, rectOf(m.roundbar), rectOf(m.bomb), rectOf(m.mystat)];
+const allTexts = (m) => [m.vitals, m.roundbar, m.bomb, m.feed, m.dmg, m.banner, m.board, m.result, m.spectate, m.mystat, m.task, m.hint, m.prog, m.swap, m.marks].flatMap((g) => g?.texts ?? []);
 
 rule("big_font_vh", "싸움", (m) => vh(m.fonts.big, m));
 rule("big_font_px", "싸움", (m) => (m.fonts.big.length ? m.fonts.big : null));
@@ -198,7 +215,13 @@ rule("text_font_vh", "점수판", (m) => vh(m.board?.texts?.filter((t) => t.tag 
 rule("result_font_vh", "결과", (m) => vh(m.fonts.result, m));
 rule("result_row_vh", "결과", (m) => vh(m.fonts.resultRow, m));
 rule("result_width_w", "결과", (m) => (rectOf(m.result) ? [pct(m.result.rect.w, m.W)] : null));
-for (const st of ["싸움", "피해표시", "라운드끝", "점수판", "구경", "결과"]) rule("contrast", st, (m) => {
+// 5-7 둘째 지시: 새 칸의 글자 크기 (보통, 작은 글자) 와 대비
+rule("text_font_vh", "준비", (m) => vh(m.task?.texts?.filter((t) => t.id === "task-line").map((t) => t.px), m));
+rule("label_font_vh", "준비", (m) => vh(m.task?.texts?.filter((t) => t.id === "task-rule").map((t) => t.px), m));
+rule("text_font_vh", "설치안내", (m) => vh(m.hint?.texts?.map((t) => t.px), m));
+rule("text_font_vh", "설치중", (m) => vh(m.prog?.texts?.map((t) => t.px), m));
+rule("text_font_vh", "공수바뀜", (m) => vh(m.swap?.texts?.filter((t) => t.id === "swap-side").map((t) => t.px), m));
+for (const st of ["준비", "싸움", "설치안내", "설치중", "피해표시", "라운드끝", "점수판", "구경", "공수바뀜", "결과"]) rule("contrast", st, (m) => {
   const t = allTexts(m);
   return t.length ? t.map((x) => x.contrast) : null;
 });
@@ -232,6 +255,19 @@ rule("dmg_dist_vh", "피해표시", (m) => (rectOf(m.dmg) ? [pct(Math.hypot(m.dm
 rule("board_top_h", "점수판", (m) => (rectOf(m.board) ? [pct(m.board.rect.y, m.H)] : null));
 rule("spectate_vitals", "구경", (m) => (m.spectate?.shown ? [m.vitals?.shown ? 1 : 0] : null));
 
+{
+  // 칸끼리 겹침과 창 밖 (5-7 둘째 지시, 금 0: 기획서 5-7 둘째 지시의 '화면 칸 겹침')
+  const ov = [];
+  let measured = 0;
+  for (const [stage, bySize] of Object.entries(M))
+    for (const [size, m] of Object.entries(bySize ?? {})) {
+      if (!m) continue;
+      measured++;
+      for (const o of m.overlaps ?? []) ov.push(`${stage} ${size}: ${o}`);
+    }
+  row("화면 칸끼리 겹침과 창 밖 (때마다 두 크기, 새 칸 포함)", `${ov.length}곳${ov.length ? `: ${ov.slice(0, 4).join("; ")}` : ""} (잰 장 ${measured})`, "0곳", measured > 0 && ov.length === 0);
+  for (const st of ["준비", "설치안내", "설치중", "공수바뀜"]) row(`그때 잰 장이 있다 [${st}]`, Object.values(M[st] ?? {}).filter(Boolean).length, "2 (두 크기)", Object.values(M[st] ?? {}).filter(Boolean).length === 2);
+}
 row("페이지 오류", `${errors.length}${errors.length ? ` (${errors.slice(0, 2).join(" | ")})` : ""}`, "0", errors.length === 0);
 for (const s of SIZES) if (shots[s.name].length) await (async () => {
   const b = await launchLive();

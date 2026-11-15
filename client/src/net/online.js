@@ -9,7 +9,7 @@
 // 이름은 늘 글자로만 화면에 넣는다 (textContent). HTML 로 해석하지 않는다.
 
 import { createConnection } from "../../../shared/net/connection.js";
-import { PROTOCOL, ROOM_NAME, decodeOther, validName, wireInput } from "../../../shared/net/protocol.js";
+import { PROTOCOL, ROOM_LIST_MS, ROOM_NAME, decodeOther, validName, wireInput } from "../../../shared/net/protocol.js";
 import { createInterp } from "../../../shared/net/interp.js";
 import { assignGame, createPredictor } from "../../../shared/net/predict.js";
 import { createGame, setRoundRules } from "../../../shared/sim/game.js";
@@ -81,11 +81,78 @@ let hitCount = 0;
     if (st.welcomed && st.ready) setNet("in-room");
   }
 
+  // 열린 방 목록 (기획서 5-7 둘째 지시, 5-11 에서 앞당김, 규약 판 17): 첫 화면이 떠 있는 동안 ROOM_LIST_MS 마다 서버에 묻는다
+  // (들어가기 전의 따로 붙은 연결, hello 없이). 줄을 누르면 그 방에 들어간다. 방에 들어가면 닫는다
+  const list = { ws: null, timer: null, rooms: [] };
+  const MODE_NAME = { bomb: "폭탄전", free: "자유" };
+  function drawRooms(rooms) {
+    list.rooms = rooms;
+    const box = document.getElementById("room-list");
+    const ul = document.getElementById("room-list-rows");
+    box.hidden = false;
+    document.getElementById("room-list-empty").hidden = rooms.length > 0;
+    ul.replaceChildren(
+      ...rooms.map((r) => {
+        const li = document.createElement("li");
+        const b = document.createElement("button");
+        b.className = "item room-row";
+        b.dataset.room = r.name;
+        b.disabled = !r.open;
+        const name = document.createElement("b");
+        name.textContent = r.name;
+        const round = r.mode === "bomb" && r.round ? ` ${r.round}라운드` : "";
+        b.append(name, ` ${MODE_NAME[r.mode] ?? r.mode}${round}, 사람 ${r.people} 봇 ${r.bots}${r.open ? "" : ", 꽉 참"}`);
+        b.addEventListener("click", (e) => {
+          e.stopPropagation();
+          if (r.open) start({ room: r.name });
+        });
+        li.appendChild(b);
+        return li;
+      }),
+    );
+    // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/newcomer.mjs): 받은 목록의 방 이름
+    document.body.dataset.roomList = rooms.map((r) => `${r.name}:${r.mode}:${r.people}:${r.bots}`).join(",");
+  }
+  // 열린 방 목록은 배포 빌드의 첫 화면에서만 (기획서 5-7 둘째 지시). 하네스 빌드와 개발 서버, 플레이 프로그램(?play)의 페이지는
+  // 서버 없이 혼자 도는 일이 많아 열지 않는다 (사람이 쓰는 배포 빌드에는 늘 서버가 있다)
+  function listRooms(on) {
+    if (on && (HARNESS_BUILD || new URLSearchParams(location.search).get("play"))) return;
+    if (!on) {
+      clearInterval(list.timer);
+      list.timer = null;
+      list.ws?.close();
+      list.ws = null;
+      document.getElementById("room-list").hidden = true;
+      return;
+    }
+    if (list.ws) return;
+    const ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+    list.ws = ws;
+    const ask = () => ws.readyState === 1 && ws.send('{"t":"rooms"}');
+    ws.onopen = () => {
+      ask();
+      list.timer = setInterval(ask, ROOM_LIST_MS);
+    };
+    ws.onmessage = (e) => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.t === "rooms" && Array.isArray(m.rooms)) drawRooms(m.rooms);
+      } catch {}
+    };
+    ws.onclose = () => {
+      clearInterval(list.timer);
+      list.timer = null;
+      if (list.ws === ws) list.ws = null;
+    };
+    ws.onerror = () => {};
+  }
+
   function start(where) {
     // 혼자 연습은 닉네임 없이도 (처음부터 그랬다)
     const name = validName(el.nick.value) ?? (where.solo ? "연습" : null);
     if (!name) return say(ERRORS.badname);
     if (st.conn) return;
+    listRooms(false);
     try {
       localStorage.setItem(NICK_KEY, name);
     } catch {}
@@ -195,6 +262,7 @@ let hitCount = 0;
         st.conn?.close();
         st.conn = null;
         setNet("error");
+        listRooms(true);
       }
     }
   }
@@ -232,6 +300,7 @@ let hitCount = 0;
     ready() {
       st.ready = true;
       inRoomIfReady();
+      if (!st.conn) listRooms(true);
     },
     // 이번 틱의 입력: 방에 있으면 내 sim 에 먼저 넣고(그 틱의 일을 돌려준다) 서버에도 보낸다. 방에 없으면 null
     step(tickInput) {

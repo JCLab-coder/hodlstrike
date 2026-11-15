@@ -229,10 +229,17 @@ export function hudMeasure() {
     board: one("#board"),
     result: one("#result"),
     spectate: one("#spectate"),
+    // 5-7 둘째 지시: 처음 온 사람의 길잡이
+    task: one("#task"),
+    mystat: one("#mystat"),
+    hint: one("#use-hint"),
+    prog: one("#use-progress"),
+    swap: one("#swap"),
+    marks: one("#marks"),
     fonts: {
-      big: fontOf("#hp, #armor, #ammo, #rb-time, #rb-wolf, #rb-tiger"),
-      label: fontOf("#hud .label, #mag, #rb-wolf-name, #rb-tiger-name, #rb-wolf-side, #rb-tiger-side, #board th"),
-      text: fontOf("#weapon, #rb-round, #rb-phase, #killfeed > *, #dmg > *, #round-end-reason, #board td, #spectate-who"),
+      big: fontOf("#hp, #armor, #ammo, #rb-time, #rb-wolf, #rb-tiger, #kills"),
+      label: fontOf("#hud .label, #mystat .label, #mag, #rb-wolf-name, #rb-tiger-name, #rb-wolf-side, #rb-tiger-side, #board th, #roundbar .won, #task-rule, #task-last, #round-end-rule, #marks .dist"),
+      text: fontOf("#weapon, #rb-round, #rb-phase, #killfeed > *, #dmg > *, #round-end-reason, #board td, #spectate-who, #task-line, #use-hint, #use-progress-label, #swap-side, #round-end-score, #marks .mark b"),
       bomb: fontOf("#bomb-status > *"),
       banner: fontOf("#round-end-winner"),
       result: fontOf("#result-winner"),
@@ -304,6 +311,9 @@ export function overlapsNow() {
   for (const [id, name] of [["roundbar", "라운드 줄"], ["bomb-status", "폭탄 상태"], ["round-end", "라운드 끝 글자"], ["killfeed", "킬 알림"], ["board", "점수판"], ["pick", "무기 고르기"], ["spectate", "구경 글자"], ["down", "쓰러짐 글자"], ["result", "결과 화면"], ["slot-hint", "무기 칸 알림"]])
     add(name, document.getElementById(id));
   for (const box of document.querySelectorAll("#hud .box")) add(`${box.querySelector(".label")?.textContent ?? "?"} 칸`, box);
+  // 5-7 둘째 지시 (2026-11-15 재기 전에 더함): 처음 온 사람의 길잡이. 지점 표시는 세상 자리에 붙어 움직이므로 표시마다
+  for (const [id, name] of [["mystat", "내 쓰러뜨림"], ["use-hint", "설치 안내"], ["use-progress", "진행 막대"], ["task", "할 일 줄"], ["swap", "공수 바뀜"]]) add(name, document.getElementById(id));
+  for (const m of document.querySelectorAll("#marks .mark")) add(`지점 표시 ${m.querySelector("b")?.textContent ?? ""}`, m);
   add("제목", document.querySelector("#overlay h1"));
   add("안내", document.getElementById("status"));
   add("조작 도움말", document.querySelector("#overlay ul"));

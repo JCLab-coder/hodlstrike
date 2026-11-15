@@ -19,7 +19,7 @@ import { WebSocketServer } from "ws";
 import { advanceClock, createClock } from "../../shared/clock.js";
 import { TICK_SECONDS } from "../../shared/config.js";
 import { MAX_MESSAGE, MAX_PER_SECOND, ROOM_NAME } from "../../shared/net/protocol.js";
-import { connect, createLobby, disconnect, lobbyStats, receive, stepLobby, testSeats } from "./lobby.js";
+import { connect, createLobby, disconnect, lobbyStats, receive, roomWork, stepLobby, testSeats } from "./lobby.js";
 import { warmBots } from "./bots.js";
 
 const PORT = Number(process.env.PORT ?? 4510);
@@ -145,6 +145,7 @@ const clock = createClock();
 // (1초 줄의 가장 큰 값끼리 견주면 늦은 틱의 계산은 앞 줄에, 그 때문에 벌어진 틱 사이는 다음 줄에 나뉘어 가르지 못한다. 2026-11-07)
 const gaps = { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null };
 let prevWork = 0;
+const workTicks = []; // 이 1초의 틱마다 일 (99번째 백분위, 기획서 5-7 둘째 지시)
 let prevWorkEvents = 0;
 let wakeLate = 0;
 // 하네스만 끼워 넣는 시험 길 (harness/slowtick.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다). --stats 없이는 읽지 않는다
@@ -164,6 +165,7 @@ function onTick() {
   const events = stepLobby(lobby);
   harnessHook?.(events);
   const work = performance.now() - t;
+  if (STATS) workTicks.push(work);
   if (work > gaps.work) Object.assign(gaps, { work, workEvents: events });
   prevWork = work;
   prevWorkEvents = events;
@@ -211,7 +213,9 @@ const statsTimer = STATS
       const cpu = process.cpuUsage(cpuLast);
       cpuLast = process.cpuUsage();
       const { seats, connected, rooms } = lobbyStats(lobby);
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
+      const wt = workTicks.splice(0).sort((a, b) => a - b);
+      const work99 = wt.length ? wt[Math.min(wt.length - 1, Math.floor(wt.length * 0.99))] : 0;
+      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, work99, roomWork: roomWork(lobby), workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
       lobby.silentLost = 0;
       // 폭탄전 라운드가 갈린 것 (기획서 4-1, docs/하네스.md 51). 방 이름과 결과만 적는다
       for (const r of (lobby.roundLog ?? []).splice(0)) writeStat({ t: "round", ...r });

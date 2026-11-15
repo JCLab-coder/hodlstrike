@@ -14,6 +14,7 @@ import { rayBox } from "../sim/raycast.js";
 import * as dm from "../sim/dmath.js";
 
 export const BOTMAP = {
+  routeMemory: 20000, // 펴 둔 길을 기억하는 칸 쌍 수 (넘으면 비우고 다시. 하나에 점 몇 개라 수 MB 아래)
   cell: 0.125, // 칸 (m). 0.25 면 담 모서리 안쪽에 선 몸에서 0.3m 안에 칸 가운데가 없을 수 있다 (안쪽 모서리에서 가장 가까운 칸이 0.38m)
   margin: 0.02, // 몸 둘레 여유 (m). 2-1 의 nav.js 와 같다 (폭 0.9m 문)
   block: 16, // 길 그물 묶음 (칸 수, 2m = 평면도 모듈)
@@ -86,7 +87,7 @@ export function buildBotMap(plan) {
       free[j * nx + i] = clear[j * nx + i] >= r ? 1 : 0;
     }
 
-  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], chokes: [] };
+  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, calls: { route: 0, routeHit: 0, line: 0 }, routes: new Map(), reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], chokes: [] };
   m.scratch = makeScratch(N);
   binBoxes(m);
 
@@ -746,9 +747,32 @@ function nextHops(m) {
  * from 과 to 는 지도의 걷는 칸 둘레(가장 가까운 걷는 칸)에서 시작하고 끝난다.
  */
 export function findRoute(m, from, to) {
+  m.calls.route += 1; // 부른 수 (서버의 1초 기록이 틱 일의 나눔에 적는다, 기획서 5-7 둘째 지시. 셈에는 쓰지 않는다)
   const s0 = locate(m, from[0], from[1]);
   const t0 = locate(m, to[0], to[1]);
   if (s0 === null || t0 === null) return null;
+  // 펴 둔 길 기억 (2026-11-15 5-7 둘째 지시, 서울의 봇 방 틱 일): 아래 셈은 출발 칸과 도착 칸(s0, t0)에만 달려 있고 from 과 to 는 앞뒤에
+  // 붙이기만 한다. 그래서 칸 쌍마다 펴 둔 가운데 점들을 기억해 두면 같은 결과를 셈 없이 낸다 (싸움이 열리는 틱에 봇 아홉이 한꺼번에 길을
+  // 찾아 이 맥에서도 한 틱이 3.7ms 였다). 서버가 켜질 때 데우는 방(server/src/bots.js 의 warmBots)이 흔한 길을 채운다
+  const key = s0 * m.nx * m.ny + t0;
+  const known = m.routes.get(key);
+  if (known !== undefined) {
+    m.calls.routeHit += 1;
+    if (known === null) return null;
+    const out = [from.slice(0, 2), ...known, to.slice(0, 2)];
+    return out.filter((p, n) => n === 0 || p[0] !== out[n - 1][0] || p[1] !== out[n - 1][1]);
+  }
+  const mid = routeMid(m, s0, t0);
+  if (m.routes.size >= BOTMAP.routeMemory) m.routes.clear();
+  m.routes.set(key, mid);
+  if (mid === null) return null;
+  const out = [from.slice(0, 2), ...mid, to.slice(0, 2)];
+  // 같은 점이 겹치면 지운다
+  return out.filter((p, n) => n === 0 || p[0] !== out[n - 1][0] || p[1] !== out[n - 1][1]);
+}
+
+// 출발 칸 s0 에서 도착 칸 t0 까지 펴 둔 가운데 점들 (findRoute 의 셈). 닿지 못하면 null
+function routeMid(m, s0, t0) {
   // 끝 칸은 그 걷는 칸으로 잇는다 (만들 때 몸 반지름 그대로 곧게 지나가는 것을 보았다)
   const s = m.leaf[s0] >= 0 ? m.leaf[s0] : s0;
   const t = m.leaf[t0] >= 0 ? m.leaf[t0] : t0;
@@ -832,9 +856,7 @@ export function findRoute(m, from, to) {
     }
     if (!moved) break;
   }
-  const out = [from.slice(0, 2), ...mid, to.slice(0, 2)];
-  // 같은 점이 겹치면 지운다
-  return out.filter((p, n) => n === 0 || p[0] !== out[n - 1][0] || p[1] !== out[n - 1][1]);
+  return mid;
 }
 
 // ------------------------------------------------------------ 목, 엄폐, 설치
@@ -979,6 +1001,7 @@ function slab(q, o, d, maxDist) {
 /** a 에서 b 까지 (3D) 탄을 막는 상자가 있는가 (서버의 탄 판정과 같은 상자, rayBox 와 같은 셈. 봇의 눈, 기획서 5-2).
  *  처음 막는 상자에서 멈추고, 줄의 높이 밖에 있는 상자는 셈하지 않는다 */
 export function lineBlocked(m, a, b) {
+  m.calls.line += 1;
   const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const len = dm.hypot(d[0], d[1], d[2]);
   const dir = [d[0] / len, d[1] / len, d[2] / len];

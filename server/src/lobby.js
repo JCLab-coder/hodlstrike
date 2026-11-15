@@ -6,7 +6,7 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
 
@@ -60,6 +60,11 @@ export function receive(lobby, conn, text) {
   const msg = readMessage(text);
   if (!msg) return "bad";
   if (msg.t === "hello") return hello(lobby, conn, msg);
+  // 열린 방 목록 (기획서 5-7, 규약 판 17): 들어가기 전의 첫 화면이 묻는다
+  if (msg.t === "rooms") {
+    conn.send({ t: "rooms", rooms: openRooms(lobby) });
+    return "ok";
+  }
   const { seat, room } = conn;
   if (!seat) return "ignored";
   if (msg.t === "input") {
@@ -242,13 +247,17 @@ export function stepLobby(lobby) {
   let count = 0;
   for (const room of [...lobby.rooms.values()]) {
     const before = new Set(room.seats.values());
+    const w0 = performance.now();
     count += stepRoom(room);
+    const w1 = performance.now();
+    room.botPart = null;
     // 봇 자리 (기획서 5-4): 사람이 모두 나간 방이면 봇도 빼고, 아니면 다음 틱의 입력을 넣는다
     dropBotsIfAlone(room);
     // 봇과 함께인 자유 방 (기획서 5-7): 라운드가 없어 준비가 열리는 때가 없다. 사람이 들고 날 때마다 (비워 둔 자리가 지워진 때도) 팀마다
     // 사람 + 봇 = 5 로 맞춘다
     if (room.fill && !room.match && unfilled(room)) fillRoom(lobby, room, (w) => seatHuman(lobby, room, w));
     stepBots(room);
+    noteWork(room, w1 - w0, performance.now() - w1);
     // 비워 둔 자리가 시간이 다 되어 지워졌으면 token 도 지운다
     for (const s of before) if (!room.seats.has(s.id)) lobby.byToken.delete(s.token);
     if (room.roundLog?.length) for (const r of room.roundLog.splice(0)) (lobby.roundLog ??= []).push({ room: room.name, ...r });
@@ -261,6 +270,51 @@ export function stepLobby(lobby) {
   }
   lobby.tick += 1;
   return count;
+}
+
+// 방 하나의 틱 일 (서버의 1초 기록, 기획서 5-7 둘째 지시): 이 1초 동안 틱마다의 일(방 진행 + 봇)과 가장 긴 틱의 나눔.
+// main.js 가 1초마다 roomWork 로 읽고 비운다
+function noteWork(room, roomMs, botMs) {
+  const w = (room.work ??= { ticks: [], worst: null });
+  // 1초 기록이 없는 서버(--stats 없이)에서는 아무도 비우지 않으므로 10초 치에서 새로 센다
+  if (w.ticks.length >= 600) (w.ticks.length = 0), (w.worst = null); // 규칙 숫자 아님 (기록 칸 수)
+  const total = roomMs + botMs;
+  w.ticks.push(total);
+  if (!w.worst || total > w.worst.total) w.worst = { total, room: roomMs, bots: botMs, ...(room.botPart ?? {}), ...(room.roomPart ?? {}), tick: room.tick, phase: room.match?.phase ?? null };
+}
+
+// 1초 기록의 방마다 틱 일: { 방 이름: { n, p99, max, worst, people, bots } } 을 돌려주고 비운다
+export function roomWork(lobby) {
+  const out = {};
+  for (const room of lobby.rooms.values()) {
+    const w = room.work;
+    if (!w || !w.ticks.length) continue;
+    const t = w.ticks.slice().sort((a, b) => a - b);
+    const r3 = (v) => Math.round(v * 1000) / 1000;
+    const worst = Object.fromEntries(Object.entries(w.worst).map(([k, v]) => [k, typeof v === "number" ? r3(v) : v]));
+    const bots = [...room.seats.values()].filter((x) => x.bot).length;
+    out[room.name] = { n: t.length, over8: t.filter((v) => v > 8).length, over16: t.filter((v) => v > 1000 / 60).length, p99: r3(t[Math.min(t.length - 1, Math.floor(t.length * 0.99))]), max: r3(t.at(-1)), worst, people: room.seats.size - bots, bots, mode: room.mode };
+    room.work = null;
+  }
+  return out;
+}
+
+// 열린 방 목록 (기획서 5-7): 붙어 있는 사람이 있는 방 (혼자 연습 방은 빼고), 사람이 많은 차례. open: 사람이 더 들어갈 수 있는가
+// (봇과 함께인 방은 사람이 10 이 아니면 봇과 바꿔 들어간다, 5-4)
+export function openRooms(lobby) {
+  const out = [];
+  for (const room of lobby.rooms.values()) {
+    if (room.solo) continue;
+    const seats = [...room.seats.values()];
+    const humans = seats.filter((s) => !s.bot);
+    const people = humans.filter((s) => s.conn).length;
+    if (!people) continue;
+    const bots = seats.length - humans.length;
+    const open = room.fill ? humans.length + (room.waiting?.length ?? 0) < ROOM_MAX : seats.length < ROOM_MAX;
+    out.push({ name: room.name, mode: room.mode, people, bots, round: room.match?.round ?? null, phase: room.match?.phase ?? null, open });
+  }
+  out.sort((a, b) => b.people - a.people || (a.name < b.name ? -1 : 1));
+  return out.slice(0, ROOM_LIST_MAX);
 }
 
 // 하네스의 서버 기록용: 방마다 자리 수

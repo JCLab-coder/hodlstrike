@@ -126,8 +126,11 @@ export function createPeers(scene, models, fx, moves) {
   const clips = moves?.animations ?? [];
   const strides = clips.length ? measureStrides(models.wolf, clips) : {};
   const views = new Map(); // id → { obj, update, st }
+  const headAt = new THREE.Vector3();
+  let downs = [];
   function update(list, tickNow) {
     const seen = new Set();
+    downs = [];
     for (const o of list) {
       seen.add(o.id);
       let v = views.get(o.id);
@@ -136,7 +139,7 @@ export function createPeers(scene, models, fx, moves) {
         v = null;
       }
       if (!v) {
-        const obj = { id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow) : null, upTick: 0, lastHitTick: null, lastHit: null, loco: null };
+        const obj = { stayDown: true, id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow) : null, upTick: 0, lastHitTick: null, lastHit: null, loco: null };
         v = { obj, update: createTargetViews(scene, [obj], models, fx, clips), st: {} };
         views.set(o.id, v);
       }
@@ -147,6 +150,11 @@ export function createPeers(scene, models, fx, moves) {
       if (!wasUp && !o.dead) v.obj.upTick = Math.floor(tickNow);
       v.update(tickNow);
       v.update.views[0].root.position.y = o.z;
+      if (o.dead && v.obj.downTick !== null) {
+        const view = v.update.views[0];
+        const head = view.bones?.Head?.getWorldPosition(headAt).y;
+        downs.push(`${o.id}:${Math.round(tickNow - v.obj.downTick)}:${head == null ? "-" : (head - o.z).toFixed(2)}`);
+      }
     }
     for (const [id, v] of views) {
       if (seen.has(id)) continue;
@@ -161,5 +169,6 @@ export function createPeers(scene, models, fx, moves) {
     v.obj.lastHitTick = tick;
     v.obj.lastHit = { tick, part, point, dir };
   }
-  return { update, views, strides, hit };
+  // 쓰러진 사람마다 '번호:쓰러진 뒤 틱:머리 뼈 높이(발 밑에서 m)' (배포 빌드의 하네스가 읽는 기록, main.js 의 data-downs. 기획서 5-7)
+  return { update, views, strides, hit, downs: () => downs.join(";") };
 }

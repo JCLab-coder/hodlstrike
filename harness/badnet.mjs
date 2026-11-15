@@ -44,6 +44,10 @@ const CONDS = [
   { name: "왕복 100ms 흔들림 30ms 2초마다 0.3초 멈춤", delay: 50, jitter: 30, stall: true },
 ];
 const SHOTS = 20;
+// --only afterdown: 쓰러진 뒤 나간 발 판만 (그 밖의 판과 끊었다 잇기는 건너뛴다)
+const ONLY_COND = args.includes("--only") ? args[args.indexOf("--only") + 1] : null;
+const AFTER_KILLS = 12; // 쓰러진 뒤 나간 발 판의 판 수
+const AFTER_GOLD = 5; // 그런 발 (기획서 5-7 둘째 지시의 됐다)
 const LIES = 20;
 const TOP = Math.max(...Object.values(TARGET.parts).map((q) => q.z[1]));
 
@@ -250,7 +254,7 @@ async function play(cond, rooms) {
 const record = { gold: GOLD, conds: [] };
 try {
   // ---------------------------------------------------- 1) 다섯 판
-  for (const cond of CONDS) {
+  for (const cond of ONLY_COND ? [] : CONDS) {
     log(cond.name);
     const relay = await startRelayWorker({ host: "127.0.0.1", port });
     relay.set({ delay: cond.delay, jitter: cond.jitter });
@@ -294,7 +298,83 @@ try {
     await relay.close();
   }
 
+  // ---------------------------------------------------- 1b) 쓰러진 뒤 나간 발 판 (기획서 5-7 둘째 지시)
+  // 다섯 판의 멈춤 판에서 '쏘기를 쥔 지난 입력을 서버가 들고 간 틱의 발' 이 B 를 쓰러뜨린 발 뒤에 나가 하네스의 처음 셈이 거짓 판정으로
+  // 셌다. 셈을 고친 뒤 두 판 모두 그런 발이 0 이라, 그런 발이 일부러 나오게 맞춘다: B 의 체력이 한 발로 쓰러질 만큼 남으면 (서버가 알린
+  // 앞 발의 피해 이상) A 가 쏘기를 쥐고, 그 발이 서버에 닿을 만큼 (편도 25ms 에 틱 둘) 기다린 뒤 중계를 0.3초 멈춘다. 서버는 그동안
+  // 쏘기를 쥔 입력을 들고 가 B 가 쓰러진 뒤에도 쏜다. 발마다 고친 셈(쓰러진 뒤면 B 몸 없이)과 처음 셈(늘 쏘기 전 B 몸)을 함께 적는다
+  if (!ONLY_COND || ONLY_COND === "afterdown") {
+    log("쓰러진 뒤 나간 발 판");
+    const relay = await startRelayWorker({ host: "127.0.0.1", port });
+    relay.set({ delay: 25, jitter: 0 });
+    const url = `ws://127.0.0.1:${relay.port}/ws`;
+    const r = await room(url, "병");
+    const { A, B } = r;
+    await waitTicks(60);
+    const shots = [];
+    let rounds = 0;
+    for (let k = 0; k < AFTER_KILLS; k++) {
+      await until(() => !B.pred.confirmed.health.dead && !B.pred.game.health.dead && B.pred.confirmed.health.hp >= 100, 10_000, "병 B 다시 태어나기");
+      let last = 0; // 서버가 알린 A → B 의 앞 발 피해
+      // 한 발로 쓰러질 만큼 남을 때까지 한 발씩
+      while (!B.pred.confirmed.health.dead && (last === 0 || B.pred.confirmed.health.hp > last)) {
+        if (A.pred.game.weapon.ammo < 5) {
+          A.once = { reload: true };
+          await until(() => A.pred.game.weapon.ammo > 20, 5000, "병 A 장전");
+        }
+        aimAtBody(A, B);
+        await waitTicks(8);
+        const h0 = A.hits.length;
+        A.once = { fire: true };
+        await until(() => A.hits.slice(h0).some((h) => h[0] === A.welcome.id && h[1] === B.welcome.id), 2000);
+        const h = A.hits.slice(h0).find((x) => x[0] === A.welcome.id && x[1] === B.welcome.id);
+        if (h) last = h[4];
+        await waitTicks(20);
+      }
+      if (B.pred.confirmed.health.dead) continue;
+      aimAtBody(A, B);
+      await waitTicks(8);
+      const people = [{ id: B.welcome.id, boxes: boxesOf(B) }];
+      const hp0 = B.pred.confirmed.health.hp;
+      const h0 = A.hits.length;
+      const k0 = A.confirmedShots.length;
+      const j0 = A.judged.length;
+      A.ctrl.fire = true;
+      await wait(25 + 40);
+      relay.stall(300);
+      await wait(300);
+      A.ctrl.fire = false;
+      await wait(600);
+      rounds += 1;
+      const toB = A.hits.slice(h0).filter((h) => h[0] === A.welcome.id && h[1] === B.welcome.id);
+      let dealt = 0;
+      for (let i = k0; i < A.confirmedShots.length; i++) {
+        const { seq, ev } = A.confirmedShots[i];
+        const j = A.judged[j0 + (i - k0)];
+        const down = dealt >= hp0;
+        const limit = ev.hit?.dist ?? WEAPONS[ev.weapon].range;
+        const fixed = rayPeople(ev.origin, ev.dir, down ? [] : people, limit);
+        const first = rayPeople(ev.origin, ev.dir, people, limit);
+        const server = j ? (j[0] === seq ? (j[1] ? `${j[1]}/${j[2]}` : "0") : `번호 다름 ${j[0]}`) : "없음";
+        shots.push({ seq, down, server, fixed: fixed ? `${fixed.id}/${fixed.part}` : "0", first: first ? `${first.id}/${first.part}` : "0" });
+        if (j && j[1] === B.welcome.id && toB.length) dealt += toB.shift()[4];
+      }
+    }
+    const after = shots.filter((s) => s.down);
+    const held = after.filter((s) => s.seq === null).length;
+    const fixedWrong = shots.filter((s) => s.fixed !== s.server).length;
+    const firstWrong = shots.filter((s) => s.first !== s.server).length;
+    const noJudge = shots.filter((s) => s.server === "없음").length;
+    record.afterDown = { rounds, shots, held, fixedWrong, firstWrong, noJudge };
+    row("쓰러진 뒤 나간 발 판: 그런 발 (B 의 체력이 한 발로 쓰러질 만큼일 때 쏘기를 쥐고 0.3초 멈춤)", `${after.length}발 (입력 번호 없는 발 ${held}, 판 ${rounds}, 쏜 발 ${shots.length})`, `${AFTER_GOLD} 이상`, after.length >= AFTER_GOLD);
+    row("쓰러진 뒤 나간 발 판: 고친 셈의 기하와 다른 판정", `${fixedWrong}번 (판정이 오지 않은 발 ${noJudge}). 처음 셈 (늘 쏘기 전 B 몸) 이었다면 ${firstWrong}번`, "0번 (처음 셈은 참고)", fixedWrong === 0 && noJudge === 0 && after.length > 0);
+    for (const x of [r.A, r.B, r.C]) x.ws.close();
+    all.length = 0;
+    await relay.close();
+  }
+
   // ---------------------------------------------------- 2) 3초 끊었다 잇기
+  if (!ONLY_COND) {
   log(`3초 끊었다 잇기 ${CUTS}번`);
   const relay = await startRelayWorker({ host: "127.0.0.1", port });
   const direct = `ws://127.0.0.1:${port}/ws`;
@@ -352,6 +432,7 @@ try {
   record.cutTicks = { mean, max, ok: tickOk };
   r.conn.close?.();
   await relay.close();
+  }
 } catch (e) {
   row("돌리기", `멈춤: ${e.message}`, "끝까지", false);
   console.error(e);

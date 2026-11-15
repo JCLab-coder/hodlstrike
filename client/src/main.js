@@ -54,6 +54,7 @@ import { showResult } from "./view/result.js";
 import { createSpectate } from "./view/spectate.js";
 import { createPickMenu } from "./view/pickmenu.js";
 import { createHud } from "./view/hud.js";
+import { createGuide } from "./view/guide.js";
 import { eyeHeight } from "../../shared/sim/player.js";
 import { createEffects } from "./view/effects.js";
 import { createViewmodelState, createViewmodels, noteViewmodelEvent, soundCues } from "./view/viewmodel.js";
@@ -228,6 +229,7 @@ const online = createOnline({
   // 서버의 시드, 시작 자리, 틱으로 내 판을 새로 시작한 뒤 (net/online.js): 마우스 시점과 이어 그리기의 앞 자리를 맞추고 걸음 동작을 받는다
   onWelcome(msg) {
     loadMoves();
+    guide?.welcome(msg);
     if (msg.resumed) return;
     if (msg.primary) primaryNow = msg.primary;
     // 무기를 고른 welcome 은 시선을 그대로 둔다 (sim 의 시선은 다음 입력에서 따라온다, 기획서 4-6)
@@ -272,16 +274,19 @@ const online = createOnline({
     bombView.onRound(r);
     showResult(r);
     roundNow = r;
+    guide?.round(r);
     hudView?.round(r);
     pickMenu?.update();
   },
   // 화면 정보 (기획서 4-7, view/hud.js): 서버가 판정한 맞힘을 받은 그 snap 에서 킬 알림과 피해 표시, 그리고 점수판
-  onHits: (hits) => hudView?.hits(hits),
-  onBoard: (msg) => hudView?.board(msg),
+  onHits: (hits) => (guide?.hits(hits), hudView?.hits(hits)),
+  onBoard: (msg) => (guide?.board(msg), hudView?.board(msg)),
   onRoster: () => hudView?.roster(),
 });
 // 라운드 줄, 폭탄 상태, 라운드 끝 글자, 킬 알림, 피해 표시, 점수판 (기획서 4-7)
 const hudView = createHud(online);
+// 처음 온 사람의 길잡이 (기획서 5-7 둘째 지시, view/guide.js): 지점 표시, 설치와 해체 안내와 진행, 준비의 할 일, 공수 바뀜, 내 쓰러뜨림
+const guide = createGuide({ online, plan, camera, me: () => ({ x: player.x, y: player.y, z: player.z, dead: game.health.dead }) });
 // 설정 (기획서 4-8, settings.js): 감도와 시야각은 화면에만, 소리 크기, 피해 표시. 바꾸는 즉시 쓴다
 let baseFov = VIEW.fov;
 createSettingsPanel((v) => {
@@ -930,6 +935,9 @@ function updateOthers(tickNow) {
   peers ??= createPeers(scene, soldierModels, { muzzle: muzzleTextures }, movesGltf);
   lastOthers = online.others(performance.now());
   peers.update(lastOthers, tickNow);
+  // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/humanplay.mjs, newcomer.mjs): 쓰러진 사람의 군인 그림이 누워 있는가 (기획서 5-7)
+  const d = peers.downs();
+  if (document.body.dataset.downs !== d) document.body.dataset.downs = d;
 }
 
 // 죽은 뒤 구경 (기획서 4-5, view/spectate.js): 폭탄전 방에서 내 판이 쓰러져 있고 다시 태어나지 않는 동안, 같은 팀 산 사람의 눈으로.
@@ -1029,6 +1037,7 @@ function placeView(alpha) {
   grenadeViews.update(tickNow, game, blastFx, camera, online.active ? online.nades(tickNow) : []);
   bombView.frame(online.roomNow(performance.now()), performance.now());
   hudView.frame(online.roomNow(performance.now()), performance.now());
+  guide.frame(online.roomNow(performance.now()));
   viewmodels.update(vm, game.weapon, tickNow, control.swayOff ? null : swayAt(sway, alpha));
   effects.update(tickNow, game.weapon, alpha, shotFx, impacts);
   updateHud(tickNow);

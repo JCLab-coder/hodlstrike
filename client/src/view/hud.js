@@ -4,7 +4,7 @@
 //  - 킬 알림과 피해 표시는 그 snap 을 받은 때 바로 붙인다 (이어 그리는 늦춤을 기다리지 않는다)
 //  - 줄이 떠 있는 시간은 화면 꾸밈이라 실제 시계로 잰다 (규칙 시간이 아니다)
 
-import { ruleTicks } from "../../../shared/rules.js";
+import { BOMB, ruleTicks } from "../../../shared/rules.js";
 import { weaponDef } from "../../../shared/weapons.js";
 
 const TEAM_NAME = { wolf: "청랑", tiger: "적호" };
@@ -65,6 +65,8 @@ export function createHud(online) {
     end: $("round-end"),
     endWinner: $("round-end-winner"),
     endReason: $("round-end-reason"),
+    endScore: $("round-end-score"),
+    endRule: $("round-end-rule"),
     feed: $("killfeed"),
     dmg: $("dmg"),
     board: $("board"),
@@ -167,12 +169,18 @@ export function createHud(online) {
       if (b && !b[1]) set(el.bombState, b[0]);
       el.bombState.classList.toggle("planted", r.planted != null);
       // 라운드 끝 글자
+      // 라운드 끝 판 (2026-11-15 5-7 둘째 지시: 위쪽에 작게 5초 떴다가 쓰러짐 글자와 폭발 빛에 가려 누가 이겼는지 몰랐다): 화면 가운데에 크게,
+      // 이긴 팀과 까닭, 점수, 판의 규칙. 떠 있는 동안 쓰러짐 글자는 숨긴다 (style.css 의 body.round-ended)
       const ended = r.phase === "end" && r.result;
       el.end.hidden = !ended;
+      document.body.classList.toggle("round-ended", !!ended);
       if (ended) {
         set(el.endWinner, `${TEAM_NAME[r.result.winner] ?? r.result.winner} 이김`);
         el.endWinner.dataset.team = r.result.winner;
         set(el.endReason, reasonText(r.result.reason, r.attack));
+        set(el.endScore, `${r.round}라운드 끝, 이긴 라운드 ${TEAM_NAME.wolf} ${r.score?.wolf ?? 0} : ${r.score?.tiger ?? 0} ${TEAM_NAME.tiger}`);
+        const swapNext = r.round === BOMB.halfRounds;
+        set(el.endRule, `먼저 ${BOMB.winRounds}라운드를 이기는 팀이 판을 이긴다${swapNext ? ". 다음 라운드부터 공격과 수비가 바뀐다" : ""}`);
       }
       if (!el.board.hidden) drawBoard();
       drawWaiting();

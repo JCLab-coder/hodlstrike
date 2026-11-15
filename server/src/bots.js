@@ -39,7 +39,8 @@ export function addBot(room, { id, team, level = room.botLevel ?? "normal", spec
   const seat = addSeat(room, { id, token: `bot-${id}`, name: botName(taken, id), team, conn, spawn, tick: room.tick });
   const map = botMapOf(room.plan);
   const at = spawn ? spawn.slice(3).split(",").map(Number) : null;
-  const stay = spec?.stay && at ? { at: [at[0], at[1]], lookYaw: (at[2] * Math.PI) / 180 } : null;
+  // crouch: 앉아서 지킨다 (5-7 둘째 지시의 사람 판 '머리만 내놓기', 창턱은 앉은 봇의 눈에서만 머리만이 된다)
+  const stay = spec?.stay && at ? { at: [at[0], at[1]], lookYaw: (at[2] * Math.PI) / 180, crouch: spec.crouch === true } : null;
   seat.bot = { level, senses: createSenses({ map, level }), brain: createBot({ map, level, seed: ((room.seed * 7919 + id * 104729) >>> 0) || 1, stay, site: typeof spec?.site === "string" ? spec.site : null }), seq: 0, spend: Number.isInteger(spec?.spend) ? Math.min(30, Math.max(0, spec.spend)) : 0 };
   room.botLog?.push({ rt: room.tick, kind: "in", id, team, phase: room.match?.phase ?? null });
   return seat;
@@ -97,16 +98,24 @@ export function stepBots(room) {
   if (!bots.length) return 0;
   const t0 = performance.now();
   const world = senseWorld(room);
+  // 이 틱 봇 일의 나눔 (서버의 1초 기록, 기획서 5-7 둘째 지시): 세상 만들기, 감각, 판단과 몸, 길 찾기와 시선 셈을 부른 수
+  const part = { world: performance.now() - t0, sense: 0, think: 0, route: 0, line: 0 };
+  const map = bots[0].bot.senses.map ?? null;
+  const calls0 = map?.calls ? { ...map.calls } : null;
   room.boards ??= createBoards();
   // 봇 한 명 한 틱의 시간 (하네스가 room.botTimes 를 켤 때만 적는다, harness/botcheck.mjs 의 성능 줄. 기획서 5-5)
   const times = room.botTimes;
   for (const seat of bots) {
     const a = times ? performance.now() : 0;
     const b = seat.bot;
+    const s0 = performance.now();
     const base = perceive(b.senses, world, seat.id);
+    const s1 = performance.now();
     const board = boardOf(room.boards, base.round, seat.team);
     b.pc = Object.freeze({ ...base, team: board });
     const out = think(b.brain, b.pc);
+    part.sense += s1 - s0;
+    part.think += performance.now() - s1;
     post(board, out.say, seat.id, world.tick);
     // 장면 봇의 spend (시험 자리 길에서만): 싸움이 열리면 먼저 그만큼 땅에 쏜다 (탄이 적은 봇의 장면, 사람과 같은 입력)
     if (b.spend > 0 && base.round?.phase === "fight") {
@@ -121,6 +130,8 @@ export function stepBots(room) {
   }
   const ms = performance.now() - t0;
   room.botMs = Math.max(room.botMs ?? 0, ms);
+  if (calls0) (part.route = map.calls.route - calls0.route), (part.line = map.calls.line - calls0.line);
+  room.botPart = part;
   return ms;
 }
 

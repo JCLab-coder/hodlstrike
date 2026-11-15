@@ -15,14 +15,21 @@
     <div id="slot-hint" hidden></div>
     <!-- 화면 정보 (기획서 4-7, 기준은 docs/화풍.md 2.7, 그리는 것은 src/view/hud.js) -->
     <div id="roundbar" hidden>
-      <div class="side wolf"><span class="name"><span id="rb-wolf-name">청랑</span> <span id="rb-wolf-side">공격</span></span><b id="rb-wolf">0</b></div>
+      <div class="side wolf"><span class="name"><span id="rb-wolf-name">청랑</span> <span id="rb-wolf-side">공격</span></span><span class="score-line"><b id="rb-wolf">0</b><span class="won">이긴 라운드</span></span></div>
       <div class="mid"><span class="name"><span id="rb-round">1라운드</span> <span id="rb-phase">준비</span></span><b id="rb-time"></b></div>
-      <div class="side tiger"><span class="name"><span id="rb-tiger-name">적호</span> <span id="rb-tiger-side">수비</span></span><b id="rb-tiger">0</b></div>
+      <div class="side tiger"><span class="name"><span id="rb-tiger-name">적호</span> <span id="rb-tiger-side">수비</span></span><span class="score-line"><b id="rb-tiger">0</b><span class="won">이긴 라운드</span></span></div>
     </div>
     <div id="bomb-status" hidden><div id="bomb-state" hidden></div><div id="bomb-note" hidden>폭탄 떨어짐</div></div>
     <div id="waiting" hidden><b>상대 팀을 기다리는 중</b><p>이 방 링크를 보내면 함께 시작합니다</p><code id="waiting-link"></code><p class="small">Esc 를 누르면 링크 복사, 혼자 움직이며 쏘려면 자유 방</p></div>
-    <div id="round-end" hidden><div id="round-end-winner"></div><div id="round-end-reason"></div></div>
+    <div id="round-end" hidden><div id="round-end-winner"></div><div id="round-end-reason"></div><div id="round-end-score"></div><div id="round-end-rule"></div></div>
+    <!-- 처음 온 사람의 길잡이 (기획서 5-7 둘째 지시, src/view/guide.js): 지점 표시, 설치와 해체 안내와 진행, 준비의 할 일, 공수 바뀜 -->
+    <div id="marks"></div>
+    <div id="use-hint" hidden></div>
+    <div id="use-progress" hidden><div id="use-progress-label"></div><div class="bar"><i id="use-progress-bar"></i></div></div>
+    <div id="task" hidden><div id="task-last" hidden></div><div id="task-line"></div><div id="task-rule"></div></div>
+    <div id="swap" hidden><b>공격과 수비가 바뀌었다</b><div id="swap-side"></div></div>
     <div id="killfeed"></div>
+    <div id="mystat"><span class="label">내 쓰러뜨림</span> <b id="kills">0</b></div>
     <div id="dmg"></div>
     <div id="board" hidden>
       <div class="team" data-team="wolf"><h4>청랑 <b class="score"></b></h4><table><thead><tr><th>이름</th><th>쓰러뜨림</th><th>쓰러짐</th><th>핑</th></tr></thead><tbody></tbody></table></div>
@@ -82,6 +89,7 @@
         <button id="solo" class="item">혼자 연습</button>
         <button class="item open-settings">설정</button>
         <p class="hint">아무것도 누르지 않고 화면을 클릭하면 혼자 연습합니다</p>
+        <div id="room-list" hidden><h4>열린 방</h4><ul id="room-list-rows"></ul><p id="room-list-empty" class="hint">열린 방이 없습니다</p></div>
       </div>
       <div id="room" hidden>
         <div>방 <b id="room-name"></b></div>
