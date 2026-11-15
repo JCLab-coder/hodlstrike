@@ -271,8 +271,10 @@ let hitCount = 0;
   // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
   addEventListener("pagehide", () => st.conn?.close());
   // 배포 빌드의 자유 방은 봇과 함께 (기획서 5-7, 사람이 모자란 팀을 서버가 봇으로 채운다). 하네스 빌드(빌드할 때만 VITE_HARNESS=1)와 개발
-  // 서버는 봇 없이 (3단계의 자유 방 검사들이 두 창 사이만 잰다)
-  el.make.addEventListener("click", () => start({ create: true, ...mode, ...(mode.mode || HARNESS_BUILD ? {} : { bots: true }) }));
+  // 서버는 봇 없이 (3단계의 자유 방 검사들이 두 창 사이만 잰다). 하네스의 옛 길: 주소에 ?bots=0 이면 배포 빌드의 자유 방도 봇 없이
+  // (harness/https.mjs 가 서울 배포본의 두 창을 봇 없는 자유 방의 같은 시작 자리에 세운다. 사람이 누르는 길은 그대로)
+  const noBots = q.get("bots") === "0";
+  el.make.addEventListener("click", () => start({ create: true, ...mode, ...(mode.mode || HARNESS_BUILD || noBots ? {} : { bots: true }) }));
   // 첫 화면의 폭탄전 방은 봇과 함께 (기획서 5-4): 사람이 모자란 팀을 서버가 봇으로 채운다. 하네스의 옛 길(#make-room 과 ?mode=bomb)은 봇이 없다
   el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb", bots: true }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
