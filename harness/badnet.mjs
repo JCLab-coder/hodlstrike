@@ -204,6 +204,8 @@ async function play(cond, rooms) {
         aimAtBody(A, B);
         await waitTicks(10);
         const people = [{ id: B.welcome.id, boxes: boxesOf(B) }];
+        const hp0 = B.pred.confirmed.health.hp;
+        const h0 = A.hits.length;
         const before = A.seq;
         const k0 = A.confirmedShots.length;
         const j0 = A.judged.length;
@@ -213,10 +215,18 @@ async function play(cond, rooms) {
         // 넘친 몫을 버리고 누름을 다음 입력에 접으면 화면이 쏜 입력 번호와 서버가 쏜 번호가 다르다 (3-6). 그래서 화면의 번호로
         // 찾지 않고 확인된 판의 공격과 서버의 판정을 차례대로 짝짓는다
         await until(() => A.confirmedShots.length > k0 && A.judged.length > j0, 6000);
+        // 한 번 누름에 서버가 두 발 이상 쏠 수 있다 (멈춤 동안 들고 간 틱이 쏘기를 쥔 채로 간다, seq 없음). 앞 발에 B 가 쓰러졌으면
+        // 뒤 발의 기하는 B 의 몸 없이 셈한다 (5-7 에서 고침: 쓰러뜨린 발 뒤의 들고 간 발을 맞힘으로 기대해 거짓 판정으로 셌다).
+        // 쓰러짐은 서버가 A 에게 알린 B 의 피해(hits)를 차례로 더해 쏘기 전 체력에 닿았는지로 안다
+        const toB = A.hits.slice(h0).filter((h) => h[0] === A.welcome.id && h[1] === B.welcome.id);
+        let dealt = 0;
         for (let i = k0; i < A.confirmedShots.length; i++) {
           const { seq, ev } = A.confirmedShots[i];
           const j = A.judged[j0 + (i - k0)];
-          const expect = rayPeople(ev.origin, ev.dir, people, ev.hit?.dist ?? WEAPONS[ev.weapon].range);
+          const down = dealt >= hp0;
+          if (down) r.afterDown = (r.afterDown ?? 0) + 1;
+          const expect = rayPeople(ev.origin, ev.dir, down ? [] : people, ev.hit?.dist ?? WEAPONS[ev.weapon].range);
+          if (j && j[1] === B.welcome.id && toB.length) dealt += toB.shift()[4];
           shots.push({ seq, expect: expect ? `${expect.id}/${expect.part}` : "0", server: j ? (j[0] === seq ? (j[1] ? `${j[1]}/${j[2]}` : "0") : `번호 다름 ${j[0]}`) : "없음" });
         }
         // 거짓 메시지 하나씩 (판정과 섞어서)
@@ -227,7 +237,7 @@ async function play(cond, rooms) {
         }
         await waitTicks(12);
       }
-      results.push({ tag: r.tag, shots, wrong: shots.filter((s) => s.expect !== s.server).length, noJudge: shots.filter((s) => s.server === "없음").length, lies });
+      results.push({ tag: r.tag, shots, wrong: shots.filter((s) => s.expect !== s.server).length, noJudge: shots.filter((s) => s.server === "없음").length, lies, afterDown: r.afterDown ?? 0 });
     }),
   );
   clearInterval(walk);
@@ -277,7 +287,7 @@ try {
     const noJudge = res.reduce((s, r) => s + r.noJudge, 0);
     record.conds.push({ cond, res, lines: lines.length, gaps, low, mixed, chatsGot, hpWrong, relay: relayStats });
     row(`${cond.name}: 서버가 멈추지 않는다`, `${alive ? "살아 있음" : "꺼짐"}, 1초 기록 ${lines.length}줄 (빠진 곳 ${gaps}, 틱 ${GOLD.tickMin} 이하 ${low})`, `살아 있음, 빠진 곳 0, 1초마다 틱 ${GOLD.tickMin} 넘게`, alive && lines.length > 10 && gaps === 0 && low === 0);
-    row(`${cond.name}: 거짓 판정`, `기하와 다른 판정 ${wrong}번 (판정이 오지 않은 발 ${noJudge}, 쏜 발 ${SHOTS * 2}), 알린 피해와 다르게 준 체력 ${hpWrong}번 (B 가 맞아 준 일 ${hits}번), 거짓 메시지 ${res.reduce((s, r) => s + r.lies, 0)}개`, "0번, 0번 (맞아 준 일이 있어야)", wrong === 0 && noJudge === 0 && hpWrong === 0 && hits > 0);
+    row(`${cond.name}: 거짓 판정`, `기하와 다른 판정 ${wrong}번 (판정이 오지 않은 발 ${noJudge}, 쏜 발 ${SHOTS * 2}, 그 가운데 B 가 쓰러진 뒤 나간 발 ${res.reduce((s, r) => s + r.afterDown, 0)}), 알린 피해와 다르게 준 체력 ${hpWrong}번 (B 가 맞아 준 일 ${hits}번), 거짓 메시지 ${res.reduce((s, r) => s + r.lies, 0)}개`, "0번, 0번 (맞아 준 일이 있어야)", wrong === 0 && noJudge === 0 && hpWrong === 0 && hits > 0);
     row(`${cond.name}: 다른 방 섞임 (방 둘)`, `${mixed}번 (받은 채팅 ${chatsGot}줄)`, "0번 (채팅을 받아야)", mixed === 0 && chatsGot > 0);
     for (const r of rooms) for (const x of [r.A, r.B, r.C]) x.ws.close();
     all.length = 0;

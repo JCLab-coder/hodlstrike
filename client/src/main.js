@@ -44,7 +44,7 @@ import { afterTickInput, createInput, takeTickInput } from "./input.js";
 import { loadSounds, setListener, setMuffle, setSpace, setVolume, sounds, unlock as unlockAudio } from "./audio.js";
 import { createSettingsPanel } from "./settings.js";
 import { createMixer, measureSpace, stepMixer } from "./view/acoustics.js";
-import { aimAngles, createGame, eyePosition, stepGame, wouldShootNow } from "../../shared/sim/game.js";
+import { aimAngles, createGame, eyePosition, setRoundRules, stepGame, wouldShootNow } from "../../shared/sim/game.js";
 import { clearLine, flashWhite } from "../../shared/sim/grenade.js";
 import { floorMaterialAt } from "../../shared/sim/collision.js";
 import { hitDirection } from "../../shared/sim/health.js";
@@ -62,7 +62,7 @@ import { createViewKick, noteViewKick, viewKickOffset } from "./view/viewkick.js
 import { crosshairState, drawCrosshair } from "./view/crosshair.js";
 import { slotHint } from "./view/slothint.js";
 import { createTargetViews } from "./view/targets.js";
-import { createOnline } from "./net/online.js";
+import { createOnline, HARNESS_BUILD } from "./net/online.js";
 import { createPeers, footPoints } from "./view/peers.js";
 import soldierMovesUrl from "../../assets/soldier_moves.glb?url";
 import { addBlastMarks, addBlood, addBloodMist, addImpact, createImpacts, stepImpacts } from "./view/impacts.js";
@@ -197,6 +197,8 @@ viewScene.add(new THREE.HemisphereLight(0xbfd6ff, 0x8a7356, 0.4));
 // ------------------------------------------------------------ 게임 상태
 
 const game = createGame(plan, 1, QUERY.get("spawn")); // ?spawn=defend_1 로 시작 자리를 고른다 (달린 시간 재기)
+// 연습 과녁 (기획서 5-7): 하네스 빌드와 개발 서버(?harness=1 의 길)에서만. 배포 빌드의 혼자 하는 판에는 없다 (사람이 켤 길이 없다)
+if (!HARNESS_BUILD) setRoundRules(game, { noTargets: true });
 const player = game.player;
 const prev = { x: player.x, y: player.y, z: player.z, eye: eyeHeight(player), recoilYaw: 0, recoilPitch: 0 };
 const clock = createClock();
@@ -290,10 +292,17 @@ createSettingsPanel((v) => {
   // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/setlive.mjs): 화면이 쓰는 값
   document.body.dataset.settings = JSON.stringify(v);
 });
-// 혼자 연습 (첫 화면의 줄): 화면 가운데를 누른 것과 같다
+// 혼자 연습 (첫 화면의 줄): 화면 가운데를 누른 것과 같다. 배포 빌드는 서버에 혼자만 들어가는 연습 방을 열어 상대 팀 봇 다섯과 싸운다
+// (기획서 5-7). 하네스 빌드와 개발 서버는 처음처럼 이 페이지 안의 혼자 하는 판 (과녁, 하네스 검사들이 쓴다). 주소에 ?play= 가 있으면
+// 플레이 프로그램의 혼자 하는 판 (배포 빌드에서도, harness/autoplay.mjs)
+const soloOnline = () => !HARNESS_BUILD && !QUERY.get("play");
 document.getElementById("solo").addEventListener("click", (e) => {
   e.stopPropagation();
+  if (soloOnline() && !online.started) online.practice();
   canvas.requestPointerLock()?.catch?.(() => {});
+});
+canvas.addEventListener("click", () => {
+  if (soloOnline() && !online.started) online.practice();
 });
 // 무기 고르기 (기획서 4-6, view/pickmenu.js): 폭탄전 방의 준비 동안 B
 let roundNow = null;
@@ -1002,6 +1011,8 @@ function placeView(alpha) {
 
   // 폭탄전 방의 판에는 연습 과녁이 없다 (기획서 4-5, welcome 의 noTargets): 과녁 그림을 숨긴다
   const noTargets = game.targets.length === 0;
+  // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/humanplay.mjs): 이 판의 연습 과녁 수 (기획서 5-7)
+  if (document.body.dataset.targets !== String(game.targets.length)) document.body.dataset.targets = String(game.targets.length);
   if (noTargets !== targetsHidden && updateTargets.views) {
     for (const v of updateTargets.views) v.root.visible = !noTargets;
     targetsHidden = noTargets;

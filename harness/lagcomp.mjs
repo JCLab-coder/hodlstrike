@@ -70,6 +70,8 @@ const { WEAPONS } = await imp("shared/weapons.js");
 const { TARGET } = await imp("shared/config.js");
 const versus = await imp("shared/sim/versus.js");
 const LAG = has("shared/net/lagcomp.js") ? await imp("shared/net/lagcomp.js") : null;
+// 화면이 아는 쓰러짐 (5-7): 그 사본에 없으면 (5-6 까지) 그린 장의 쓰러짐만 본다 (그때의 화면과 같은 셈)
+const DOWNS = has("shared/net/downs.js") ? await imp("shared/net/downs.js") : null;
 const TOP = Math.max(...Object.values(TARGET.parts).map((q) => q.z[1]));
 const BOXES = buildColliders(PLAN);
 
@@ -146,7 +148,7 @@ const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: 
 const players = [];
 function player(name, url, where) {
   // downs: 방의 쓰러짐 [맞은 id, 방 시각], ups: 다시 태어남 [id, 방 시각] (판정이 온 때 맞을 사람이 이미 쓰러져 있었는지 가른다)
-  const b = { name, welcome: null, error: null, keys: {}, aim: null, fire: false, shots: new Map(), judged: new Map(), judgedRt: new Map(), downs: [], ups: [], heldJudged: 0, closed: false, seq: 0, view: createInterp(), pred: null, ticks: 0, control: null };
+  const b = { name, welcome: null, error: null, keys: {}, aim: null, fire: false, shots: new Map(), judged: new Map(), judgedRt: new Map(), downs: [], ups: [], knownDown: new Set(), down: new Map(), heldJudged: 0, closed: false, seq: 0, view: createInterp(), pred: null, ticks: 0, control: null };
   const ws = new WebSocket(url);
   b.ws = ws;
   ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name, ...where }));
@@ -160,10 +162,14 @@ function player(name, url, where) {
     } else if (msg.t === "error") b.error = msg;
     else if (msg.t === "snap" && b.pred) {
       b.pred.onSnap(msg);
+      DOWNS?.noteDowns(b.down, msg);
       for (const j of msg.judged ?? []) if (j[0] == null) b.heldJudged++;
       else b.judged.set(j[0], j), b.judgedRt.set(j[0], msg.rt);
       for (const h of msg.hits ?? []) if (h[6]) b.downs.push([h[1], h[7]]);
       for (const x of msg.spawns ?? []) b.ups.push([x[0], x[2]]);
+      // 화면이 아는 쓰러짐 (5-7 의 엄한 셈): 받은 방의 맞힘의 쓰러짐과 다시 태어남을 방 시각 차례로. 발을 만들 때 이것을 함께 적는다
+      for (const [kind, id] of [...(msg.hits ?? []).filter((h) => h[6]).map((h) => [h[7], 0, h[1]]), ...(msg.spawns ?? []).map((x) => [x[2], 1, x[0]])].sort((p, q) => p[0] - q[0] || p[1] - q[1]).map((e) => [e[1], e[2]]))
+        kind === 0 ? b.knownDown.add(id) : b.knownDown.delete(id);
       b.view.push(msg, performance.now());
     }
   };
@@ -182,10 +188,11 @@ function player(name, url, where) {
     const vt = s ? s.at ?? s.rt : null;
     for (const ev of events) {
       if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") continue;
-      const people = s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: versus.shownHitboxes(o) })) : [];
+      // 화면과 같은 셈 (client/src/net/online.js): 그 작업 사본에 shared/net/downs.js 가 있으면 받은 쓰러짐을 뺀다 (5-7)
+      const people = DOWNS ? DOWNS.shownPeople(s, b.down) : s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: versus.shownHitboxes(o) })) : [];
       const mine = versus.judgeAttack(ev, people, b.pred.game.boxes);
       const drawn = s ? Object.fromEntries([...s.others.values()].map((o) => [o.id, [o.x, o.y, o.z]])) : {};
-      b.shots.set(seq, { seq, ev, mine, vt, drawn, tag: b.tag ?? null });
+      b.shots.set(seq, { seq, ev, mine, vt, drawn, tag: b.tag ?? null, knew: [...b.knownDown] });
     }
     ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input), ...(vt == null ? {} : { vt }) }));
   };
@@ -385,6 +392,18 @@ try {
   const stDiff = diff(st);
   record.standing = { shots: st.length, diff: stDiff, serverHits: servHits(st) };
   row(`서 있는 B, 왕복 150ms 흔들림 30ms: 먼저 그린 맞음과 서버 판정이 다른 발 (${st.length}발, 3-7 의 0번 줄을 150ms 로, 이미 쓰러진 B 를 쏜 ${record.downShots.standing}발은 따로)`, `${stDiff}발 (서버 맞힘 ${servHits(st)}, 쓰러진 B 를 쏜 발 가운데 다름 ${record.downShots.standingDiff})`, "0발", st.length > 100 && stDiff === 0);
+
+  // 엄한 셈 (기획서 5-7, 재기 전에 정함): 쏜 사람 화면이 그 발을 만든 때 B 의 쓰러짐을 이미 받았고 그 뒤 다시 태어남을 받지 않은 발 가운데
+  // 화면이 B 를 맞혔다고 그린 것. 결과를 본 뒤 뺀 셈('판정이 온 snap 의 방 시각에 서버에서 쓰러져 있던 발') 과 달리 화면이 알았던 것만으로 센다
+  {
+    const knew = (list) => shotsOf(list).filter((x) => x.knew?.includes(x.b));
+    const kMv = knew(moving);
+    const kSt = knew(standing);
+    const drew = (l) => l.filter((x) => (x.mine?.id ?? 0) === x.b).length;
+    record.knewDown = { moving: kMv.length, standing: kSt.length, movingDrew: drew(kMv), standingDrew: drew(kSt), servHit: [...kMv, ...kSt].filter((x) => x.server?.[1] === x.b).length };
+    const n = drew(kMv) + drew(kSt);
+    row(`(5-7) 쏜 사람 화면이 B 의 쓰러짐을 이미 받은 뒤에 쏜 발 가운데 화면이 맞힘을 그린 것 (뛰는 B ${kMv.length}발, 서 있는 B ${kSt.length}발)`, `${n}발 (뛰는 ${drew(kMv)}, 서 있는 ${drew(kSt)}, 그 발 가운데 서버가 B 를 맞힘 ${record.knewDown.servHit})`, "0발", n === 0);
+  }
 
   // 1cm: 서버가 되돌린 B 자리와 A 가 그 발에 그린 B 자리
   const pos = [...mv, ...st].map((x) => {

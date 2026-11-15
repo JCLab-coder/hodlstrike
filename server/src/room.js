@@ -91,10 +91,11 @@ function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tic
 }
 
 // 판 중간에 들어오거나 팀을 바꾼 자리의 라운드 규칙 (기획서 4-4): 준비면 남은 준비 동안 멈춘 채로 살고, 싸움, 끝, 판 끝이면 쓰러진 채(구경)로
-// 다음 준비를 기다린다. 자유 방은 규칙 없음. tick: 그 자리 판의 지금 틱
+// 다음 준비를 기다린다. 자유 방은 과녁 빼기만 (5-7). tick: 그 자리 판의 지금 틱
 function joinRules(room, tick) {
   const m = room.match;
-  if (!m) return {};
+  // 자유 방: 연습 과녁은 하네스가 켠 방만 (기획서 5-7, lobby.js 의 room.targets). 그 밖의 규칙은 없다
+  if (!m) return room.targets ? {} : { noTargets: true };
   if (m.phase === "prep") return { frozenUntil: tick + Math.max(0, m.since + ruleTicks("prepSeconds") - room.tick), noRespawn: true, noTargets: true };
   return { noRespawn: true, spectate: true, noTargets: true };
 }

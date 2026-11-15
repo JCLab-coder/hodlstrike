@@ -214,7 +214,7 @@ function runVirtual(mods, seed) {
   const inbox = [];
   // 전선과 같게: 서버가 보내는 것은 JSON 글자를 거쳐 받는다
   const conn = R.connect(room, (msg) => inbox.push(JSON.parse(JSON.stringify(msg))));
-  R.receive(room, conn, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, spawn: SPAWN }));
+  R.receive(room, conn, JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, targets: true, spawn: SPAWN }));
   const welcome = inbox.find((m) => m.t === "welcome");
   if (!welcome) throw new Error("서버가 welcome 을 보내지 않았다");
   const yaw = mods.sim.createGame(PLAN, welcome.seed, welcome.spawn).player.yaw;
@@ -276,7 +276,7 @@ async function runLive(mods) {
       wake();
     };
     await new Promise((res, rej) => ((ws.onopen = res), (ws.onerror = () => rej(new Error("웹소켓에 붙지 못했다")))));
-    ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, spawn: SPAWN }));
+    ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: "simsync", create: true, targets: true, spawn: SPAWN }));
     const until = (pred, ms, why) =>
       new Promise((res, rej) => {
         const timer = setTimeout(() => rej(new Error(why)), ms);

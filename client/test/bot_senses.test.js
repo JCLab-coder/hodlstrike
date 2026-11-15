@@ -39,7 +39,11 @@ test("알아챈 것: 칸이 정해져 있고 들은 소리에는 낸 사람이 �
   assert.deepEqual(Object.keys(pc).sort(), ["heard", "hurt", "me", "memory", "nades", "round", "seen", "tick"]);
   assert.deepEqual(Object.keys(pc.memory).sort(), ["heard", "seen"]);
   assert.equal(pc.seen.length, 1);
-  assert.deepEqual(Object.keys(pc.seen[0]).sort(), ["at", "dist", "id", "team"]);
+  // aim: 겨눌 높이 (5-7, 사람 눈으로 보이는 부위). 몸통이 트였으니 몸통 (발 위 1.1m)
+  assert.deepEqual(Object.keys(pc.seen[0]).sort(), ["aim", "at", "dist", "id", "team"]);
+  assert.equal(pc.seen[0].aim, 1.1);
+  // 제 눈 자리 (5-7, 몸이 이 자리에서 겨눈다)
+  assert.deepEqual(pc.me.eye, [ax, ay, 1.7]);
   assert.equal(pc.heard.length, 1);
   assert.deepEqual(Object.keys(pc.heard[0]).sort(), ["dir", "dist", "kind", "tick"]);
   assert.ok(Object.isFrozen(pc));

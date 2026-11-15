@@ -4,6 +4,7 @@
 //        짙은 연기(smokeBlocks 와 같은 셈)에 가리지 않은 몸 세 점 가운데 하나. 화면이 blindWhite 이상 하야면 아무것도 보지 못한다
 //  - 귀: 사람 화면이 그 자리에서 낼 소리 크기(shared/hearing.js 의 loudness)가 hearFloor 이상인 소리의 종류, 어림한 방향과 거리
 //  - 기억: 본 사람은 마지막 본 틱 + seenMemory 초까지, 들은 소리는 들은 틱 + heardMemory 초까지 (종류, 방위, 거리 칸마다 가장 새 것)
+//  - 본 상대마다 겨눌 높이 (5-7): 몸통이 가렸으면 보이는 부위의 가운데 (aim)
 // 수치는 docs/봇.md 2-2 의 감각 수치 표와 같아야 한다 (harness/botsense.mjs 가 견준다). 같은 세상이면 늘 같은 알아챈 것 (난수 없음)
 
 import { lineBlocked } from "./map.js";
@@ -15,6 +16,9 @@ export const SENSE = {
   normal: { hfovDeg: 107.5, vfovDeg: 75, seeMeters: 40, blindWhite: 0.5, hearFloor: 0.01, dirStepDeg: 22.5, nearMeters: 8, midMeters: 20, seenMemory: 5, heardMemory: 3 },
 };
 export const BODY_POINTS = [0.5, 1.1, 1.6]; // 몸 세 점 (선 몸 1.8m 의 발 위 높이. 앉으면 몸 높이에 맞춰 낮춘다)
+// 겨눌 높이 (5-7): 몸통(1.1)이 보이면 몸통. 가렸으면 이 높이들 가운데 보이는 것이 가장 길게 이어진 토막의 가운데 (사람은 상대의 어느 부위가
+// 담 위로 나왔는지 본다. 판정 상자의 다리 0 ~ 0.85, 몸통 0.85 ~ 1.5, 머리 1.5 ~ 1.78 을 고르게)
+export const AIM_POINTS = [0.2, 0.35, 0.5, 0.65, 0.8, 0.95, 1.1, 1.25, 1.4, 1.55, 1.65, 1.74];
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -47,6 +51,24 @@ function smoked(smokes, a, b) {
   return false;
 }
 
+// 본 상대의 겨눌 높이 (발 높이 기준이 아닌 세상의 z). 보이는 것은 눈과 같은 셈 (탄 판정 선과 짙은 연기)
+function aimHeight(s, world, eye, q) {
+  const clear = (k) => {
+    const pt = [q.x, q.y, q.z + (k * q.h) / 1.8];
+    return !lineBlocked(s.map, eye, pt) && !(world.smokes.length && smoked(world.smokes, eye, pt));
+  };
+  if (clear(1.1)) return q.z + (1.1 * q.h) / 1.8;
+  let best = null;
+  let run = null;
+  for (const k of AIM_POINTS) {
+    if (clear(k)) {
+      run = run ? { a: run.a, b: k, n: run.n + 1 } : { a: k, b: k, n: 1 };
+      if (!best || run.n > best.n) best = { ...run };
+    } else run = null;
+  }
+  return best ? q.z + (((best.a + best.b) / 2) * q.h) / 1.8 : q.z + (1.1 * q.h) / 1.8;
+}
+
 // 한 틱의 알아챈 것. world: senseWorld(room), selfId: 이 봇의 자리 번호
 export function perceive(s, world, selfId) {
   const me = world.people.find((q) => q.id === selfId);
@@ -77,7 +99,7 @@ export function perceive(s, world, selfId) {
         if (z <= 0 || Math.abs(v0 * r[0] + v1 * r[1]) > z * s.tanH || Math.abs(v0 * u[0] + v1 * u[1] + v2 * u[2]) > z * s.tanV) continue;
         const pt = [q.x, q.y, pz];
         if (lineBlocked(s.map, eye, pt) || (world.smokes.length && smoked(world.smokes, eye, pt))) continue;
-        seen.push({ id: q.id, team: q.team, at: [q.x, q.y, q.z], dist: dm.hypot(q.x - me.x, q.y - me.y) });
+        seen.push({ id: q.id, team: q.team, at: [q.x, q.y, q.z], dist: dm.hypot(q.x - me.x, q.y - me.y), aim: aimHeight(s, world, eye, q) });
         break;
       }
     }
@@ -136,7 +158,8 @@ export function perceive(s, world, selfId) {
   }
   return Object.freeze({
     tick: t,
-    me: { id: me.id, team: me.team, x: me.x, y: me.y, z: me.z, vx: me.vx ?? 0, vy: me.vy ?? 0, yaw: me.yaw, pitch: me.pitch, hp: me.hp, dead: me.dead, white: me.white, weapon: me.weapon ? { ...me.weapon } : null },
+    // eye: 제 눈 자리 (앉으면 낮다, 5-7. 몸이 이 자리에서 겨눈다)
+    me: { id: me.id, team: me.team, x: me.x, y: me.y, z: me.z, eye: me.eye.slice(), vx: me.vx ?? 0, vy: me.vy ?? 0, yaw: me.yaw, pitch: me.pitch, hp: me.hp, dead: me.dead, white: me.white, weapon: me.weapon ? { ...me.weapon } : null },
     // 그 봇 팀의 사람 화면이 받는 round 소식 (5-3). 자유 방이면 null
     round: world.rounds?.[me.team] ? structuredClone(world.rounds[me.team]) : null,
     seen,

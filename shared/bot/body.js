@@ -1,18 +1,21 @@
 // 봇의 몸 (기획서 5-3, docs/봇.md 2-3). 판단(mind.js)이 정한 할 일의 뜻(어디로, 어디를 볼까, E 를 누를까)과 알아챈 것(percept)으로
 // 사람과 같은 input 을 낸다: 이동 키, 시선(yaw, pitch), 왼쪽 버튼, E, R, 숫자키. 보이는 상대가 있으면 할 일과 따로 겨누고 쏜다.
 //  - 반응: 상대를 처음 본 틱부터 reactSeconds 동안 시선을 그대로 둔다
-//  - 겨누기: 몸통(발 위 1.1m)에 교전마다 고른 어긋남(정규 분포, aimSigmaDeg)을 더한 점으로, 남은 각의 turnShare 씩 한 틱 turnDeg 까지
+//  - 겨누기: 감각이 건넨 겨눌 높이(몸통, 몸통이 가렸으면 보이는 부위의 가운데, 5-7)에 교전마다 고른 어긋남(정규 분포, aimSigmaDeg)을 더한
+//    점으로, 제 눈(앉으면 낮다)에서 남은 각의 turnShare 씩 한 틱 turnDeg 까지
+//  - 앉은 채 상대를 아는데 보이지 않으면 (맞음, 상대의 발소리나 총소리, 막 사라진 상대) 일어서서 본다 (5-7)
 //  - 쏘기 버릇: 겨눈 점에서 fireWithinDeg 안이면 burstShots 발을 쏘고 burstRest 틱 쉰다. 다음 묶음은 어긋남을 다시 고른다
 // 수치는 docs/봇.md 2-3 의 몸 수치 표와 같아야 한다 (harness/botmind.mjs 가 견준다). 같은 씨앗, 같은 알아챈 것이면 같은 input
 
-import { clearanceAt, findRoute, walkable } from "./map.js";
+import { clearanceAt, findRoute, lineBlocked, walkable } from "./map.js";
 import * as dm from "../sim/dmath.js";
 
 export const BODY = {
   easy: { reactSeconds: 0.42, turnDeg: 9, turnShare: 0.35, aimSigmaDeg: 1.45, fireWithinDeg: 1.5, burstShots: 3, burstRest: 12 },
   normal: { reactSeconds: 0.28, turnDeg: 10, turnShare: 0.4, aimSigmaDeg: 1.15, fireWithinDeg: 1.5, burstShots: 3, burstRest: 14 },
 };
-const MOVE = { dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
+const STAND = { ticks: 120, keep: 60, memory: 120, crouchEye: 1.05, hurtDists: [5, 10, 20] }; // crouchEye: 앉은 눈 (PLAYER.crouchEyeHeight), hurtDists: 거리를 모르는 쪽(맞은 쪽, 먼 소리)을 볼 거리 // 앉은 봇이 일어서 있는 틱, 싸우는 동안 이어 서 있는 틱, 막 사라진 상대로 칠 틱 (5-7)
+const MOVE = { crouchPush: 15, dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -38,7 +41,10 @@ export function createBody({ map, level = "normal", seed = 1 }) {
   return { map, p: BODY[level], rng: mulberry32(seed), yaw: null, pitch: 0, route: null, ri: 0, goal: null, anchor: null, parked: null, sidestep: 0, side: 1, eng: null, burst: { left: 0, rest: 0 }, lastAmmo: null, lastEnemy: -1e9 };
 }
 
-const offset = (b) => [gauss(b.rng) * b.p.aimSigmaDeg * DEG, gauss(b.rng) * b.p.aimSigmaDeg * 0.6 * DEG];
+// 고쳐 맞히기 (5-7): 같은 상대에게 이어 쏘는 묶음마다 어긋남을 AIM_FIX.share 배씩 (AIM_FIX.min 배까지) 줄인다. 사람은 제 탄이 어디로 가는지
+// (탄 자국, 맞힘 표시) 보고 고쳐 겨눈다. 첫 묶음은 그대로라 5-3 의 반응과 첫 세 발 겨누기는 같다
+const AIM_FIX = { share: 0.7, min: 0.4 };
+const offset = (b, k = 1) => [gauss(b.rng) * b.p.aimSigmaDeg * k * DEG, gauss(b.rng) * b.p.aimSigmaDeg * 0.6 * k * DEG];
 
 // 길 따라 걷기: 이동 키 (시선 yaw 에 대해). 돌려주는 것: { keys, moveYaw, arrived }
 function walkTo(b, pc, goal, arrive) {
@@ -157,7 +163,7 @@ function alertOf(b, pc, walking) {
   const fresh = pc.heard.filter((h) => (h.kind === "step" || h.kind === "shot") && !mates.some((d) => Math.abs(wrap(d - h.dir)) < ALERT.mateDeg * DEG));
   if (!fresh.length) return null;
   const h = fresh.find((x) => x.dist === "near") ?? fresh.find((x) => x.dist === "mid") ?? fresh[0];
-  b.alert = { dir: h.dir, until: pc.tick + ALERT.heardTicks };
+  b.alert = { dir: h.dir, dist: h.dist, until: pc.tick + ALERT.heardTicks };
   return h.dir;
 }
 
@@ -196,10 +202,12 @@ export function act(b, pc, intent) {
   // 해체하러 온 수비가 폭탄 곁이면 (push 와 use) 상대가 보여도 싸우지 않고 폭탄을 보며 E (해체는 폭탄 쪽을 보아야 시작된다. 상대를 겨누느라
   // 폭탄 1.1m 안에서 해체를 시작하지 못하고 쓰러졌다, 2026-11-12 5-4)
   const fighting = !!b.eng && !intent.keepUse && !(intent.use && intent.push);
-  const eye = [me.x, me.y, me.z + MOVE.eye];
+  // 제 눈 (5-7: 처음에는 늘 발 위 1.7m 로 셈해, 앉은 봇(눈 1.05m)이 10m 앞을 0.5m 낮게 겨눴다)
+  const eye = me.eye ?? [me.x, me.y, me.z + MOVE.eye];
   let fire = false;
   if (fighting) {
-    const tp = [target.at[0], target.at[1], target.at[2] + MOVE.chest];
+    // 겨눌 높이: 감각이 건넨 보이는 부위 (5-7: 처음에는 늘 몸통이라 담 위로 머리만 나온 사람을 두고 담을 겨눴다)
+    const tp = [target.at[0], target.at[1], target.aim ?? target.at[2] + MOVE.chest];
     const wantYaw = bearing(eye, tp) + b.eng.off[0];
     const wantPitch = dm.atan2(tp[2] - eye[2], dm.hypot(tp[0] - eye[0], tp[1] - eye[1])) + b.eng.off[1];
     const reacted = pc.tick - b.eng.start >= Math.round(P.reactSeconds * 60);
@@ -212,7 +220,7 @@ export function act(b, pc, intent) {
       const ammoDrop = b.lastAmmo !== null && w.ammo !== null && w.ammo < b.lastAmmo ? b.lastAmmo - w.ammo : 0;
       if (b.burst.left > 0) {
         b.burst.left = Math.max(0, b.burst.left - ammoDrop);
-        if (b.burst.left === 0) (b.burst.rest = P.burstRest), (b.eng.off = offset(b));
+        if (b.burst.left === 0) (b.burst.rest = P.burstRest), (b.eng.k = Math.max(AIM_FIX.min, (b.eng.k ?? 1) * AIM_FIX.share)), (b.eng.off = offset(b, b.eng.k));
       }
       if (b.burst.rest > 0) b.burst.rest--;
       else if (b.burst.left === 0 && dm.hypot(ey, ep) < P.fireWithinDeg * DEG && w.ammo > 0 && w.ready && !w.reloading && w.kind === "gun") b.burst.left = P.burstShots;
@@ -254,9 +262,30 @@ export function act(b, pc, intent) {
   }
   if (!backing) keysFor(keys, moveYaw, b.yaw);
   Object.assign(out, keys);
+  // 앉아서 지키던 봇 (5-7): 맞았거나, 돌아볼 소리를 들었거나 (alertOf, 보이는 같은 팀 쪽 소리는 뺀다), 막 보던 상대가 사라졌는데 보이는 상대가
+  // 없으면 STAND.ticks 동안 일어서서 본다. 일어서서 상대가 보이면 싸우는 동안 서 있는다 (앉으면 다시 가려 보이지 않는다)
+  // 일어서는 것은 그쪽이 앉은 눈에서는 가리고 선 눈에서는 보일 때만 (앉아서 이미 보이는 쪽이면 앉은 채 지킨다. 처음에는 까닭이 있으면 늘 일어서,
+  // 설치 뒤 폭탄이 보이는 엄폐 자리에 앉은 공격이 수비의 발소리에 일어서서 맞혀 해체 셋째 셈이 86.5% 로 떨어졌다, 2026-11-14 봇 검증)
+  if (intent.crouch) {
+    const lost = pc.memory.seen.filter((x) => x.team !== me.team && pc.tick - x.tick <= STAND.memory).map((x) => [[x.at[0], x.at[1]]]);
+    const toward = (dir, ds) => ds.map((d) => [me.x - dm.sin(dir) * d, me.y + dm.cos(dir) * d]);
+    const cues = [...lost];
+    if (pc.hurt && pc.hurt.age < ALERT.hurtTicks) cues.push(toward(pc.hurt.dir, STAND.hurtDists));
+    if (b.alert && pc.tick <= b.alert.until) cues.push(toward(b.alert.dir, b.alert.dist === "near" ? [3, 6] : b.alert.dist === "mid" ? [8, 14, 20] : STAND.hurtDists));
+    const sit = [me.x, me.y, me.z + STAND.crouchEye];
+    const up = [me.x, me.y, me.z + MOVE.eye];
+    const hidden = (pts) => pts.some((p) => lineBlocked(b.map, sit, [p[0], p[1], me.z + MOVE.chest]) && !lineBlocked(b.map, up, [p[0], p[1], me.z + MOVE.chest]));
+    if (!target && cues.some(hidden)) b.standUntil = pc.tick + STAND.ticks;
+    else if (target && b.standUntil >= pc.tick) b.standUntil = Math.max(b.standUntil, pc.tick + STAND.keep);
+    if (b.standUntil >= pc.tick) out.crouch = false;
+  }
   // 싸우며 걸을 때 (push) 는 Shift 로 걷는다: 뛰면 탄이 2.5° 퍼지고 걸으면 0.6° (shared/weapons.js 의 자세 퍼짐, 5-5)
   // 마지막 dashMeters 는 뛰어 들어간다 (폭탄 곁에 서서 E 를 눌러야 해체가 시작된다. 걸어 들어가다 문간에서 쓰러졌다)
   if (fighting && intent.push && moveYaw !== null && !(intent.dashTo && dm.hypot(intent.dashTo[0] - me.x, intent.dashTo[1] - me.y) < MOVE.dashMeters)) out.walk = true;
+  // 폭탄 15m 안에서 싸우며 다가갈 때는 앉아서 걷는다 (5-7: 작은 과녁. 겨눌 높이와 앉은 눈을 고치자 지키는 공격이 다가오는 수비를 더 잘 맞혀
+  // 해체 셋째 셈이 86.5% 로 떨어졌다. 800라운드 판에서 앉아 걷기 89.5%, 고쳐 맞히기를 더해 91.2%. 마지막 dashMeters 는 그대로 뛴다)
+  const toBomb = intent.dashTo ? dm.hypot(intent.dashTo[0] - me.x, intent.dashTo[1] - me.y) : Infinity;
+  if (fighting && intent.push && toBomb < MOVE.crouchPush && toBomb >= MOVE.dashMeters) out.crouch = true;
   // E: 서서 (빠르기가 거의 0 일 때) 누르고 있는다. 누르던 설치나 해체가 끊기면 (맞음 등) 규칙대로 E 를 떼었다 다시 누른다 (4-2: 끊긴 뒤에는
   // 떼었다 눌러야 처음부터 센다. 계속 누르고 있어 다시 시작하지 못했다, 2026-11-12 5-5 장면 '해체 중 맞으면 다시')
   const bomb = pc.round?.bomb;

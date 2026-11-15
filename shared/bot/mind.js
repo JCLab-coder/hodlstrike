@@ -4,8 +4,9 @@
 // 같은 팀의 자리는 본 것만 안다. 팀 작전 (5-4): 같은 팀 봇끼리는 팀 알림판(알아챈 것의 team, shared/bot/team.js)으로 사람이 팀 채팅으로
 // 알릴 만큼만 나눈다: 공격은 처음 말한 봇이 고른 지점으로 함께 가고, 수비는 말한 차례로 두 지점에 나뉜다.
 // 알림판이 없으면 (5-3 의 하네스 판) 저마다 고른다. 같은 씨앗, 같은 알아챈 것이면 같은 판단.
+// 자유 방 (라운드가 없다, 5-7): 찾아다니기 (hunt).
 
-import { lineBlocked, openAround, spotsNear } from "./map.js";
+import { findRoute, lineBlocked, openAround, randomSpot, spotsNear } from "./map.js";
 import { BOMB } from "../rules.js";
 import * as dm from "../sim/dmath.js";
 
@@ -36,6 +37,12 @@ export const MIND = {
   standEye: 1.7, // 선 눈 (PLAYER.eyeHeight)
   stopLook: 10, // 해체를 막으러 갈 자리를 폭탄 이 안에서 찾는다 (m)
   stopNear: 8, // 폭탄 이 안의 공격만 해체를 막으러 간다 (m. 12m 이면 800라운드 판의 공격 승 60.75%, 8m 는 49.6%)
+  // 자유 방의 찾아다니기 (5-7): 본 자리, 들은 자리가 없으면 맵의 걷는 칸 가운데 roamMin ~ roamMax 길 안의 곳으로 걸어간다. 다 오거나 roamTicks 가
+  // 지나면 다른 곳 (서 있기만 하지 않는다. 저자가 본 '아무것도 안 하고 서 있는 더미', 기획서 5-7)
+  roamMin: 15,
+  roamMax: 60,
+  roamTicks: 1800,
+  mateDeg: 25, // 보이는 같은 팀 쪽 이 안의 발소리는 그 사람 것으로 본다 (body.js 의 ALERT.mateDeg 와 같다)
 };
 
 const bearing = (a, b) => dm.atan2(-(b[0] - a[0]), b[1] - a[1]);
@@ -51,7 +58,7 @@ function mulberry32(seed) {
   };
 }
 
-// stay: { at, lookYaw } 이면 할 일 없이 그 자리에서 그쪽을 본다 (장면 판). 싸움은 몸이 그대로 한다
+// stay: { at, lookYaw, crouch } 이면 할 일 없이 그 자리에서 그쪽을 본다 (장면 판. crouch 면 앉아서, 5-7). 싸움은 몸이 그대로 한다
 // site: 그 지점으로 정한다 (장면 판, 5-5 의 '다른 지점으로 돌기'. 없으면 알림판과 씨앗으로 고른다)
 export function createMind({ map, seed = 1, stay = null, site = null }) {
   return { map, rng: mulberry32(seed), stay, forceSite: site, task: null, score: -Infinity, roundKey: null, site: null, spot: null, look: null, say: [], order: 0, nadeMem: new Map(), dodge: null };
@@ -304,6 +311,45 @@ function dodgeOf(m, pc) {
   return m.dodge ? { task: "dodge", goal: m.dodge.goal, arrive: 0.3, push: true } : null;
 }
 
+// 자유 방 (라운드 없음, 5-7): 피하기, 물러남 (체력이 낮은데 상대가 보이거나 막 보였다), 쫓기 (본 자리, 들은 총소리와 발소리), 없으면 찾아다니기.
+// 쓰러지면 3초 뒤 다시 태어난다 (3단계 그대로). 같은 씨앗, 같은 알아챈 것이면 같은 판단
+function hunt(m, pc) {
+  const me = pc.me;
+  const here = [me.x, me.y];
+  const d = dodgeOf(m, pc);
+  if (d) return (m.task = "dodge"), d;
+  const enemies = pc.seen.filter((x) => x.team !== me.team);
+  const lastSeen = pc.memory.seen.filter((x) => x.team !== me.team).reduce((a, c) => (!a || c.tick > a.tick ? c : a), null);
+  const threat = enemies[0] ?? lastSeen;
+  if (me.hp < MIND.retreatHp && threat) {
+    const c = m.map.covers.filter((x) => dist(x.at, here) < 15 && dist(x.at, threat.at) > dist(here, threat.at)).sort((a, b) => dist(a.at, here) - dist(b.at, here))[0];
+    if (c) return (m.task = "retreat"), { task: "retreat", goal: c.at, arrive: 0.5, crouch: true };
+  }
+  const seenAt = lastSeen ? walkSpot(m, lastSeen.at) : null;
+  if (seenAt) return (m.task = "chase"), (m.roam = null), { task: "chase", goal: seenAt, arrive: 1.0 };
+  // 들은 것: 총소리, 그리고 보이는 (또는 기억하는) 같은 팀 쪽 25도 밖의 발소리 (같은 팀의 발소리를 쫓아 한데 몰리지 않게. 몸의 돌아보기와 같은 셈)
+  const mates = [...pc.seen, ...pc.memory.seen].filter((x) => x.team === me.team).map((x) => bearing(here, x.at));
+  const heard = [...pc.heard, ...pc.memory.heard]
+    .filter((h) => h.kind === "shot" || (h.kind === "step" && !mates.some((a) => Math.abs(dm.atan2(dm.sin(a - h.dir), dm.cos(a - h.dir))) < MIND.mateDeg * (Math.PI / 180))))
+    .reduce((a, c) => (!a || c.tick > a.tick ? c : a), null);
+  if (heard) {
+    const dd = heard.dist === "near" ? 5 : heard.dist === "mid" ? 14 : 26;
+    const g = walkSpot(m, [here[0] - dm.sin(heard.dir) * dd, here[1] + dm.cos(heard.dir) * dd]);
+    if (g) return (m.task = "chase"), (m.roam = null), { task: "chase", goal: g, arrive: 2.0 };
+  }
+  if (!m.roam || dist(here, m.roam.at) < 2 || pc.tick - m.roam.since > MIND.roamTicks) {
+    let at = null;
+    for (let k = 0; k < 12 && !at; k++) {
+      const p = randomSpot(m.map, m.rng);
+      if (!p) continue;
+      const far = dist(p, here);
+      if (far >= MIND.roamMin && far <= MIND.roamMax && findRoute(m.map, here, p)) at = p;
+    }
+    m.roam = { at: at ?? randomSpot(m.map, m.rng) ?? here, since: pc.tick };
+  }
+  return (m.task = "roam"), { task: "roam", goal: m.roam.at, arrive: 1.5 };
+}
+
 // 한 틱: intent { task, goal, arrive, look, lookPitch, use, keepUse, crouch }
 export function decide(m, pc) {
   if (pc.me && !pc.me.dead && pc.round?.phase === "fight") {
@@ -311,8 +357,11 @@ export function decide(m, pc) {
     if (d) return (m.task = "dodge"), d;
     if (m.task === "dodge") m.task = null;
   }
-  if (m.stay) return { task: "stay", goal: null, look: m.stay.lookYaw };
+  if (m.stay) return { task: "stay", goal: null, look: m.stay.lookYaw, crouch: !!m.stay.crouch };
   const r = pc.round;
+  if (pc.me && pc.me.dead) m.roam = null;
+  // 자유 방 (라운드 없음): 찾아다니며 싸운다 (5-7. 처음에는 'none' 이라 보이는 상대만 쏘고 서 있었다)
+  if (pc.me && !pc.me.dead && !r) return hunt(m, pc);
   if (!pc.me || pc.me.dead || !r) return { task: "none", goal: null };
   const key = `${r.round}:${r.attack}:${r.since}`;
   if (r.phase === "prep" && m.roundKey !== key) (m.roundKey = key), newRound(m, pc, r);

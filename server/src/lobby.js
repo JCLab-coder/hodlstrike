@@ -73,7 +73,7 @@ export function receive(lobby, conn, text) {
     // 봇과 함께인 방 (기획서 5-4): 그 팀이 봇 때문에 찼으면, 싸움 중이 아닐 때 그 팀 봇 하나와 자리를 바꾼다 (옛 팀에는 봇이 들어온다)
     if (room.fill) {
       const bot = [...room.seats.values()].filter((s) => s.bot && s.team === msg.team).at(-1);
-      if (pickHumanTeam(room, msg.team) !== msg.team || (bot && room.match.phase === "fight")) {
+      if (pickHumanTeam(room, msg.team) !== msg.team || (bot && room.match?.phase === "fight")) {
         conn.send({ t: "error", code: "teamfull", reason: "그 팀이 꽉 찼다" });
         return "ignored";
       }
@@ -138,18 +138,23 @@ function hello(lobby, conn, msg) {
     // 판: 폭탄전(bomb) 을 고르지 않으면 자유롭게 노는 방 (기획서 4-1)
     const mode = MODES.includes(msg.mode) ? msg.mode : MODES[0];
     room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
-    // 봇과 함께 (기획서 5-4): 첫 화면의 '폭탄전 방 만들기' 가 bots 를 싣는다. 하네스의 옛 길(?mode=bomb)과 자유 방은 봇이 없다
-    if (mode === "bomb" && msg.bots === true) {
+    // 봇과 함께 (기획서 5-4): 첫 화면의 '폭탄전 방 만들기' 가 bots 를 싣는다. 하네스의 옛 길(?mode=bomb)은 봇이 없다
+    // 자유 방과 혼자 연습 (기획서 5-7): 배포 빌드의 '자유 방 만들기' 와 '혼자 연습' 도 bots 를 싣는다 (하네스 빌드와 가짜 플레이어는 싣지 않아
+    // 3단계의 자유 방 검사들이 그대로다). 혼자 연습(solo)은 다른 사람이 방 이름으로 들어오지 못한다
+    if (msg.bots === true) {
       room.fill = true;
       room.waiting = [];
-      room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
+      if (mode === "bomb") room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
+      if (mode === "free" && msg.solo === true) room.solo = true;
       // 장면 봇 (기획서 5-5, harness/botlive.mjs): 하네스의 시험 자리 길이 켜졌을 때만, 채우는 대신 적힌 봇만 그 자리에 앉힌다
-      if (testSeats() && Array.isArray(msg.botSpec)) room.botSpec = msg.botSpec.slice(0, 9).filter((b) => b && TEAMS.includes(b.team));
+      if (mode === "bomb" && testSeats() && Array.isArray(msg.botSpec)) room.botSpec = msg.botSpec.slice(0, 9).filter((b) => b && TEAMS.includes(b.team));
     }
+    // 연습 과녁 (기획서 5-7): 하네스의 시험 자리 길이 켜졌을 때 hello 에 targets 를 실은 자유 방에서만. 배포 서버의 방은 모두 과녁 0
+    if (mode === "free" && testSeats() && msg.targets === true) room.targets = true;
     lobby.rooms.set(room.name, room);
   } else {
     room = typeof msg.room === "string" && ROOM_NAME.test(msg.room) ? lobby.rooms.get(msg.room) : null;
-    if (!room) return refuse(conn, "noroom", "그런 방이 없다");
+    if (!room || room.solo) return refuse(conn, "noroom", "그런 방이 없다");
   }
   const tick = Number.isInteger(msg.tick) && msg.tick >= 0 && msg.tick < 1e9 ? msg.tick : 0;
   // 시작 자리는 서버가 정한다. 들어갈 때 보낸 spawn 은 하네스가 서버를 띄울 때만 끼워 넣는 길(harness/testseat.mjs)에서만 받는다
@@ -161,7 +166,7 @@ function hello(lobby, conn, msg) {
     if (!team || (room.waiting.length && room.waiting.length + [...room.seats.values()].filter((s) => !s.bot).length >= ROOM_MAX)) return refuse(conn, "full", "방이 꽉 찼다");
     const w = { conn, name, team, spawn, tick };
     const teamFull = [...room.seats.values()].filter((s) => s.team === team).length >= TEAM_MAX || room.seats.size >= ROOM_MAX;
-    if (teamFull && room.match.phase === "fight") {
+    if (teamFull && room.match?.phase === "fight") {
       room.waiting.push(w);
       conn.waitRoom = room;
       conn.send({ t: "wait", room: room.name, team });
@@ -223,6 +228,15 @@ function newRoomName(lobby) {
   }
 }
 
+// 봇과 함께인 자유 방이 맞춰야 하는가: 사람이 없는데 봇이 있거나, 사람이 있는데 팀마다 사람 + 봇이 TEAM_MAX 가 아니다
+function unfilled(room) {
+  let people = 0;
+  const n = {};
+  for (const s of room.seats.values()) (n[s.team] = (n[s.team] ?? 0) + 1), s.bot || people++;
+  if (people === 0) return room.seats.size > 0;
+  return TEAMS.some((t) => (n[t] ?? 0) !== TEAM_MAX);
+}
+
 // 게임 시계 한 틱: 방마다 한 틱. 사람이 없어진 지 EMPTY_TICKS 가 지난 방은 지운다. 이 틱에 일어난 일의 수를 돌려준다
 export function stepLobby(lobby) {
   let count = 0;
@@ -231,6 +245,9 @@ export function stepLobby(lobby) {
     count += stepRoom(room);
     // 봇 자리 (기획서 5-4): 사람이 모두 나간 방이면 봇도 빼고, 아니면 다음 틱의 입력을 넣는다
     dropBotsIfAlone(room);
+    // 봇과 함께인 자유 방 (기획서 5-7): 라운드가 없어 준비가 열리는 때가 없다. 사람이 들고 날 때마다 (비워 둔 자리가 지워진 때도) 팀마다
+    // 사람 + 봇 = 5 로 맞춘다
+    if (room.fill && !room.match && unfilled(room)) fillRoom(lobby, room, (w) => seatHuman(lobby, room, w));
     stepBots(room);
     // 비워 둔 자리가 시간이 다 되어 지워졌으면 token 도 지운다
     for (const s of before) if (!room.seats.has(s.id)) lobby.byToken.delete(s.token);

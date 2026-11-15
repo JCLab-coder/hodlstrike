@@ -14,7 +14,8 @@ import { createInterp } from "../../../shared/net/interp.js";
 import { assignGame, createPredictor } from "../../../shared/net/predict.js";
 import { createGame, setRoundRules } from "../../../shared/sim/game.js";
 import { eyeHeight } from "../../../shared/sim/player.js";
-import { judgeAttack, nearBodies, shownHitboxes } from "../../../shared/sim/versus.js";
+import { judgeAttack, nearBodies } from "../../../shared/sim/versus.js";
+import { noteDowns, shownPeople } from "../../../shared/net/downs.js";
 import { createChat } from "./chat.js";
 
 const TEAM_NAME = { wolf: "청랑", tiger: "적호" };
@@ -29,11 +30,15 @@ const NICK_KEY = "hodlstrike.nick";
 // onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
 // onHits(맞힘 목록): snap 을 받은 때 방의 맞힘 모두 (화면 정보의 킬 알림과 피해 표시, 4-7), onBoard(소식): 점수판 (4-7)
 // onRoster(사람 목록): 방 사람 목록이 바뀌었다 (기다림 판, 4-8)
+// 하네스 빌드: 개발 서버(?harness=1 의 길) 이거나 빌드할 때만 VITE_HARNESS=1 (harness/playlive.mjs 의 build). 배포 빌드(server/deploy/deploy.mjs)는
+// 둘 다 아니어서 연습 과녁과 혼자 하는 판, 봇 없는 자유 방의 코드가 들지 않는다 (기획서 5-7)
+export const HARNESS_BUILD = import.meta.env.DEV || import.meta.env.VITE_HARNESS === "1";
+
 export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onBurst, onHit, onHurt, onRound, onHits, onBoard, onRoster }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
-  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [], nadeSnaps: [] };
+  const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [], nadeSnaps: [], down: new Map() };
   // 남의 수류탄 (5-5): 처음 본 내 판 틱 (구르는 모양), 그린 장 수 (하네스 기록)
   const nadeSeen = new Map();
   const q = new URLSearchParams(location.search);
@@ -77,7 +82,8 @@ let hitCount = 0;
   }
 
   function start(where) {
-    const name = validName(el.nick.value);
+    // 혼자 연습은 닉네임 없이도 (처음부터 그랬다)
+    const name = validName(el.nick.value) ?? (where.solo ? "연습" : null);
     if (!name) return say(ERRORS.badname);
     if (st.conn) return;
     try {
@@ -153,6 +159,8 @@ let hitCount = 0;
     } else if (msg.t === "snap") {
       const r = st.pred?.onSnap(msg);
       st.view.push(msg, performance.now());
+      // 받은 쓰러짐 (기획서 5-7, shared/net/downs.js): 이어 그린 장에서 아직 서 있어도 먼저 맞히지 않는다
+      noteDowns(st.down, msg);
       st.snapRt = msg.rt;
       st.snapAt = performance.now();
       // 배포 빌드의 하네스가 읽는 기록: 서버의 상태 지문과 내 확인된 판을 견준 수와 다른 수 (harness/enginesync.mjs, 사람에게는 보이지 않는다)
@@ -194,7 +202,9 @@ let hitCount = 0;
   // 페이지를 닫거나 떠나면 나가기다 (기획서 3-9): bye 를 보내 서버가 끊김으로 세지 않고 자리를 바로 비우게 한다. 다시 붙기용 token 은
   // 메모리에만 있어 페이지를 닫은 뒤에는 어차피 같은 자리로 돌아올 수 없다 (자리를 30초 비워 두는 것은 망이 끊겼을 때를 위한 것)
   addEventListener("pagehide", () => st.conn?.close());
-  el.make.addEventListener("click", () => start({ create: true, ...mode }));
+  // 배포 빌드의 자유 방은 봇과 함께 (기획서 5-7, 사람이 모자란 팀을 서버가 봇으로 채운다). 하네스 빌드(빌드할 때만 VITE_HARNESS=1)와 개발
+  // 서버는 봇 없이 (3단계의 자유 방 검사들이 두 창 사이만 잰다)
+  el.make.addEventListener("click", () => start({ create: true, ...mode, ...(mode.mode || HARNESS_BUILD ? {} : { bots: true }) }));
   // 첫 화면의 폭탄전 방은 봇과 함께 (기획서 5-4): 사람이 모자란 팀을 서버가 봇으로 채운다. 하네스의 옛 길(#make-room 과 ?mode=bomb)은 봇이 없다
   el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb", bots: true }));
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
@@ -210,6 +220,14 @@ let hitCount = 0;
     get active() {
       return st.welcomed;
     },
+    // 서버에 붙는 중이거나 방에 있다
+    get started() {
+      return !!st.conn;
+    },
+    // 혼자 연습 (기획서 5-7, 배포 빌드): 서버에 혼자만 들어가는 연습 방을 열고 상대 팀은 봇 다섯
+    practice() {
+      start({ create: true, mode: "free", bots: true, solo: true });
+    },
     // 재료를 다 불러와 게임 화면을 그리기 시작했다
     ready() {
       st.ready = true;
@@ -224,8 +242,7 @@ let hitCount = 0;
       // 내 공격: 그 장의 다른 사람에 대어 맞힘을 먼저 정한다 (화면의 맞힘 표시. 판정은 서버가 같은 장의 자리로 되돌려 해서 돌려준다)
       for (const ev of events) {
         if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") continue;
-        const people = s ? [...s.others.values()].map((o) => ({ id: o.id, boxes: shownHitboxes(o) })) : [];
-        ev.person = judgeAttack(ev, people, game.boxes);
+        ev.person = judgeAttack(ev, shownPeople(s, st.down), game.boxes);
       }
       // vt: 그 장이 그린 자리의 방 시각 (늦춤을 다 써 마지막 snap 에 세워 두었으면 그 snap 의 방 시각)
       st.conn?.send({ t: "input", seq: st.seq, input: wireInput(tickInput), ...(s ? { vt: s.at } : {}) });

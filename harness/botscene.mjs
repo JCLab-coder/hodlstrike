@@ -25,12 +25,52 @@ const TRIALS = arg("--trials", null);
 const OUT = makeOutDir("botscene");
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);
 
+// ------------------------------------------------------------ 일부러 틀린 봇 (기획서 5-7, --bad): 엄폐 장면이 잡는가
+// 작업 사본의 shared/, server/src/, maps/ 를 이 판의 출력 폴더에 베끼고 한 곳만 바꿔 (botcheck.mjs 의 나쁜 봇과 같은 길, 배포되는 파일은
+// 그대로) 그 장면만 이 스크립트로 다시 돌린다. 저마다 그 줄이 떨어져야 잡은 것
+if (args.includes("--bad")) {
+  const { cpSync, readFileSync: rf, writeFileSync: wf } = await import("node:fs");
+  const { spawnSync } = await import("node:child_process");
+  const BAD = [
+    { id: "aimchest", name: "겨눌 높이 지움 (늘 몸통)", file: "shared/bot/body.js", find: "target.aim ?? target.at[2] + MOVE.chest", put: "target.at[2] + MOVE.chest /* 일부러 틀리게 (harness/botscene.mjs --bad) */", only: "peek", key: ["sc_peek_hit", "sc_peek_hit7", "sc_peek_wall"] },
+    { id: "nostand", name: "일어서기 지움", file: "shared/bot/body.js", find: "if (b.standUntil >= pc.tick) out.crouch = false;", put: "/* 일부러 틀리게 (harness/botscene.mjs --bad): 일어서지 않는다 */", only: "stand", key: ["sc_stand"] },
+    { id: "nofov", name: "감각의 시야 지움 (등 뒤도 본다)", file: "shared/bot/senses.js", find: "if (z <= 0 || Math.abs(v0 * r[0] + v1 * r[1]) > z * s.tanH || Math.abs(v0 * u[0] + v1 * u[1] + v2 * u[2]) > z * s.tanV) continue;", put: "/* 일부러 틀리게 (harness/botscene.mjs --bad): 시야를 보지 않는다 */", only: "approach", key: ["sc_approach_cheat"] },
+  ];
+  const badRows = [];
+  let missed = 0;
+  for (const b of BAD) {
+    const dir = join(OUT, "나쁜봇", b.id);
+    for (const d of ["shared", join("server", "src"), "maps"]) cpSync(join(SRC, d), join(dir, d), { recursive: true });
+    const file = join(dir, b.file);
+    const text = rf(file, "utf8");
+    if (!text.includes(b.find)) throw new Error(`일부러 틀린 봇 '${b.name}': ${b.file} 에서 바꿀 곳을 찾지 못했다 (검사를 고친다)`);
+    wf(file, text.replace(b.find, b.put));
+    const r = spawnSync(process.execPath, [join(ROOT, "harness", "botscene.mjs"), "--only", b.only, "--root", dir, "--label", `나쁜봇_${b.id}`], { encoding: "utf8", maxBuffer: 1 << 26 });
+    const res = /기록: (.+)/.exec(r.stdout)?.[1]?.trim();
+    const rows = res ? JSON.parse(rf(join(res, "결과.json"), "utf8")).rows : [];
+    // 그 장면의 줄 가운데 하나라도 떨어지면 잡은 것
+    const mine = rows.filter((x) => b.key.includes(x[2]));
+    const caught = mine.some((x) => x[0] === "×");
+    if (!caught) missed++;
+    badRows.push([caught ? "○ 잡음" : "× 놓침", b.name, mine.map((x) => `${x[2]} ${x[0]}`).join(", ") || "줄 없음", mine.map((x) => x[3]).join(" / "), mine.map((x) => x[4]).join(", ")]);
+    log(`일부러 틀린 봇 '${b.name}': ${mine.map((x) => `${x[2]} ${x[0]} ${x[3]}`).join(", ")} → ${caught ? "잡음" : "놓침"}`);
+  }
+  console.log("\n" + table(["", "일부러 틀린 봇", "그 장면의 줄", "잰 값", "금"], badRows));
+  writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: "일부러 틀린 봇", root: SRC, badRows, missed }, null, 1));
+  console.log(`\n기록: ${OUT}`);
+  exitWith(missed ? 1 : 0, "검사가 잡지 못한다", "검사가 잡는다");
+  await new Promise(() => {});
+}
+
 // ------------------------------------------------------------ 표
 const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
 const tm = md.match(/<!-- 봇 장면 목표 시작 -->([\s\S]*?)<!-- 봇 장면 목표 끝 -->/);
 if (!tm) throw new Error("docs/봇.md 에 '봇 장면 목표' 표가 없다");
+// 엄폐 장면 (기획서 5-7, docs/봇.md 3.9): 같은 꼴의 표를 이어 읽는다
+const cm = md.match(/<!-- 봇 엄폐 목표 시작 -->([\s\S]*?)<!-- 봇 엄폐 목표 끝 -->/);
+if (!cm) throw new Error("docs/봇.md 에 '봇 엄폐 목표' 표가 없다");
 const GOLD = {};
-for (const [scene, name, key, n, min, max] of tm[1].split("\n").filter((l) => l.trim().startsWith("|")).slice(2).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()))) {
+for (const [scene, name, key, n, min, max] of [tm[1], cm[1]].join("\n").split("\n").filter((l) => l.trim().startsWith("|")).slice(2).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()))) {
   const num = (s) => (s === "-" ? null : Number(s.replace(/[>, ]/g, "")));
   GOLD[key.replace(/`/g, "")] = { scene, name, n: Number(n), min: num(min), max: num(max), strict: min.startsWith(">") };
 }
@@ -47,6 +87,14 @@ function check(key, value, unit = "", note = "") {
 const want = (key) => (TRIALS ? Number(TRIALS) : GOLD[key].n);
 const run = (id) => !ONLY || ONLY.includes(id);
 
+// 판정 기록 길 (5-6 의 lagTap 과 같은 길, 이 Node 안에서만. harness/lagtap.mjs): 서버가 공격 하나를 판정할 때마다 쏜 자리, 사건(쏜 자리,
+// 방향, 쏜 사람 판이 정한 벽까지), 판정을 받는다. 엄폐 장면(5-7)의 '막힌 발' 과 봇의 발을 센다. 판정은 바꾸지 않는다 (적기만 한다)
+globalThis[Symbol.for("hodlstrike.harness.lagTap")] ??= {
+  beforeJudge() {},
+  attack(room, seat, x) {
+    globalThis.__sceneShots?.push({ rt: x.rt, id: seat.id, ev: x.ev, hit: x.hit ? { id: x.hit.id, part: x.hit.part } : null });
+  },
+};
 const mods = await loadSrc(SRC);
 const { plan, COL, RAY, G, GR } = mods;
 const { params } = readTables(ROOT);
@@ -947,8 +995,267 @@ if (run("split")) {
   log(`20초 나뉨: ${sp.ok} / ${sp.judged} (세운 판 ${sp.n}, 빠짐 ${why || "0"})`);
 }
 
+// ============================================================ 엄폐 장면 (기획서 5-7, docs/봇.md 3.9)
+// 5-6 까지의 판단은 stay 의 앉기를 모른다. 그 판을 잴 때는 하네스가 장면 봇의 앉기 키를 대신 누른다 (그 판의 봇은 엄폐 자리에 앉으면
+// 싸우는 동안에도 앉은 채였다). 지금 판의 판단이 stay.crouch 를 읽으면 봇이 스스로 앉고 일어선다
+const CROUCH_OWN = HAS_BOT && readFileSync(join(SRC, "shared", "bot", "mind.js"), "utf8").includes("stay.crouch");
+const heightOf = (s, me) => mods.PL.bodyHeight(s.seat(me).game.player);
+// 엄폐물: 1.2m 상자 (위에 쌓은 것이 없는 것), 뚫린 창 (창턱 1.1m), 낮은 담 (0.7m 자루 더미, 0.8m 상자. 사람은 앉는다)
+function coverList() {
+  const lone = (c) => !(c.z > 0) && !plan.crates.some((d) => d !== c && `${d.at}` === `${c.at}`);
+  const out = [];
+  for (const c of plan.crates) if (c.size === 1.2 && lone(c)) out.push({ kind: "crate", at: c.at, half: 0.6, crouch: false });
+  for (const w of plan.windows ?? []) out.push({ kind: "window", at: w.at, half: 0.05, crouch: false });
+  for (const p of plan.props.filter((x) => x.kind === "sacks")) out.push({ kind: "low", at: p.at, half: 0.3, crouch: true });
+  for (const c of plan.crates) if (c.size === 0.8 && lone(c)) out.push({ kind: "low", at: c.at, half: 0.4, crouch: true });
+  return out;
+}
+const COVER_NAME = { crate: "상자", window: "창턱", low: "낮은 담" };
+const shotsBy = (id, from) => globalThis.__sceneShots.filter((x) => x.id === id && x.rt >= from && x.ev?.type === "shot");
+
+if (HAS_BOT && run("peek")) {
+  const N = want("sc_peek_shoot");
+  const per = Math.ceil(N / 3);
+  const rng = mulberry32(601);
+  const covers = coverList();
+  const pk = { n: 0, seen: 0, shoot: 0, hit3: 0, hit7: 0, shots: 0, wall: 0, byKind: {}, firstShot: [], firstHit: [], crouchOwn: CROUCH_OWN };
+  for (const kind of ["crate", "window", "low"]) {
+    const cs = covers.filter((c) => c.kind === kind);
+    const bk = (pk.byKind[kind] = { n: 0, seen: 0, shoot: 0, hit3: 0, hit7: 0, shots: 0, wall: 0, stand: 0, crouch: 0 });
+    for (let tries = 0; bk.n < per && tries < per * 800; tries++) {
+      const c = pick(rng, cs);
+      const th = rng() * Math.PI * 2;
+      const back = c.half + 0.3 + rng() * (c.crouch ? 0.5 : 0.7);
+      const hum = [c.at[0] + Math.cos(th) * back, c.at[1] + Math.sin(th) * back];
+      if (!open(hum)) continue;
+      const d = 8 + rng() * 8;
+      const ph = th + Math.PI + (rng() - 0.5) * 0.5;
+      const bot = [hum[0] + Math.cos(ph) * d, hum[1] + Math.sin(ph) * d];
+      if (!open(bot)) continue;
+      const botCrouch = kind === "window" ? true : bk.n % 2 === 1;
+      const eyeZ = botCrouch ? 1.05 : 1.7;
+      const h = c.crouch ? 1.15 : 1.8;
+      const vis = [0.5, 1.1, 1.6].map((k) => !blocked([bot[0], bot[1], eyeZ], [hum[0], hum[1], (k * h) / 1.8]));
+      if (vis[0] || vis[1] || !vis[2]) continue;
+      bk.n++;
+      pk.n++;
+      bk[botCrouch ? "crouch" : "stand"]++;
+      const face = bearing(bot, hum) + rad((rng() * 2 - 1) * 20);
+      const s = session([{ name: "O", team: "wolf", spawn: atSpawn(bot[0], bot[1], deg(face + Math.PI)) }, { name: "T", team: "tiger", spawn: atSpawn(hum[0], hum[1], deg(bearing(hum, bot))) }]);
+      s.T.ctrl.crouch = c.crouch;
+      // 봇은 처음에 반대쪽을 보고 있다가 싸움이 열리고 0.5초 뒤 사람 쪽으로 돌아선다 (연기 장면처럼, 처음 본 때가 싸움 안에 오게)
+      const stay = { at: bot, lookYaw: face + Math.PI, crouch: botCrouch };
+      attachMind(mods, botMap, s.O, { seed: 6000 + pk.n, stay });
+      const force = botCrouch && !CROUCH_OWN;
+      globalThis.__sceneShots = [];
+      for (let w = 0; w < 2000 && s.room?.match?.phase !== "fight"; w++) (tick(s, [s.O]), force && (s.O.ctrl.crouch = true));
+      const fightRt = s.room.tick;
+      const oid = s.seat(s.O).id;
+      const tid = s.seat(s.T).id;
+      let seen = null;
+      let hit = null;
+      for (let w = 0; w < 60 * 10; w++) {
+        if (w >= 30) stay.lookYaw = face + Math.PI - Math.min(Math.PI, rad(6) * (w - 29));
+        tick(s, [s.O]);
+        if (force) s.O.ctrl.crouch = true;
+        if (seen === null && s.O.bot.pc.seen.some((x) => x.id === tid)) seen = Math.max(s.room.tick, fightRt);
+        const firstHit = shotsBy(oid, fightRt).find((x) => x.hit?.id === tid);
+        if (firstHit) hit = firstHit.rt;
+        if (hit !== null || (seen !== null && s.room.tick - seen > 7 * 60 + 5) || s.seat(s.T).game.health.dead) break;
+      }
+      if (seen === null) {
+        note("sc_peek_n", { kind, bot, hum, botCrouch });
+        continue;
+      }
+      bk.seen++;
+      pk.seen++;
+      const mine = shotsBy(oid, fightRt);
+      const first = mine[0]?.rt ?? null;
+      if (first !== null && first - seen <= 60) (bk.shoot++, pk.shoot++);
+      else note("sc_peek_shoot", { kind, bot, hum, botCrouch, seen, first });
+      if (first !== null) pk.firstShot.push((first - seen) / 60);
+      if (hit !== null) pk.firstHit.push((hit - seen) / 60);
+      if (hit !== null && hit - seen <= 180) (bk.hit3++, pk.hit3++);
+      if (hit !== null && hit - seen <= 420) (bk.hit7++, pk.hit7++);
+      else note("sc_peek_hit7", { kind, bot, hum, botCrouch, shots: mine.length });
+      // 막힌 발: 처음 맞히기 전까지 봇의 발 가운데 사람을 맞히지 않았고, 쏜 사람 판의 벽까지가 사람까지보다 짧고, 그 벽이 사람에게서 1.5m 안
+      for (const x of mine) {
+        if (hit !== null && x.rt >= hit) break;
+        bk.shots++;
+        pk.shots++;
+        if (x.hit?.id === tid || !x.ev.hit) continue;
+        const o = x.ev.origin;
+        const p = [o[0] + x.ev.dir[0] * x.ev.hit.dist, o[1] + x.ev.dir[1] * x.ev.hit.dist];
+        if (x.ev.hit.dist < Math.hypot(hum[0] - o[0], hum[1] - o[1]) && dist(p, hum) < 1.5) (bk.wall++, pk.wall++);
+      }
+    }
+  }
+  globalThis.__sceneShots = null;
+  const med = (a) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);
+  pk.medShot = med(pk.firstShot);
+  pk.medHit = med(pk.firstHit);
+  scenes.peek = pk;
+  const per3 = (k) => Object.entries(pk.byKind).map(([n, b]) => `${COVER_NAME[n]} ${b[k]} / ${b.seen}`).join(", ");
+  check("sc_peek_shoot", pk.seen ? (pk.shoot / pk.seen) * 100 : NaN, "%", `${pk.shoot} / ${pk.seen} (${per3("shoot")}), 첫 발까지 가운데 ${pk.medShot?.toFixed(3)}초${CROUCH_OWN ? "" : ", 앉기는 하네스가 누름"}`);
+  check("sc_peek_hit", pk.seen ? (pk.hit3 / pk.seen) * 100 : NaN, "%", `${pk.hit3} / ${pk.seen} (${per3("hit3")}), 맞힌 판의 첫 맞힘까지 가운데 ${pk.medHit?.toFixed(3)}초`);
+  check("sc_peek_hit7", pk.seen ? (pk.hit7 / pk.seen) * 100 : NaN, "%", `${pk.hit7} / ${pk.seen} (${per3("hit7")})`);
+  check("sc_peek_wall", pk.shots ? (pk.wall / pk.shots) * 100 : NaN, "%", `${pk.wall} / ${pk.shots}발 (${Object.entries(pk.byKind).map(([n, b]) => `${COVER_NAME[n]} ${b.wall} / ${b.shots}`).join(", ")})`);
+  check("sc_peek_n", pk.seen, "", `세운 판 ${pk.n} (${Object.entries(pk.byKind).map(([n, b]) => `${COVER_NAME[n]} 선 봇 ${b.stand} 앉은 봇 ${b.crouch}`).join(", ")})`);
+  log(`머리만 내놓기: 본 판 ${pk.seen} / ${pk.n}, 1초 안 쏨 ${pk.shoot}, 3초 안 맞힘 ${pk.hit3}, 7초 안 ${pk.hit7}, 막힌 발 ${pk.wall} / ${pk.shots}`);
+}
+
+if (HAS_BOT && run("stand")) {
+  const N = want("sc_stand");
+  const rng = mulberry32(602);
+  const crates = coverList().filter((c) => c.kind === "crate");
+  const sd = { n: 0, heard: 0, ok: 0, sawCrouched: 0, crouchOwn: CROUCH_OWN };
+  for (let tries = 0; sd.n < N && tries < N * 1500; tries++) {
+    const c = pick(rng, crates);
+    const th = rng() * Math.PI * 2;
+    const bot = [c.at[0] + Math.cos(th) * (0.6 + 0.4 + rng() * 0.6), c.at[1] + Math.sin(th) * (0.6 + 0.4 + rng() * 0.6)];
+    if (!open(bot)) continue;
+    const d = 8 + rng() * 8;
+    const ph = th + Math.PI + (rng() - 0.5) * 0.6;
+    const hum = [bot[0] + Math.cos(ph) * d, bot[1] + Math.sin(ph) * d];
+    if (!open(hum)) continue;
+    const pts = [0.5, 1.1, 1.6].map((k) => [hum[0], hum[1], k]);
+    if (pts.some((p) => !blocked([bot[0], bot[1], 1.05], p)) || pts.every((p) => blocked([bot[0], bot[1], 1.7], p))) continue;
+    sd.n++;
+    const face = bearing(bot, hum) + rad((rng() * 2 - 1) * 20);
+    // 봇은 반대쪽을 보며 앉고 (그 사람을 모른 채), 다 앉은 뒤(싸움이 열리고 0.5초) 상자 너머로 돌아선다. 앉은 눈에서는 그 사람이 가린다
+    const stay = { at: bot, lookYaw: face + Math.PI, crouch: true };
+    const s = session([{ name: "O", team: "wolf", spawn: atSpawn(bot[0], bot[1], deg(face + Math.PI)) }, { name: "T", team: "tiger", spawn: atSpawn(hum[0], hum[1], deg(bearing(hum, bot))) }]);
+    attachMind(mods, botMap, s.O, { seed: 6500 + sd.n, stay });
+    const force = !CROUCH_OWN;
+    for (let w = 0; w < 2000 && s.room?.match?.phase !== "fight"; w++) (tick(s, [s.O]), force && (s.O.ctrl.crouch = true));
+    for (let w = 0; w < 30; w++) (tick(s, [s.O]), force && (s.O.ctrl.crouch = true));
+    stay.lookYaw = face;
+    for (let w = 0; w < 40; w++) (tick(s, [s.O]), force && (s.O.ctrl.crouch = true));
+    const tid = s.seat(s.T).id;
+    if (s.O.bot.pc.seen.some((x) => x.id === tid) || s.O.bot.pc.memory.seen.some((x) => x.id === tid)) sd.sawCrouched++;
+    s.T.ctrl.yaw = bearing(hum, bot);
+    s.T.ctrl.pitch = 1.0;
+    let heard = null;
+    let ok = false;
+    for (let w = 0; w < 60 * 4 && !ok; w++) {
+      if (w < 30 && w % 10 === 0) s.T.once = { fire: true };
+      tick(s, [s.O]);
+      if (force) s.O.ctrl.crouch = true;
+      const pc = s.O.bot.pc;
+      if (heard === null && pc.heard.some((h) => h.kind === "shot")) heard = pc.tick;
+      if (heard !== null && pc.tick - heard <= 120 && heightOf(s, s.O) > 1.7 && pc.seen.some((x) => x.id === tid)) ok = true;
+      if (heard !== null && pc.tick - heard > 120) break;
+    }
+    if (heard === null) {
+      note("sc_stand", { bot, hum, why: "총소리를 듣지 못함" });
+      continue;
+    }
+    sd.heard++;
+    if (ok) sd.ok++;
+    else note("sc_stand", { bot, hum, h: +heightOf(s, s.O).toFixed(2), task: s.O.bot.mind.task });
+  }
+  scenes.stand = sd;
+  check("sc_stand", sd.heard ? (sd.ok / sd.heard) * 100 : NaN, "%", `들은 판 ${sd.heard} 가운데 ${sd.ok} (세운 판 ${sd.n}, 앉은 채 사람을 본 판 ${sd.sawCrouched})${CROUCH_OWN ? "" : ", 앉기는 하네스가 누름"}`);
+  log(`앉은 봇이 일어선다: ${sd.ok} / ${sd.heard} (세운 판 ${sd.n})`);
+}
+
+if (HAS_BOT && run("approach")) {
+  const ap = { run: { n: 0, heard: 0, ok: 0, side: [0, 0], back: [0, 0] }, walk: { n: 0, hit: 0, ok: 0, cheat: 0, side: [0, 0], back: [0, 0] } };
+  for (const gait of ["run", "walk"]) {
+    const N = want(gait === "run" ? "sc_approach_run" : "sc_approach_walk");
+    const rng = mulberry32(gait === "run" ? 603 : 604);
+    const A = ap[gait];
+    for (let tries = 0; A.n < N && tries < N * 1500; tries++) {
+      const where = A.n % 2 ? "back" : "side";
+      const o = standSpot(rng);
+      const face = rng() * Math.PI * 2 - Math.PI;
+      const sgn = rng() < 0.5 ? 1 : -1;
+      const a = where === "side" ? rad(70 + rng() * 40) : rad(140 + rng() * 40);
+      const R = 14 + rng() * 6;
+      const p = ahead(o, face + sgn * a, R);
+      const q = ahead(o, face + sgn * a, 3);
+      if (!open(p) || !open(q) || !walkLine(p, q) || !seesAll(o, p) || !seesAll(o, q) || !seesAll(o, ahead(o, face + sgn * a, (R + 3) / 2))) continue;
+      A.n++;
+      const s = session([{ name: "O", team: "wolf", spawn: atSpawn(o[0], o[1], deg(face)) }, { name: "T", team: "tiger", spawn: atSpawn(p[0], p[1], deg(bearing(p, o))) }]);
+      attachMind(mods, botMap, s.O, { seed: (gait === "run" ? 7000 : 7500) + A.n, stay: { at: o, lookYaw: face } });
+      globalThis.__sceneShots = [];
+      s.waitFight();
+      const fightRt = s.room.tick;
+      const oid = s.seat(s.O).id;
+      const tid = s.seat(s.T).id;
+      s.T.ctrl.yaw = bearing(p, o);
+      s.T.ctrl.forward = true;
+      s.T.ctrl.walk = gait === "walk";
+      let heard = null;
+      let arrived = null;
+      let hitRt = null;
+      let knew = false; // 봇이 그 사람을 본 일이나 소리를 들은 일
+      let cheat = false;
+      let ok = false;
+      for (let w = 0; w < 60 * 12 && !ok; w++) {
+        if (arrived === null && dist(posOf(s, s.T), q) < 0.4) (arrived = s.room.tick), (s.T.ctrl.forward = false);
+        // 걸어온 사람: 3m 앞에 서서 봇 몸통을 겨누어 맞힐 때까지 0.25초마다 한 발 (맞히면 멈추고 서 있는다)
+        if (gait === "walk" && arrived !== null && hitRt === null) {
+          aimAtSeat(s, s.T, s.O);
+          if ((s.room.tick - arrived) % 15 === 10) s.T.once = { fire: true };
+        }
+        tick(s, [s.O]);
+        const pc = s.O.bot.pc;
+        // 알 길 (정답은 서버의 셈, 봇의 알아챈 것을 믿지 않는다): 그 사람이 봇의 지금 시선에서 가로 반 시야 안이고 몸 세 점 가운데 하나가
+        // 탄 판정 선으로 보이거나, 봇이 소리를 들었거나 맞았다. 그 전에 봇이 처음 보던 쪽에서 10도 넘게 돌아서면 먼저 앎
+        const oy = yawOf(s, s.O);
+        const op = posOf(s, s.O);
+        const tp = posOf(s, s.T);
+        const inView = Math.abs(wrap(bearing(op, tp) - oy)) < rad(53.75) && !hidesAll(op, tp);
+        if (inView || pc.heard.length || pc.hurt) knew = true;
+        if (hitRt === null) {
+          const h = shotsBy(tid, fightRt).find((x) => x.hit?.id === oid);
+          if (h) hitRt = h.rt;
+        }
+        if (gait === "walk" && hitRt === null && !knew && Math.abs(wrap(oy - face)) > rad(10)) cheat = true;
+        if (gait === "run") {
+          if (heard === null && pc.heard.some((h) => h.kind === "step")) heard = pc.tick;
+          if (heard !== null && shotsBy(oid, fightRt).some((x) => x.rt <= heard + 120)) ok = true;
+          if (heard !== null && s.room.tick - heard > 120) break;
+        } else {
+          if (hitRt !== null && shotsBy(oid, hitRt).some((x) => x.rt <= hitRt + 90)) ok = true;
+          if (hitRt !== null && s.room.tick - hitRt > 90) break;
+          if (s.seat(s.O).game.health.dead) break;
+        }
+      }
+      const slot = A[where];
+      if (gait === "run") {
+        if (heard === null) {
+          note("sc_approach_run", { o, p, where, why: "발소리를 듣지 못함" });
+          continue;
+        }
+        A.heard++;
+        slot[1]++;
+        if (ok) (A.ok++, slot[0]++);
+        else note("sc_approach_run", { o, p, where, face: deg(face) });
+      } else {
+        if (cheat) A.cheat++;
+        if (hitRt === null || s.seat(s.O).game.health.dead) {
+          note("sc_approach_walk", { o, p, where, why: hitRt === null ? "못 맞힘" : "봇이 쓰러짐" });
+          continue;
+        }
+        A.hit++;
+        slot[1]++;
+        if (ok) (A.ok++, slot[0]++);
+        else note("sc_approach_walk", { o, p, where, face: deg(face) });
+      }
+    }
+  }
+  globalThis.__sceneShots = null;
+  scenes.approach = ap;
+  check("sc_approach_run", ap.run.heard ? (ap.run.ok / ap.run.heard) * 100 : NaN, "%", `들은 판 ${ap.run.heard} 가운데 ${ap.run.ok} (옆 ${ap.run.side[0]} / ${ap.run.side[1]}, 뒤 ${ap.run.back[0]} / ${ap.run.back[1]}, 세운 판 ${ap.run.n})`);
+  check("sc_approach_walk", ap.walk.hit ? (ap.walk.ok / ap.walk.hit) * 100 : NaN, "%", `맞힌 판 ${ap.walk.hit} 가운데 ${ap.walk.ok} (옆 ${ap.walk.side[0]} / ${ap.walk.side[1]}, 뒤 ${ap.walk.back[0]} / ${ap.walk.back[1]}, 세운 판 ${ap.walk.n})`);
+  check("sc_approach_cheat", ap.walk.n ? ap.walk.cheat : NaN, "", `걸어온 판 ${ap.walk.n}`);
+  log(`다가가기: 뛰어 ${ap.run.ok} / ${ap.run.heard}, 걸어 ${ap.walk.ok} / ${ap.walk.hit}, 먼저 앎 ${ap.walk.cheat}`);
+}
+
 if (!HAS_BOT) for (const k of Object.keys(GOLD)) if (!rows.some((r) => r[2] === k) && (!ONLY || ONLY.some((o) => k.startsWith(`sc_${o}`)))) check(k, null, "", "판단과 몸이 없다");
 console.log("\n" + table(["", "장면", "열쇠", "잰 값", "금"], rows));
 writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: LABEL, root: SRC, rows, failed, scenes, fails }, null, 1));
 console.log(`\n기록: ${OUT}`);
-exitWith(failed ? 1 : 0, `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.8)`);
+exitWith(failed ? 1 : 0, `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.8, 3.9)`);

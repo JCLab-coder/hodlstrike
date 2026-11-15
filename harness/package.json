@@ -106,7 +106,8 @@
     "botcheck": "node botcheck.mjs",
     "botscene": "node botscene.mjs",
     "botlive": "node botlive.mjs",
-    "netnades": "node netnades.mjs"
+    "netnades": "node netnades.mjs",
+    "humanplay": "node humanplay.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

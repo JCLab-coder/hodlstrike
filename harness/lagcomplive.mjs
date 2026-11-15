@@ -57,7 +57,8 @@ const B_FACE = (Math.atan2(-(A_AT[0] - B_AT[0]), A_AT[1] - B_AT[1]) * 180) / Mat
 
 // 페이지 안: 받은 판정, 그린 장 수와 화면 띠, 키, 조준점의 맞힘 표시
 function lcTrace() {
-  const tr = (window.__lc = { judged: [], keys: [], moves: [], idle: [], frames: 0, cross: 0 });
+  // downs, ups: 받은 방의 맞힘의 쓰러짐과 다시 태어남 (받은 때), crossAt: 조준점 맞힘 표시가 붙은 때 (5-7 의 '쓰러짐을 받은 뒤의 표시')
+  const tr = (window.__lc = { judged: [], keys: [], moves: [], idle: [], frames: 0, cross: 0, downs: [], ups: [], crossAt: [] });
   const Orig = window.WebSocket;
   window.WebSocket = class extends Orig {
     constructor(...a) {
@@ -66,6 +67,8 @@ function lcTrace() {
         try {
           const m = JSON.parse(e.data);
           if (m.t === "snap" && m.judged) for (const j of m.judged) tr.judged.push({ t: performance.now(), seq: j[0], id: j[1], part: j[2] });
+          if (m.t === "snap") for (const h of m.hits ?? []) if (h[6]) tr.downs.push({ t: performance.now(), id: h[1] });
+          if (m.t === "snap") for (const x of m.spawns ?? []) tr.ups.push({ t: performance.now(), id: x[0] });
         } catch {}
       });
     }
@@ -113,7 +116,7 @@ function lcTrace() {
   );
   const start = () => {
     const cross = document.getElementById("crosshair");
-    if (cross) new MutationObserver(() => cross.classList.contains("hit") && (tr.cross += 1)).observe(cross, { attributes: true, attributeFilter: ["class"] });
+    if (cross) new MutationObserver(() => cross.classList.contains("hit") && ((tr.cross += 1), tr.crossAt.push(performance.now()))).observe(cross, { attributes: true, attributeFilter: ["class"] });
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
@@ -233,6 +236,7 @@ async function lookAt(page, mouse, pt, tol = 0.004) {
   }
 }
 // 장전(R)은 누르고 있는 동안 참인 키라 한 틱 안에 누르고 떼면 틱이 못 볼 수 있다 (처음에 press 로 눌러 탄창이 비었다): 100ms 누른다
+const KILLS = 20; // 장면 4 의 쓰러뜨림 수 (5-7. 다섯 번으로는 고치기 전 판도 0 이었다: 쓰러짐을 받고 그린 장에 반영되기까지 67ms 남짓의 틈에 발이 드물게 든다)
 const reload = async (page) => {
   await page.keyboard.down("r");
   await wait(100);
@@ -412,6 +416,32 @@ try {
         jl = (await page.evaluate(() => window.__lc.judged)).slice(j0);
         scene.숨는 = { shots: jl.length, server: jl.filter((j) => j.id).length, marks: (await crossNow()) - c0x };
         B.control = null;
+        B.keys = {};
+        // 장면 4 (기획서 5-7, 렉 보정의 엄한 셈을 실제 크롬으로): 서 있는 B 의 몸통을 겨누고 연사하다가, 페이지가 B 의 쓰러짐을 받은 뒤에도
+        // 0.6초 더 누르고 있는다 (KILLS 번). 쓰러짐을 받은 뒤 다시 태어남을 받기 전에 조준점에 맞힘 표시가 붙은 수 (화면이 먼저 그린 맞힘, 0 이어야)
+        await wait(1500);
+        await lookAt(page, mouse, [B_AT[0], B_AT[1], 1.175]);
+        const d0 = (await page.evaluate(() => window.__lc.downs.length)) ?? 0;
+        let kills = 0;
+        for (let r = 0; r < KILLS; r++) {
+          for (let k = 0; k < 400 && B.dead(); k++) await wait(20);
+          await wait(1200);
+          await reload(page);
+          await wait(2600);
+          const before = (await page.evaluate(() => window.__lc.downs.length)) ?? 0;
+          mark("쓰러진 뒤", `${r + 1}번째`);
+          await page.mouse.down();
+          for (let k = 0; k < 300 && (await page.evaluate(() => window.__lc.downs.length)) === before; k++) await wait(20);
+          const got = (await page.evaluate(() => window.__lc.downs.length)) > before;
+          if (got) (kills++, mark("쓰러진 뒤", `${r + 1}번째 쓰러짐 받음`));
+          await wait(600);
+          await page.mouse.up();
+        }
+        const lc = await page.evaluate(() => ({ downs: window.__lc.downs, ups: window.__lc.ups, crossAt: window.__lc.crossAt }));
+        const after = lc.downs.slice(d0);
+        // 쓰러짐을 받은 때부터 그 사람이 다시 태어남을 받은 때(없으면 3초)까지 붙은 표시
+        const bad = lc.crossAt.filter((c) => after.some((d) => c > d.t && c < (lc.ups.find((u) => u.id === d.id && u.t > d.t)?.t ?? d.t + 3000))).length;
+        scene.쓰러진뒤 = { kills, marksAfterDown: bad };
         await wait(800);
         await cast.stop();
         await wait(300);
@@ -420,9 +450,9 @@ try {
         const frames = cast.shots;
         makeVideo(dir, frames.map((f) => f.t), join(out, "A화면.webm"));
         const pick = (t) => frames.reduce((best, f) => (Math.abs(f.t - t) < Math.abs(best.t - t) ? f : best), frames[0]);
-        for (const name of ["서 있는", "좌우로 뛰는", "숨는"]) {
-          const ms = name === "숨는" ? [350, 500, 650, 800, 1000] : [0, 80, 160, 300];
-          const list = marks.filter((m) => m.scene === name).slice(0, 4);
+        for (const name of ["서 있는", "좌우로 뛰는", "숨는", "쓰러진 뒤"]) {
+          const ms = name === "숨는" ? [350, 500, 650, 800, 1000] : name === "쓰러진 뒤" ? [0, 100, 250, 450] : [0, 80, 160, 300];
+          const list = marks.filter((m) => m.scene === name && (name !== "쓰러진 뒤" || m.what.includes("받음"))).slice(0, 4);
           const files = [];
           const labels = [];
           for (const m of list)
@@ -461,7 +491,8 @@ try {
   }
   record.stand = { n, missA, missB, more, a: a.stand, b: b.stand };
   row(`서 있는 B 를 조준점에 두고 쏜 발: 지연 없는 판에서는 맞고 왕복 150ms 흔들림 30ms 판에서만 빗나간 발`, `${more}발 (견준 발 ${n}, 빗나감 지연 없이 ${missA} 지연 ${missB})`, `${GOLD.moreMiss}발, ${GOLD.shots}발씩`, n >= GOLD.shots && a.stand.length >= GOLD.shots && b.stand.length >= GOLD.shots && more === GOLD.moreMiss);
-  if (b.scene) row(`장면 (왕복 150ms 흔들림 30ms): 서버 맞힘 / 판정 / 화면이 먼저 그린 맞힘 표시`, Object.entries(b.scene).map(([k, v]) => `${k} ${v.server}/${v.shots}/${v.marks}`).join(", "), "그림을 연다 (장면_*.png)", true);
+  if (b.scene?.쓰러진뒤) row(`(5-7) 서 있는 B 를 쓰러뜨린 뒤에도 0.6초 더 연사 (왕복 150ms 흔들림 30ms, ${KILLS}번): 페이지가 쓰러짐을 받은 뒤 조준점에 붙은 맞힘 표시`, `${b.scene.쓰러진뒤.marksAfterDown}번 (쓰러짐을 받은 번 ${b.scene.쓰러진뒤.kills})`, `0번, 쓰러짐 ${KILLS}번 받음`, b.scene.쓰러진뒤.marksAfterDown === 0 && b.scene.쓰러진뒤.kills === KILLS);
+  if (b.scene) row(`장면 (왕복 150ms 흔들림 30ms): 서버 맞힘 / 판정 / 화면이 먼저 그린 맞힘 표시`, Object.entries(b.scene).filter(([k]) => k !== "쓰러진뒤").map(([k, v]) => `${k} ${v.server}/${v.shots}/${v.marks}`).join(", "), "그림을 연다 (장면_*.png)", true);
 } catch (e) {
   row("돌리기", `멈춤: ${e.message.split("\n")[0]}`, "끝까지", false);
   console.error(e);

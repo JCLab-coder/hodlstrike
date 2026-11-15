@@ -38,13 +38,14 @@ const JOBS = [
   ["팀 작전과 빈자리 (서버의 봇 자리로 보통 다섯 대 보통 다섯 1,000라운드, 들고 나기 100번, 봇 이름. 기획서 5-4)", "node", ["botteam.mjs"], ".", "live"],
   ["혼자 연 방에서 봇과 한 판 (배포 빌드 실제 크롬 한 창, 판 끝까지, 설치와 해체 장면. 기획서 5-4)", "node", ["botsolo.mjs"], ".", "live"],
   ["봇 검증 (봇 대 봇 2,000라운드 두 번, 기준판, 나쁜 봇 셋, 경로 그림, 성능. 기획서 5-5)", "node", ["botcheck.mjs"], ".", "live"],
-  ["봇 장면 열둘과 20초 나뉨 (가상 시계. 기획서 5-5)", "node", ["botscene.mjs"], ".", "live"],
+  ["봇 장면 열둘과 20초 나뉨, 엄폐 장면 (머리만 내놓기, 앉은 봇, 옆과 뒤에서 다가가기) (가상 시계. 기획서 5-5, 5-7)", "node", ["botscene.mjs"], ".", "live"],
   ["봇 장면 영상 (배포 빌드 실제 크롬 한 창, 장면 열둘. 기획서 5-5)", "node", ["botlive.mjs"], ".", "live"],
   ["남의 수류탄이 화면에 보인다 (배포 빌드 크롬 두 창. 기획서 5-5)", "node", ["netnades.mjs"], ".", "live"],
   // 렉 보정 (docs/하네스.md 53장). 실제 시계와 중계의 흔들림을 재므로 혼자
   ["렉 보정 (가짜 플레이어, 왕복 150, 300, 500ms, 되돌린 자리, 숨은 상대, 한도, 성능, 봇의 공격. 기획서 5-6)", "node", ["lagcomp.mjs"], ".", "live"],
   ["렉 보정 일부러 틀린 판 (한도를 끝없게 바꾼 사본, 숨은 상대가 잡히는가. 기획서 5-6)", "node", ["lagcomp.mjs", "--bad"], ".", "live"],
-  ["렉 보정 실제 크롬 (배포 빌드, 왕복 150ms 의 입력에서 화면, 서 있는 상대 100발, 장면 셋. 기획서 5-6)", "node", ["lagcomplive.mjs"], ".", "live"],
+  ["렉 보정 실제 크롬 (배포 빌드, 왕복 150ms 의 입력에서 화면, 서 있는 상대 100발, 장면 넷. 기획서 5-6, 5-7)", "node", ["lagcomplive.mjs"], ".", "live"],
+  ["사람 판 (배포 빌드 실제 크롬 한 창, 혼자 연습, 자유 방, 폭탄전 청랑과 적호, 과녁 0, 봇이 알아채고 쏘기, 머리만 내놓기, 설치와 해체. 기획서 5-7)", "node", ["humanplay.mjs"], ".", "live"],
   // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
   ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
@@ -133,7 +134,7 @@ const JOBS = [
 // 폭탄전의 배포 빌드 크롬 검사는 실제 시계로 100ms, 1초, 녹음 간격을 잰다 (2026-11-10 4-10 에서 옮김: 4-2 ~ 4-9 에 더할 때 '같이' 에 두었다)
 // 피(bloodlive)는 0.1초 안의 화면 전송 장으로, 프레임 기록 읽기(frametrace)는 느린 1% 로 재므로 혼자 돈다 (2026-11-10 4-10 에서 옮김: '같이' 에서
 // 다른 검사와 겹친 편 마무리에서 화면 전송 장 사이가 233ms 까지 벌어져 피 하나를 0px 로 세었고, 두 프레임 셈의 느린 1% 가 5.3fps 갈렸다)
-const ALONE = new Set(["botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
+const ALONE = new Set(["botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "humanplay.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지

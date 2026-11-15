@@ -46,10 +46,13 @@ const MODES = opt("--modes", "display").split(",");
 // ------------------------------------------------------------ 배포 빌드와 정적 서버
 
 // env: 빌드에만 넣는 환경 변수 (하네스의 일부러 틀린 빌드, pauselive.mjs 의 VITE_HARNESS_NO_SMOOTH)
-export function build(clientDir, outDir, env = {}) {
+// 하네스 빌드 (기획서 5-7): 늘 VITE_HARNESS=1 을 넣는다. 배포 빌드와 같은 코드에 연습 과녁, 페이지 안의 혼자 하는 판, 봇 없는 자유 방만 더해
+// 2단계부터의 검사가 그대로 잰다. deploy: true 면 넣지 않는다 (server/deploy/deploy.mjs 와 같은 빌드, harness/humanplay.mjs)
+export function build(clientDir, outDir, env = {}, { deploy = false } = {}) {
   const vite = join(clientDir, "node_modules", "vite", "bin", "vite.js");
+  const all = deploy ? { ...env } : { VITE_HARNESS: "1", ...env };
   return new Promise((ok, fail) => {
-    const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir, env: { ...process.env, ...env } });
+    const p = spawn(process.execPath, [vite, "build", "--outDir", outDir, "--emptyOutDir", "--logLevel", "error"], { cwd: clientDir, env: { ...process.env, VITE_HARNESS: "", ...all } });
     let log = "";
     p.stdout.on("data", (d) => (log += d));
     p.stderr.on("data", (d) => (log += d));
