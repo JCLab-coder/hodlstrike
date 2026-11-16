@@ -318,13 +318,14 @@ const pickMenu = createPickMenu({
   lock: () => canvas.requestPointerLock()?.catch?.(() => {}),
   current: () => primaryNow,
 });
-// 폭탄 (기획서 4-2): 설치된 자리에 그리고, 설치 중, 똑딱임, 해체 중 소리. 터지면 천둥과 같은 폭발의 겉모습과 소리 (handleEvent 의 burst)
+// 폭탄 (기획서 4-2): 설치된 자리에 그리고, 설치 중, 똑딱임, 해체 중 소리. 터지면 천둥과 같은 폭발의 겉모습과 폭탄의 큰 소리 (handleEvent 의 burst, bomb)
 const bombView = createBombView({
   scene,
   load: () => loader.loadAsync(bombUrl),
   sounds,
   positionOf: (id) => (id === online.me ? [player.x, player.y, player.z] : online.latestOf(id)),
-  onExplode: (at) => handleEvent({ type: "burst", weapon: "frag", at: [at[0], at[1], at[2] + 0.15] }, game.tick),
+  // 겉모습 (불덩이, 연기, 흔들림, 그을음) 과 가까운 먹먹함은 세열 폭발과 같고, 소리는 폭탄의 것 (bomb: true, 기획서 5-7 넷째 지시)
+  onExplode: (at) => handleEvent({ type: "burst", weapon: "frag", bomb: true, at: [at[0], at[1], at[2] + 0.15] }, game.tick),
 });
 // 내 총소리 늦음: 왼쪽 버튼을 누른 순간 다음 틱에 총알이 나갈지를 sim 과 같은 조건으로 보고(wouldShootNow, 읽기만 한다)
 // 나가면 첫 발 소리를 바로 낸다. 다음 화면과 다음 틱을 기다리면 누르고 30~45ms 뒤에야 들렸다 (harness/soundtap.mjs).
@@ -695,7 +696,8 @@ function handleEvent(ev, tick) {
       const near = ev.weapon === "frag" && Math.hypot(ev.at[0] - eye[0], ev.at[1] - eye[1], ev.at[2] - eye[2]) <= DEAF.meters;
       if (near) deafTick = tick;
       const blinded = ev.weapon === "flash" && game.blind?.tick === tick && flashWhite(game.blind, tick) > 0;
-      sounds.burst(ev.weapon, ev.at, near || blinded);
+      if (ev.bomb) sounds.bombExplode(ev.at, near);
+      else sounds.burst(ev.weapon, ev.at, near || blinded);
       break;
     }
     case "enemyShot":

@@ -6,7 +6,7 @@
 // 목표와 까닭은 docs/기획서.md '2-1 더함. 총과 손의 소리', 재는 검사는 harness/soundtap.mjs, harness/soundscene.mjs.
 
 import { resolveSound } from "./soundalias.js";
-import { AIR, BOMB_GAIN, BURST_GAIN, HAND_GAIN, SHOT_GAIN, STEP_GAIN } from "../../shared/hearing.js";
+import { AIR, BOMB_GAIN, BOMB_HEAR, BURST_GAIN, HAND_GAIN, SHOT_GAIN, STEP_GAIN } from "../../shared/hearing.js";
 import { FAR, SLAP, SOUND_SPEED, farMix, slapTaps } from "./view/acoustics.js";
 
 let ctx = null;
@@ -206,7 +206,7 @@ const HRTF_MS = 6; // 크롬의 HRTF 패너가 더하는 처리 지연 (2026-10-
 
 // 소리 하나의 입구. at 이 있으면 그 자리에서 난 소리: 거리 / 340 초 늦게, 고음을 거르고, HRTF 로 두 귀에 놓는다.
 // 돌려주는 것: { node: 소리를 이을 곳, delay: 늦출 초 }
-function entry({ at = null, wet = 0.6, dry = true, bypass = false } = {}) {
+function entry({ at = null, wet = 0.6, dry = true, bypass = false, rolloff = AIR.rolloff } = {}) {
   const g = ctx.createGain();
   const into = bypass ? out : world;
   let delay = 0;
@@ -226,7 +226,7 @@ function entry({ at = null, wet = 0.6, dry = true, bypass = false } = {}) {
     p.panningModel = "HRTF";
     p.distanceModel = "inverse";
     p.refDistance = AIR.ref;
-    p.rolloffFactor = AIR.rolloff;
+    p.rolloffFactor = rolloff;
     p.maxDistance = 200;
     if (p.positionX) (p.positionX.value = at[0]), (p.positionY.value = at[1]), (p.positionZ.value = at[2]);
     else p.setPosition(...at);
@@ -444,6 +444,17 @@ export const sounds = {
     if (k > 0) played = play("grenade_fragfar", gain * Math.sqrt(k), 0.03, opts) || played;
     if (played && deaf) ringing(type === "flash" ? 4200 : 3600, 0.06, type === "flash" ? 2.8 : 3.0);
     return +k.toFixed(3);
+  },
+  // 폭탄 폭발 (2026-11-17, 기획서 5-7 넷째 지시, docs/소리.md 3.5): 수류탄과 다른 큰 다이너마이트 녹음 바탕의 소리 (낮은 쿵, 긴 울림,
+  // 떨어지는 잔해, 9.5초). 처음에는 수류탄 폭발을 같은 크기로 불러 거리만큼 줄고 먼 녹음으로 건너가, 지점에서 먼 곳에서는 거의 들리지
+  // 않았다. 거리 감쇠는 BOMB_HEAR.rolloff 로 천천히 (방향과 고음 거르기는 다른 소리와 같다). deaf: 가까워 귀가 먹먹하다 (귀가 운다)
+  bombExplode(at = null, deaf = false) {
+    if (!ctx) return false;
+    const played = play("bomb_explode", BOMB_GAIN.explode, 0.02, { at, bypass: deaf, wet: 0.35, rolloff: BOMB_HEAR.rolloff });
+    // 귀 울림은 세열보다 길게 (3.6초): 같은 3.0초로 두니 더 크고 긴 폭발과 떨어지는 잔해가 2 ~ 8kHz 를 덮어 들리는 울림이 2.4초였다
+    // (세열 3.1초, harness/bombsound.mjs, 2026-11-17)
+    if (played && deaf) ringing(3600, 0.06, 3.6);
+    return played;
   },
   // 탄이 벽, 바닥, 상자, 문에 맞음: 재질마다 다른 녹음 (dist: 귀에서 맞은 곳까지 m, 멀수록 작게).
   // 하네스가 이름으로 셀 수 있게 재질마다 따로 부른다 (impactStone, impactWood, impactMetal)

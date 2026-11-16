@@ -108,6 +108,7 @@
     "botlive": "node botlive.mjs",
     "netnades": "node netnades.mjs",
     "humanplay": "node humanplay.mjs",
+    "bombsound": "node bombsound.mjs",
     "seoulbots": "node seoulbots.mjs",
     "newcomer": "node newcomer.mjs",
     "roomlist": "node roomlist.mjs",

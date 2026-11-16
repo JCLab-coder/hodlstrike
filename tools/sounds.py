@@ -580,6 +580,48 @@ def grenade(raw, name, k=0):
 GRENADES = {"frag": 2, "fragfar": 2, "flash": 1, "smoke": 1, "throw": 1, "pin": 1, "bounce": 2}
 
 
+# 폭탄 폭발 (2026-11-17, 기획서 5-7 넷째 지시, docs/소리.md 3.5): 수류탄보다 훨씬 크고 무거운 소리. 바탕은 노천광에서 터진 큰 다이너마이트
+# 녹음(475780): 처음 4초 남짓이 200Hz 아래 99% 의 낮은 울림이고, 그 뒤 10초 넘게 낮게 우르릉거리며 돌이 떨어진다. 앞의 날카로운 터짐은
+# 들판 수류탄 녹음(752629)의 3kHz 위 앞머리, 몸을 치는 낮은 쿵은 같은 녹음을 0.4 빠르기로 늘인 90Hz 아래, 잔해는 무거운 돌과 콘크리트
+# 녹음(513694, 321477)에서 30 ~ 80ms 덩이를 0.5 ~ 4.5초에 흩뿌리고 파편 알갱이를 얹는다. 꼬리는 4초부터 1/e 1.1초로 줄여 9초에
+# 바탕 아래로 잦아들게 한다 (잘리지 않게: 하네스가 50ms 사이 15dB 넘게 떨어진 곳을 끊김으로 센다)
+BOMB_SECONDS = 9.5
+
+
+def bomb(raw):
+    rng = np.random.default_rng(9100)
+    n = int(BOMB_SECONDS * RATE)
+    t = np.arange(n) / RATE
+    out = np.zeros(n)
+    # 몸통과 꼬리: 다이너마이트 녹음 (2.5kHz 위는 마이크가 넘친 찌그러짐이라 거른다)
+    body = grab(raw, fs(475780), 0.1, BOMB_SECONDS, 25, 0.1)
+    body = lowpass(body, 2500, 4)
+    body = body[:n] / (np.abs(body[:n]).max() + 1e-12)
+    shape = np.where(t[: len(body)] < 4.0, 1.0, np.exp(-(t[: len(body)] - 4.0) / 1.1))
+    place(out, body * shape * 0.9, 0)
+    # 앞의 터짐: 들판 수류탄의 3kHz 위 앞머리
+    field = grab(raw, fs(752629), 0.0, 1.0, 30)
+    crack = sosfilt(sos("highpass", 3000), field) * np.exp(-np.arange(len(field)) / RATE / 0.12)
+    place(out, crack / (np.abs(crack).max() + 1e-12) * 0.55, 0)
+    # 몸을 치는 낮은 쿵: 같은 녹음을 0.4 빠르기로 늘인 90Hz 아래
+    thump = even(lowpass(stretch(field, 0.4), 90), 1.2)
+    place(out, thump * 0.8, 0)
+    # 잔해: 무거운 돌과 콘크리트 덩이가 떨어진다 (뒤로 갈수록 드물고 작다)
+    chunks = [grab(raw, fs(513694), 0.10, 0.3), grab(raw, fs(321477), 0.0, 0.2)]
+    for at in np.sort(rng.uniform(0.5, 4.5, 34)):
+        src = chunks[rng.integers(len(chunks))]
+        m = int(rng.uniform(0.03, 0.08) * RATE)
+        i = rng.integers(0, max(1, len(src) - m))
+        piece = sosfilt(sos("bandpass", [300, 5000], 2), src[i : i + m] * np.hanning(m))
+        g = 0.32 * np.exp(-(at - 0.5) / 2.2) * rng.uniform(0.4, 1.0)
+        place(out, g * piece / (np.abs(piece).max() + 1e-9), at)
+    place(out, debris(raw, rng, 4.0, 70, 0.2, 3.5) * 0.18, 0)
+    # 끝 0.8초는 부드럽게 (이미 바탕 아래)
+    f = int(0.8 * RATE)
+    out[-f:] *= np.linspace(1, 0, f) ** 2
+    return finish(out, BOMB_SECONDS)
+
+
 # 손 소리 파일과 변주 수
 HANDS = {
     "draw_rifle": 1, "draw_pistol": 1, "draw_sniper": 1, "draw_knife": 1,
@@ -610,6 +652,7 @@ def all_sounds(raw):
     for name, n in GRENADES.items():
         for k in range(n):
             out[f"grenade_{name}_{k + 1}" if n > 1 else f"grenade_{name}"] = grenade(raw, name, k)
+    out["bomb_explode"] = bomb(raw)
     return out
 
 
@@ -629,8 +672,15 @@ FORMATS = {
 }
 
 
-def encode(wav_path, out_path, fmt):
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav_path, *FORMATS[fmt], out_path], check=True)
+# 이름마다 따로 정한 비트레이트 (폭탄 폭발은 9.5초로 길고 거의 낮은 소리라 32k. 소리 파일 예산 docs/소리.md 3.4)
+BITRATE = {"bomb_explode": "32k"}
+
+
+def encode(wav_path, out_path, fmt, name=None):
+    args = list(FORMATS[fmt])
+    if name in BITRATE and "-b:a" in args:
+        args[args.index("-b:a") + 1] = BITRATE[name]
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", wav_path, *args, out_path], check=True)
 
 
 def main():
@@ -657,7 +707,7 @@ def main():
         info[name] = {"seconds": round(len(x) / RATE, 3), "lead_ms": round(lead, 2), "peak_db": round(20 * np.log10(np.abs(x).max()), 2)}
         if not a.wav:
             ext = a.format.split(".")[-1]
-            encode(wav, os.path.join(a.out, f"{name}.{ext}"), a.format)
+            encode(wav, os.path.join(a.out, f"{name}.{ext}"), a.format, name)
             os.remove(wav)
     if not a.wav:
         os.rmdir(tmp)

@@ -10,7 +10,11 @@ export const HAND_GAIN = 0.09; // 손 소리는 총소리보다 12dB 쯤 작게
 export const STEP_GAIN = { metal: 0.11, other: 0.14 }; // 발소리 (쇠바닥은 조금 작게)
 export const SHOT_GAIN = { rifle: 0.42, pistol: 0.7, sniper: 0.85 };
 export const BURST_GAIN = { frag: 0.95, flash: 0.75, smoke: 1.1 };
-export const BOMB_GAIN = { beep: 0.32, key: 0.16, defuse: HAND_GAIN * 1.6 };
+export const BOMB_GAIN = { beep: 0.32, key: 0.16, defuse: HAND_GAIN * 1.6, explode: 1.0 };
+// 폭탄 폭발이 거리에 따라 줄어드는 셈 (2026-11-17, 기획서 5-7 넷째 지시, docs/소리.md 3.5): 다른 소리의 rolloff 1.2 (AIR) 대신 이 값으로
+// 천천히 준다 (3m 1, 10m 0.63, 30m 0.31, 68m 0.16). 라운드를 가르는 소리라 맵 어디서나 가까운 총소리보다 크게 들린다. 고음은 다른 소리와
+// 같은 셈으로 거리만큼 걸러 먼 느낌은 남는다
+export const BOMB_HEAR = { rolloff: 0.25 };
 
 // 폭탄 소리의 박자 (기획서 4-2): 똑딱임은 1초마다, 터지기 fastFrom 초 전부터 간격이 fastStart 에서 fastEnd 로 고르게 준다.
 // 설치 중의 숫자판 버튼은 keyEvery 초, 해체 중의 딸깍은 defuseEvery 초마다. 불빛은 ledSeconds
