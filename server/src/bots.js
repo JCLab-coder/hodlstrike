@@ -24,6 +24,9 @@ export function botMapOf(plan) {
   return m;
 }
 
+// 방 하나가 한 틱에 새로 셈할 길 수 (2026-11-16, 기억에 있는 길은 세지 않는다). 이 맥에서 새 길 하나가 0.5 ~ 2ms, 서울 small 기계는
+// 그 서너 배라 셋이면 한 틱 봇 판단에 길 찾기가 10ms 를 넘지 않는다 (서버 틱 16.7ms 안)
+const BOT_ROUTES_PER_TICK = 6;
 const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false };
 
 export const isBot = (seat) => !!seat.bot;
@@ -108,6 +111,8 @@ export function stepBots(room) {
   const map = bots[0].bot.senses.map ?? null;
   const calls0 = map?.calls ? { ...map.calls } : null;
   room.boards ??= createBoards();
+  // 이 방의 이 틱에 새로 셈할 길 수 (shared/bot/map.js 의 routeAllowed. 지도는 방들이 함께 쓰나 방의 봇 틱은 이 안에서 끝난다)
+  if (map) map.routeLeft = BOT_ROUTES_PER_TICK;
   // 봇 한 명 한 틱의 시간 (하네스가 room.botTimes 를 켤 때만 적는다, harness/botcheck.mjs 의 성능 줄. 기획서 5-5)
   const times = room.botTimes;
   for (const seat of bots) {
@@ -137,6 +142,7 @@ export function stepBots(room) {
   room.botMs = Math.max(room.botMs ?? 0, ms);
   if (calls0) (part.route = map.calls.route - calls0.route), (part.line = map.calls.line - calls0.line);
   room.botPart = part;
+  if (map) map.routeLeft = null;
   return ms;
 }
 

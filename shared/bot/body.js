@@ -7,7 +7,7 @@
 //  - 쏘기 버릇: 겨눈 점에서 fireWithinDeg 안이면 burstShots 발을 쏘고 burstRest 틱 쉰다. 다음 묶음은 어긋남을 다시 고른다
 // 수치는 docs/봇.md 2-3 의 몸 수치 표와 같아야 한다 (harness/botmind.mjs 가 견준다). 같은 씨앗, 같은 알아챈 것이면 같은 input
 
-import { clearanceAt, findRoute, lineBlocked, spotsNear, walkable } from "./map.js";
+import { clearanceAt, findRoute, routeAllowed, lineBlocked, spotsNear, walkable } from "./map.js";
 import { GRENADE } from "../config.js";
 import { weaponDef } from "../weapons.js";
 import * as dm from "../sim/dmath.js";
@@ -76,7 +76,8 @@ function walkTo(b, pc, goal, arrive) {
   // 목표 가까이에서 막혔으면 (다른 사람이 그 자리에 서 있다) 다 온 것으로 친다. 목표가 바뀔 때까지
   if (b.parked && dm.hypot(goal[0] - b.parked[0], goal[1] - b.parked[1]) <= MOVE.reroute) return { keys, moveYaw: null, arrived: true };
   b.parked = null;
-  if (!b.route || !b.goal || dm.hypot(goal[0] - b.goal[0], goal[1] - b.goal[1]) > MOVE.reroute) {
+  // 새 길은 이 틱의 셈할 길 수 안에서만 (map.js 의 routeAllowed). 넘으면 이 틱은 옛 길로 걷거나 (옛 길이 없으면) 선다
+  if ((!b.route || !b.goal || dm.hypot(goal[0] - b.goal[0], goal[1] - b.goal[1]) > MOVE.reroute) && routeAllowed(b.map, here, goal)) {
     if (!b.goal || dm.hypot(goal[0] - b.goal[0], goal[1] - b.goal[1]) > MOVE.reroute) b.stuckOnGoal = 0;
     b.goal = goal.slice(0, 2);
     b.route = findRoute(b.map, here, b.goal);

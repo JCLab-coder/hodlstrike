@@ -6,7 +6,7 @@
 // 알림판이 없으면 (5-3 의 하네스 판) 저마다 고른다. 같은 씨앗, 같은 알아챈 것이면 같은 판단.
 // 자유 방 (라운드가 없다, 5-7): 찾아다니기 (hunt).
 
-import { findRoute, lineBlocked, openAround, randomSpot, spotsNear } from "./map.js";
+import { findRoute, lineBlocked, routeAllowed, openAround, randomSpot, spotsNear } from "./map.js";
 import { BOMB } from "../rules.js";
 import * as dm from "../sim/dmath.js";
 
@@ -270,7 +270,7 @@ function newRound(m, pc, r) {
 // 다르고, 지금 상대 쪽 길이 트인 (e 가 그 칸에서 보일 수 있는, 눈 높이 탄 판정 선) 칸 가운데 나에게서 가까운 것
 function flankSpot(m, here, c) {
   const key = `${c.from}:${c.tick}`;
-  if (m.flankFor === key) return m.flankAt;
+  if (m.flankFor === key) return m.flankScan ? flankStep(m) : m.flankAt;
   m.flankFor = key;
   const e = c.at;
   const ref = bearing(e, c.by ?? here);
@@ -288,25 +288,38 @@ function flankSpot(m, here, c) {
     }
   }
   cands.sort((a, b) => dist(a, here) - dist(b, here));
-  // 가는 길에서 끝 flankHide 전까지 상대 자리가 보이지 않는 칸 (가까운 넷만 길을 찾아 본다). 없으면 돌지 않는다
+  // 가는 길에서 끝 flankHide 전까지 상대 자리가 보이지 않는 칸 (가까운 넷만 길을 찾아 본다). 없으면 돌지 않는다.
+  // 길 찾기는 틱마다 하나씩 (2026-11-16: 한 틱에 넷을 찾아 서울 서버에서 봇 판단이 한 틱 23.7ms, 33ms 넘은 1초 7 / 595)
   m.flankAt = null;
-  for (const q of cands.slice(0, 4)) {
-    const route = findRoute(m.map, here, q);
-    if (!route) continue;
+  m.flankScan = { from: here.slice(0, 2), e, cands: cands.slice(0, 4), i: 0 };
+  return flankStep(m);
+}
+
+// 돌아 들어갈 칸의 후보 하나의 길을 본다 (flankSpot). 다 보았거나 찾으면 flankScan 을 지운다
+function flankStep(m) {
+  const sc = m.flankScan;
+  const q = sc.cands[sc.i];
+  if (!q) return (m.flankScan = null);
+  if (!routeAllowed(m.map, sc.from, q)) return null;
+  sc.i += 1;
+  const route = findRoute(m.map, sc.from, q);
+  if (route) {
     let left = 0;
     let seen = false;
     for (let i = route.length - 1; i > 0 && !seen; i--) {
       left += dist(route[i], route[i - 1]);
       if (left < MIND.flankHide) continue;
       const p = route[i - 1];
-      seen = !lineBlocked(m.map, [p[0], p[1], MIND.standEye], [e[0], e[1], 1.1]);
+      seen = !lineBlocked(m.map, [p[0], p[1], MIND.standEye], [sc.e[0], sc.e[1], 1.1]);
     }
     if (!seen) {
       m.flankAt = q;
-      break;
+      m.flankScan = null;
+      return q;
     }
   }
-  return m.flankAt;
+  if (sc.i >= sc.cands.length) m.flankScan = null;
+  return null;
 }
 
 // at 둘레 1.5m 안의 가장 가까운 걷는 칸 (0.5m 칸으로 어림해 잠깐 쥔다)

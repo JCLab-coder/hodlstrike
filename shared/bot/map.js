@@ -753,6 +753,21 @@ function nextHops(m) {
 }
 
 /**
+ * 이 틱에 from 에서 to 까지 길을 찾아도 되는가 (2026-11-16, 서울의 봇 방 틱 일). 서버의 봇 틱 (server/src/bots.js 의 stepBots) 은
+ * 틱마다 m.routeLeft 에 방 하나의 새로 셈할 길 수를 두고, 펴 둔 길 기억에 없는 길 (셈하는 길) 은 그 안에서만 찾는다. 기억에 있는 길과
+ * routeLeft 가 없는 때 (하네스의 장면 판) 는 늘 된다. 한 틱에 봇 여럿이 한꺼번에 새 길을 찾아 서울 서버에서 봇 판단이 한 틱 23.7ms 였다
+ */
+export function routeAllowed(m, from, to) {
+  if (m.routeLeft == null) return true;
+  const s0 = locate(m, from[0], from[1]);
+  const t0 = locate(m, to[0], to[1]);
+  if (s0 === null || t0 === null || m.routes.has(s0 * m.nx * m.ny + t0)) return true;
+  if (m.routeLeft <= 0) return false;
+  m.routeLeft -= 1;
+  return true;
+}
+
+/**
  * from 에서 to 까지의 길 ([x, y] 점들, 처음은 from, 끝은 to). 닿지 못하면 null.
  * from 과 to 는 지도의 걷는 칸 둘레(가장 가까운 걷는 칸)에서 시작하고 끝난다.
  */
