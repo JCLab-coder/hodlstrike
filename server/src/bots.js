@@ -27,6 +27,8 @@ export function botMapOf(plan) {
 // 방 하나가 한 틱에 새로 셈할 길 수 (2026-11-16, 기억에 있는 길은 세지 않는다). 이 맥에서 새 길 하나가 0.5 ~ 2ms, 서울 small 기계는
 // 그 서너 배라 셋이면 한 틱 봇 판단에 길 찾기가 10ms 를 넘지 않는다 (서버 틱 16.7ms 안)
 const BOT_ROUTES_PER_TICK = 6;
+// 준비 첫 틱의 라운드 채비를 한 틱에 이만큼씩 자리 차례로 (shared/bot/mind.js 의 roundSlot, 2026-11-16 서울의 준비 틱 튐)
+const BOT_ROUND_PER_TICK = 2;
 const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false };
 
 export const isBot = (seat) => !!seat.bot;
@@ -115,7 +117,8 @@ export function stepBots(room) {
   if (map) map.routeLeft = BOT_ROUTES_PER_TICK;
   // 봇 한 명 한 틱의 시간 (하네스가 room.botTimes 를 켤 때만 적는다, harness/botcheck.mjs 의 성능 줄. 기획서 5-5)
   const times = room.botTimes;
-  for (const seat of bots) {
+  for (const [i, seat] of bots.entries()) {
+    seat.bot.brain.mind.roundSlot = Math.floor(i / BOT_ROUND_PER_TICK);
     const a = times ? performance.now() : 0;
     const b = seat.bot;
     const s0 = performance.now();

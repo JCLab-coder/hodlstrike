@@ -659,8 +659,11 @@ export function decide(m, pc) {
   if (pc.me && !pc.me.dead && !r) return hunt(m, pc);
   if (!pc.me || pc.me.dead || !r) return { task: "none", goal: null };
   const key = `${r.round}:${r.attack}:${r.since}`;
-  if (r.phase === "prep" && m.roundKey !== key) (m.roundKey = key), newRound(m, pc, r);
-  if (!m.site) newRound(m, pc, r);
+  // 라운드 채비는 준비가 열린 뒤 m.roundSlot 틱에 (2026-11-16, 서울: 준비 첫 틱에 봇 열이 한꺼번에 채비해 방마다 봇 판단 9ms, 두 방이
+  // 같은 틱이라 서버 틱 33ms 를 넘었다). 서버의 봇 틱이 자리 차례로 둘씩 나눠 준다 (server/src/bots.js). 차례를 바꾸면 알림판에 말하는
+  // 차례가 바뀌어 역할과 자리가 다른 봇에게 가고, 그것만으로 보통 대 보통 공격 승이 61.5% 에서 35.8% 로 옮았다 (400라운드). 준비 동안은 몸이 묶여 있다
+  if (r.phase === "prep" && m.roundKey !== key && pc.tick - r.since >= (m.roundSlot ?? 0)) (m.roundKey = key), newRound(m, pc, r);
+  if (!m.site && r.phase !== "prep") newRound(m, pc, r);
   if (r.phase !== "fight" || r.result) return { task: "wait", goal: null };
   // 맞닥뜨림 알림 (5-7 셋째 지시): 상대가 보이면 MIND.contactEvery 틱마다 알림판에 그 자리와 내 자리 (사람이 '적 봤다, 큰길' 하는 만큼)
   const foe = pc.seen.find((x) => x.team !== pc.me.team);
