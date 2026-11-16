@@ -63,7 +63,7 @@ if (!mods.ready) {
 // 감각 수치 표와 코드가 같은가 (표를 고치고 코드를 잊거나 거꾸로)
 const codeP = mods.SENSES.SENSE;
 const diffs = [];
-for (const lv of ["easy", "normal"]) for (const [k, v] of Object.entries(PARAMS[lv])) if (Math.abs((codeP[lv]?.[k] ?? NaN) - v) > 1e-9) diffs.push(`${lv}.${k} 표 ${v} 코드 ${codeP[lv]?.[k]}`);
+for (const lv of Object.keys(PARAMS)) for (const [k, v] of Object.entries(PARAMS[lv])) if (Math.abs((codeP[lv]?.[k] ?? NaN) - v) > 1e-9) diffs.push(`${lv}.${k} 표 ${v} 코드 ${codeP[lv]?.[k]}`);
 console.log(`감각 수치 표와 코드: 다른 것 ${diffs.length}${diffs.length ? ` (${diffs.join(", ")})` : ""}`);
 
 const { plan, COL, G } = mods;

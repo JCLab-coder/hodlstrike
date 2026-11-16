@@ -110,7 +110,9 @@
     "humanplay": "node humanplay.mjs",
     "seoulbots": "node seoulbots.mjs",
     "newcomer": "node newcomer.mjs",
-    "roomlist": "node roomlist.mjs"
+    "roomlist": "node roomlist.mjs",
+    "mapwell": "node mapwell.mjs",
+    "botpick": "node botpick.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

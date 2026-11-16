@@ -6,7 +6,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import { createBombSession } from "./bomblib.mjs";
 import { attachMind, createJudge, loadSrc, mindsTick, readTables, trimSteps } from "./botsenselib.mjs";
 
-const { root, docsRoot, rounds, seed, trace, normalTeam = "wolf" } = workerData;
+const { root, docsRoot, rounds, seed, trace, normalTeam = "wolf", hi = "normal", lo = "easy" } = workerData; // hi, lo: 두 팀의 난이도 (normalTeam 이 hi, 5-7 셋째 지시에서 어려움 대 보통을 더함)
 const mods = await loadSrc(root);
 const { params } = readTables(docsRoot);
 const botMap = mods.MAP.buildBotMap(mods.plan);
@@ -15,7 +15,7 @@ const { plan } = mods;
 const people = [];
 // 보통 팀: 워커 절반은 청랑(공격으로 시작), 절반은 적호(수비로 시작). 한쪽이 일찍 이겨 판이 전반에 끝나도 공수가 반씩 섞인다
 const easyTeam = normalTeam === "wolf" ? "tiger" : "wolf";
-for (let k = 0; k < 5; k++) people.push({ name: `n${k}`, team: normalTeam, level: "normal" }, { name: `e${k}`, team: easyTeam, level: "easy" });
+for (let k = 0; k < 5; k++) people.push({ name: `n${k}`, team: normalTeam, level: hi }, { name: `e${k}`, team: easyTeam, level: lo });
 const s = createBombSession(mods.R, mods.P, plan, people, { mode: "bomb", seed });
 s.bots.forEach((me, k) => attachMind(mods, botMap, me, { level: people[k].level, seed: seed * 100 + k }));
 const J = createJudge(mods, params);

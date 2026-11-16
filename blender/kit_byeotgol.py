@@ -130,6 +130,9 @@ CUSTOM = [
     ("table", "실내 나무 탁자 (1.2m x 0.8m)"),
     ("sacks", "실내 자루 더미 (0.9m)"),
     ("lamp", "실내 등 (천장에 매단 쇠 등갓)"),
+    ("well", "우물 돌 둘레 (지름 1.6m, 높이 0.86m, 나무 뚜껑)"),
+    ("well_frame", "우물 도르래 틀 (기둥 둘, 가로대, 도르래, 두레박)"),
+    ("stall", "장터 좌판 (나무 탁자, 기둥 넷, 천 차양, 물건 상자 둘)"),
 ]
 
 # 조각이 맵에서 하는 일. 담과 바닥만 모래빛을 잰다 (docs/화풍.md 2.4). 쇠, 나무, 천은 모래빛이 아니다
@@ -143,6 +146,7 @@ ROLE = {
     "trim_dark": "그 밖", "gate_frame": "담", "drum": "그 밖",
     "gate_open": "담", "wall_window": "담", "floor_wood": "그 밖",
     "pillar": "그 밖", "table": "그 밖", "sacks": "그 밖", "lamp": "그 밖",
+    "well": "그 밖", "well_frame": "그 밖", "stall": "그 밖",
 }
 
 # 모래빛 기준이 되는 사진 (docs/화풍.md 2.4). 볕에 바랜 흙 회벽, 흙벽돌, 사암 담, 마른 흙바닥의 CC0 사진.
@@ -606,6 +610,61 @@ def build_custom(pid, mats, collection):
         add_box(bm, (0.04, 0.04, 0.3), (0, 0, -0.15), 0, mats["rust"]["tile"])
         add_box(bm, (0.28, 0.28, 0.16), (0, 0, -0.38), 0, mats["rust"]["tile"])
         return finish(pid, bm, [mats["rust"]], collection)
+    if pid == "well":
+        # 우물터의 우물 (기획서 5-7 셋째 지시, docs/맵.md 3.17): 돌로 쌓은 둘레를 상자 셋 (가로로 긴 것, 세로로 긴 것, 가운데 네모) 으로
+        # 겹쳐 둥근 꼴로. 평면도의 collision.props.well 과 같은 상자다 (그림과 충돌이 같아야 한다, harness/mapsolid.mjs).
+        # 위에 어두운 나무 뚜껑을 둘레보다 5mm 높게 얹는다 (같은 높이면 면이 겹쳐 깜박인다)
+        # 높이 0.86m (세우기 검사가 발 높이 0.9m 로 자르므로 꼭 그 높이에 윗면을 두지 않는다)
+        H = 0.86
+        add_box(bm, (1.6, 0.9, H), (0, 0, H / 2), 0, mats["stone"]["tile"])
+        add_box(bm, (0.9, 1.6, H), (0, 0, H / 2), 0, mats["stone"]["tile"])
+        add_box(bm, (1.36, 1.36, H), (0, 0, H / 2), 0, mats["stone"]["tile"])
+        add_box(bm, (0.9, 0.9, 0.005), (0, 0, H + 0.0025), 1, mats["shutter"]["tile"])
+        return finish(pid, bm, [mats["stone"], mats["shutter"]], collection)
+    if pid == "well_frame":
+        # 우물 도르래 틀: 둘레 바깥 동서쪽에 기둥 둘 (0.14m, 2.2m), 그 위 가로대, 가운데 도르래, 줄, 두레박. 평면도의 collision.props.well_frame 과 같다
+        for sx in (-0.86, 0.86):
+            add_box(bm, (0.14, 0.14, 2.2), (sx, 0, 1.1), 0, mats["timber"]["tile"])
+        add_box(bm, (1.86, 0.1, 0.1), (0, 0, 2.15), 0, mats["timber"]["tile"])
+        add_box(bm, (0.08, 0.2, 0.2), (0, 0, 2.0), 0, mats["timber"]["tile"])
+        add_box(bm, (0.02, 0.02, 0.6), (0, 0, 1.6), 1, mats["rust"]["tile"])
+        add_box(bm, (0.3, 0.3, 0.3), (0, 0, 1.15), 0, mats["timber"]["tile"])
+        return finish(pid, bm, [mats["timber"], mats["rust"]], collection)
+    if pid == "stall":
+        # 장터 좌판 (기획서 5-7 셋째 지시: 장터에 이름에 맞는 것이 보이게): 탁자 (실내 탁자와 같은 꼴), 모서리 기둥 넷 (2.25m), 머리 위 천 차양
+        # (2.2 ~ 2.45m, 눈 높이 위라 시야를 바꾸지 않는다), 탁자 위 물건 상자 둘. 평면도의 collision.props.stall 과 같은 상자다
+        add_box(bm, (1.2, 0.8, 0.08), (0, 0, 0.76), 0, mats["timber"]["tile"])
+        for sx in (-0.5, 0.5):
+            for sy in (-0.3, 0.3):
+                add_box(bm, (0.08, 0.08, 0.72), (sx, sy, 0.36), 0, mats["timber"]["tile"])
+        for sx in (-0.7, 0.7):
+            for sy in (-0.5, 0.5):
+                add_box(bm, (0.06, 0.06, 2.25), (sx, sy, 1.125), 0, mats["timber"]["tile"])
+        add_box(bm, (0.3, 0.25, 0.22), (-0.3, 0.05, 0.91), 1, mats["cloth"]["tile"])
+        add_box(bm, (0.28, 0.28, 0.18), (0.3, -0.05, 0.89), 0, mats["timber"]["tile"])
+        # 차양: 앞뒤 끝(2.2m)에서 가운데 마루(2.45m)로 솟은 천. 마루를 따라 세 군데 묶어 그 사이가 처진다.
+        # 평평한 판 차양은 햇빛을 고르게 받아 매끈한 단색 면으로 재졌다 (flat 0.387, docs/화풍.md 2.3, 2026-11-16)
+        nx, ny, ties, rise, sag = 12, 8, 3, 0.25, 0.35
+        grid = []
+        for i in range(nx + 1):
+            x = -0.8 + 1.6 * i / nx
+            droop = 1 - sag * (1 - math.cos(2 * math.pi * ties * i / nx)) / 2
+            row = []
+            for j in range(ny + 1):
+                y = -0.6 + 1.2 * j / ny
+                row.append(bm.verts.new((x, y, 2.2 + rise * (1 - abs(y) / 0.6) * droop)))
+            grid.append(row)
+        sheet = []
+        for i in range(nx):
+            for j in range(ny):
+                sheet.append(bm.faces.new((grid[i][j], grid[i + 1][j], grid[i + 1][j + 1], grid[i][j + 1])))
+        bm.normal_update()
+        uv = bm.loops.layers.uv.verify()
+        for f in sheet:
+            f.material_index = 1
+            for loop in f.loops:
+                loop[uv].uv = ((loop.vert.co.x + 0.8) / 2, (loop.vert.co.y + 0.6) / 2)
+        return finish(pid, bm, [mats["timber"], mats["cloth"]], collection)
     if pid == "drum":
         # 지붕에 올리는 드럼통. 열 모서리 기둥
         n, r, h = 10, 0.3, 0.9

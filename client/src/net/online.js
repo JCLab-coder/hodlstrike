@@ -20,7 +20,8 @@ import { createChat } from "./chat.js";
 
 const TEAM_NAME = { wolf: "청랑", tiger: "적호" };
 const CHAT_ERRORS = { chattext: "채팅은 1 ~ 120자로 보내 주세요", chatfast: "채팅을 너무 빨리 보냈습니다 (1초에 3줄까지)" };
-const ERRORS = { badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: "그 방이 없습니다 (사람이 없으면 1분 뒤 사라집니다)", full: "방이 꽉 찼습니다 (10명)", teamfull: "그 팀이 꽉 찼습니다 (5명)", busy: "서버에 방이 너무 많습니다", protocol: "게임을 새로 고쳐 주세요 (판이 다릅니다)" };
+const LEVEL_NAME = { easy: "쉬움", normal: "보통", hard: "어려움" };
+const ERRORS = { nobots: "사람끼리만 고른 방입니다", nothost: "방장만 봇을 바꿀 수 있습니다", badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: "그 방이 없습니다 (사람이 없으면 1분 뒤 사라집니다)", full: "방이 꽉 찼습니다 (10명)", teamfull: "그 팀이 꽉 찼습니다 (5명)", busy: "서버에 방이 너무 많습니다", protocol: "게임을 새로 고쳐 주세요 (판이 다릅니다)" };
 const NICK_KEY = "hodlstrike.nick";
 
 // game, plan: 화면의 내 판과 평면도 (서버에 붙으면 그 판을 서버의 시드와 시작 자리로 새로 시작한다).
@@ -101,7 +102,9 @@ let hitCount = 0;
         const name = document.createElement("b");
         name.textContent = r.name;
         const round = r.mode === "bomb" && r.round ? ` ${r.round}라운드` : "";
-        b.append(name, ` ${MODE_NAME[r.mode] ?? r.mode}${round}, 사람 ${r.people} 봇 ${r.bots}${r.open ? "" : ", 꽉 참"}`);
+        // 봇 칸 (5-7 셋째 지시): 봇과 함께인 방은 난이도, 사람끼리만 고른 방은 '봇 없음'
+        const bots = r.botsOn ? `봇 ${LEVEL_NAME[r.level] ?? ""} ${r.bots}` : "봇 없음";
+        b.append(name, ` ${MODE_NAME[r.mode] ?? r.mode}${round}, 사람 ${r.people}, ${bots}${r.open ? "" : ", 꽉 참"}`);
         b.addEventListener("click", (e) => {
           e.stopPropagation();
           if (r.open) start({ room: r.name });
@@ -111,10 +114,20 @@ let hitCount = 0;
       }),
     );
     // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/newcomer.mjs): 받은 목록의 방 이름
-    document.body.dataset.roomList = rooms.map((r) => `${r.name}:${r.mode}:${r.people}:${r.bots}`).join(",");
+    document.body.dataset.roomList = rooms.map((r) => `${r.name}:${r.mode}:${r.people}:${r.bots}:${r.botsOn ? r.level : "-"}`).join(",");
   }
   // 열린 방 목록은 배포 빌드의 첫 화면에서만 (기획서 5-7 둘째 지시). 하네스 빌드와 개발 서버, 플레이 프로그램(?play)의 페이지는
   // 서버 없이 혼자 도는 일이 많아 열지 않는다 (사람이 쓰는 배포 빌드에는 늘 서버가 있다)
+  // 방장의 봇 칸: 봇과 함께인 방의 방장에게만
+  function drawBotPanel() {
+    const box = document.getElementById("bot-panel");
+    if (!box) return;
+    const show = !!st.bots && st.host === st.me;
+    box.hidden = !show;
+    if (!show) return;
+    document.getElementById("bot-level-now").textContent = LEVEL_NAME[st.bots.level] ?? "";
+    for (const team of ["wolf", "tiger"]) document.getElementById(`bot-${team}-n`).textContent = String(st.botFill?.[team] ?? "");
+  }
   function listRooms(on) {
     if (on && (HARNESS_BUILD || new URLSearchParams(location.search).get("play"))) return;
     if (!on) {
@@ -203,6 +216,10 @@ let hitCount = 0;
       inRoomIfReady();
     } else if (msg.t === "roster") {
       st.players = msg.players;
+      st.host = msg.host ?? null;
+      st.bots = msg.bots ?? null;
+      st.botFill = msg.bots ? { ...msg.bots.fill } : null;
+      drawBotPanel();
       el.roster.replaceChildren(
         ...msg.players.map((p) => {
           const li = document.createElement("li");
@@ -274,9 +291,28 @@ let hitCount = 0;
   // 서버는 봇 없이 (3단계의 자유 방 검사들이 두 창 사이만 잰다). 하네스의 옛 길: 주소에 ?bots=0 이면 배포 빌드의 자유 방도 봇 없이
   // (harness/https.mjs 가 서울 배포본의 두 창을 봇 없는 자유 방의 같은 시작 자리에 세운다. 사람이 누르는 길은 그대로)
   const noBots = q.get("bots") === "0";
-  el.make.addEventListener("click", () => start({ create: true, ...mode, ...(mode.mode || HARNESS_BUILD || noBots ? {} : { bots: true }) }));
+  // 봇 고르기 (5-7 셋째 지시): 첫 화면의 칸 (넣음, 팀마다 몇 명까지, 난이도). 넣지 않으면 사람끼리만
+  const botPick = () => (document.getElementById("bot-on")?.checked === false ? null : { fill: Number(document.getElementById("bot-fill")?.value ?? 5), level: document.getElementById("bot-level")?.value ?? "normal" });
+  el.make.addEventListener("click", () => {
+    const b = mode.mode || HARNESS_BUILD || noBots ? null : botPick();
+    start({ create: true, ...mode, ...(b ? { bots: b } : {}) });
+  });
   // 첫 화면의 폭탄전 방은 봇과 함께 (기획서 5-4): 사람이 모자란 팀을 서버가 봇으로 채운다. 하네스의 옛 길(#make-room 과 ?mode=bomb)은 봇이 없다
-  el.makeBomb.addEventListener("click", () => start({ create: true, mode: "bomb", bots: true }));
+  el.makeBomb.addEventListener("click", () => {
+    const b = botPick();
+    start({ create: true, mode: "bomb", ...(b ? { bots: b } : {}) });
+  });
+  // 방장의 봇 칸: 누르면 팀마다 채울 수를 하나 더하거나 뺀다 (서버가 준비 동안 바로, 싸움 중이면 다음 준비에)
+  for (const team of ["wolf", "tiger"])
+    for (const [dir, d] of [["minus", -1], ["plus", 1]])
+      document.getElementById(`bot-${team}-${dir}`)?.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const now = st.botFill?.[team] ?? 5;
+        const fill = Math.max(1, Math.min(5, now + d));
+        st.botFill = { ...st.botFill, [team]: fill };
+        st.conn?.send({ t: "bots", team, fill });
+        drawBotPanel();
+      });
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
   // 닉네임 칸의 Enter: 링크로 왔으면 들어가기, 아니면 기본인 폭탄전 방 (기획서 4-8)
   el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : mode.mode ? el.make : el.makeBomb).click());
@@ -296,7 +332,8 @@ let hitCount = 0;
     },
     // 혼자 연습 (기획서 5-7, 배포 빌드): 서버에 혼자만 들어가는 연습 방을 열고 상대 팀은 봇 다섯
     practice() {
-      start({ create: true, mode: "free", bots: true, solo: true });
+      // 첫 화면에서 고른 난이도로 (5-7 셋째 지시). 혼자 연습은 상대가 있어야 하므로 '봇 넣기' 를 꺼도 봇은 들어온다
+      start({ create: true, mode: "free", bots: { fill: 5, level: document.getElementById("bot-level")?.value ?? "normal" }, solo: true });
     },
     // 재료를 다 불러와 게임 화면을 그리기 시작했다
     ready() {

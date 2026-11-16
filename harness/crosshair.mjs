@@ -651,7 +651,7 @@ async function findBackdrops(page) {
   // 가장 밝은 고른 담이 140.6 이었다 (동쪽 큰길에서 북서쪽 담). 하늘 238, 그늘 15
   const want = { "밝은 담": null, 그늘: null, 하늘: null };
   // 볕골에서 둘러볼 자리 (첫 블록에서는 마당과 골목 여섯 곳이었다. harness/spots.mjs)
-  const spots = [SPOTS.run.at, SPOTS.wall10.at, [52, 41], [16, 27], [78, 66], [40, 88]];
+  const spots = [SPOTS.run.at, SPOTS.wall10.at, [52, 41], [16, 27], SPOTS.floorStone.at, [40, 88]];
   await setCrossVisible(page, false);
   for (const [x, y] of spots) {
     for (const pitch of [0, 35]) {

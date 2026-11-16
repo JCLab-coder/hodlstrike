@@ -486,6 +486,25 @@ body.picking #net {
 }
 
 /* 폭탄 상태: 공격팀 화면에만, 라운드 줄 바로 아래 */
+/* 지점 이름 (기획서 5-7 셋째 지시): 지점 네모 안에 서 있으면. 준비의 할 일 칸 자리 (준비에는 시작 자리라 지점 밖이다) */
+#site-here {
+  position: fixed;
+  left: 50%;
+  top: calc(var(--hud-edge) + 14vh);
+  transform: translateX(-50%);
+  padding: 0.3vh 1.2vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-text, #fff);
+  font-size: max(16px, 2.2vh);
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#site-here[hidden] {
+  display: none;
+}
+
 #bomb-status {
   position: fixed;
   left: 50%;
@@ -960,6 +979,39 @@ body:has(#roundbar:not([hidden])) {
 
 #net .teams button.on {
   outline: 2px solid #f2c94c;
+}
+
+/* 봇 고르기 (기획서 5-7 셋째 지시): 첫 화면의 칸과 방장의 봇 칸 */
+#net .bot-pick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 8px;
+  font-size: 0.9em;
+}
+
+#net .bot-pick label {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  margin: 0;
+}
+
+#net .bot-pick input[type="checkbox"] {
+  width: auto;
+}
+
+#net .bot-pick select {
+  font: inherit;
+}
+
+#net .bot-panel {
+  margin-top: 8px;
+}
+
+#net .bot-panel button {
+  margin: 4px 2px 0;
+  padding: 2px 10px;
 }
 
 #roster {

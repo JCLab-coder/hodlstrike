@@ -43,6 +43,33 @@ export const MIND = {
   roamMax: 60,
   roamTicks: 1800,
   mateDeg: 25, // 보이는 같은 팀 쪽 이 안의 발소리는 그 사람 것으로 본다 (body.js 의 ALERT.mateDeg 와 같다)
+  // 5-7 셋째 지시 (팀이 나뉘어 다님, 사람처럼 싸우기)
+  roles: ["main", "main", "other", "back", "main"], // 공격의 역할: 말한 차례대로 (폭탄 주인은 늘 주력). back 은 받침이나 흔들기 (씨앗으로)
+  stageSpread: 6, // 모이는 자리를 이 반지름 안에서 고루 (한 덩어리로 서지 않게)
+  otherDelay: 120, // 다른 목은 '넘는다' 뒤 이 틱 (2초) 늦게
+  backDelay: 180, // 받침은 '넘는다' 뒤 이 틱 늦게 넘는다 (3초)
+  shakeTicks: 1800, // 흔들기는 싸움 30초까지 다른 지점 목에서 소리를 내고 그 뒤 고른 지점으로
+  holdChaseSeen: 10, // 설치 전 수비가 쫓는 본 상대: 지킬 자리에서 이 안, 그리고 숨은 지 holdHideTicks 넘게 (엄폐에서 지킨다)
+  holdHideTicks: 60,
+  contactEvery: 60, // 상대를 보면 알림판에 '맞닥뜨림' 을 이 틱마다 (사람이 팀 채팅으로 '적 봤다' 하는 만큼)
+  contactFresh: 150, // 이 틱 안의 맞닥뜨림만 돌아 들어간다
+  flankMin: 6, // 돌아 들어갈 자리: 상대 자리에서 이만큼 ~ flankMax, 알린 같은 팀 쪽과 flankDeg 넘게 다른 쪽
+  flankMax: 11,
+  flankDeg: 60,
+  crossDeg: 40, // 같은 목을 지키는 둘째 수비: 첫째와 (그 지점의 목마다) 목 가운데에서 본 각이 이만큼, 거리 crossGap 넘게 떨어진 자리부터
+  crossGap: 4,
+  fragMin: 8, // 세열: 숨은 상대 자리가 나에게서 이만큼 ~ fragMax, 같은 팀이 fragMate 안에 없을 때
+  fragMax: 25,
+  fragMate: 6,
+  fragMemory: 180, // 본 지 이 틱 안의 숨은 상대
+  nadeIn: { flash: 4, smoke: 6 }, // 목을 넘기 전: 섬광은 목 가운데에서 지점 쪽 4m, 연막은 6m 에
+  plantSpread: 3.5, // 설치 뒤 공격의 지킬 자리끼리 이만큼 넘게 (셋이 5m 안에서 한꺼번에 쓰러지지 않게. 5m 는 서로 받쳐 주지 못해 공격 승이 31% 로 떨어졌다)
+  flankHide: 4, // 돌아 들어가는 길: 끝 이만큼 전까지는 상대 자리가 보이지 않는 길
+  regroupFar: 12, // 모이는 자리는 폭탄에서 이만큼 넘게
+  smokeBomb: [5, 14], // 연막 속에서 해체: 폭탄에서 이 사이에 들면
+  togetherNear: 12, // 같이 들어가기: 뒤에서 오는 같은 팀이 이 안에 보이면
+  togetherWait: 120, // 이 틱 (2초) 까지 기다린다
+  coverRing: [2, 4], // 엄호: 해체하는 같은 팀 둘레 이 사이의 걷는 칸
 };
 
 const bearing = (a, b) => dm.atan2(-(b[0] - a[0]), b[1] - a[1]);
@@ -61,7 +88,49 @@ function mulberry32(seed) {
 // stay: { at, lookYaw, crouch } 이면 할 일 없이 그 자리에서 그쪽을 본다 (장면 판. crouch 면 앉아서, 5-7). 싸움은 몸이 그대로 한다
 // site: 그 지점으로 정한다 (장면 판, 5-5 의 '다른 지점으로 돌기'. 없으면 알림판과 씨앗으로 고른다)
 export function createMind({ map, seed = 1, stay = null, site = null }) {
-  return { map, rng: mulberry32(seed), stay, forceSite: site, task: null, score: -Infinity, roundKey: null, site: null, spot: null, look: null, say: [], order: 0, nadeMem: new Map(), dodge: null };
+  return { map, rng: mulberry32(seed), stay, forceSite: site, task: null, score: -Infinity, roundKey: null, site: null, spot: null, look: null, say: [], order: 0, nadeMem: new Map(), dodge: null, nadeDone: new Set(), role: "main" };
+}
+
+// 모이는 자리: pt 둘레 MIND.stageSpread 안의 걷는 칸을 방위로 늘어놓고 차례 k 에 고루 (차례 k 는 0 ~ 4). hideFrom (지점 id) 이 있으면
+// 그 지점의 지킬 자리 (내다보기, 낮은 엄폐, 엄폐) 의 선 눈에서 가슴이 보이지 않는 칸만 (사람은 상대 눈에 띄지 않는 데에 모인다. 5-7 셋째 지시:
+// 목 바깥 5m 에 모이니 내다보는 수비가 목 너머로 보고 15초 안에 싸움이 났다). 그런 칸이 없으면 가리지 않는다
+const hiddenMemo = new WeakMap();
+function stageSpot(m, pt, k, hideFrom = null) {
+  let spots = spotsNear(m.map, pt, MIND.stageSpread).filter((q) => dist(q, pt) >= 1.2);
+  if (hideFrom) {
+    const eyes = [...(m.map.peeks ?? []), ...(m.map.lows ?? []), ...m.map.covers].filter((c) => c.site === hideFrom).map((c) => [c.at[0], c.at[1], MIND.standEye]);
+    const key = `${hideFrom}:${pt[0].toFixed(1)},${pt[1].toFixed(1)}`;
+    // 지도와 지점과 자리로만 정해지므로 지도에 쥔다 (봇마다 쥐니 준비 한 틱에 공격 다섯이 같은 셈을 해, 시선 검사 4만 ~ 5만 번으로 봇 열 방의
+    // 한 틱이 20 ~ 33ms 로 튀었다, 2026-11-16 5-7 셋째 지시 botsolo. 서버가 켜질 때의 봇 데우기가 미리 채운다)
+    let memo = hiddenMemo.get(m.map);
+    if (!memo) hiddenMemo.set(m.map, (memo = new Map()));
+    let hid = memo.get(key);
+    if (!hid) {
+      hid = spots.filter((q) => eyes.every((e) => dist(e, q) > 30 || lineBlocked(m.map, e, [q[0], q[1], 1.1])));
+      memo.set(key, hid);
+    }
+    if (hid.length) spots = hid;
+  }
+  if (!spots.length) return spotsNear(m.map, pt, 3)[0] ?? null;
+  spots.sort((a, b) => bearing(pt, a) - bearing(pt, b));
+  return spots[Math.floor((k * spots.length) / 5) % spots.length];
+}
+// 모이는 자리의 숨은 칸을 지도에 미리 셈한다 (서버가 지도를 만들 때 한 번. 목마다 모이는 자리 셋: 주력, 흔들기 +2m, 받침 +4m)
+export function warmStages(map) {
+  const m = { map };
+  for (const ch of map.chokes) for (const out of [0, 2, 4]) stageSpot(m, outside(m, ch, MIND.stageOut + out), 0, ch.site);
+}
+// 목 바깥 (지점 가운데에서 목 가운데로 out 만큼 더)
+function outside(m, ch, out) {
+  const sc = siteCenter(siteOf(m.map, ch.site));
+  const d = dist(ch.mid, sc) || 1;
+  return [ch.mid[0] + ((ch.mid[0] - sc[0]) / d) * out, ch.mid[1] + ((ch.mid[1] - sc[1]) / d) * out];
+}
+// 목 안쪽 (지점 쪽으로 inn 만큼)
+function inside(m, ch, inn) {
+  const sc = siteCenter(siteOf(m.map, ch.site));
+  const d = dist(ch.mid, sc) || 1;
+  return [ch.mid[0] + ((sc[0] - ch.mid[0]) / d) * inn, ch.mid[1] + ((sc[1] - ch.mid[1]) / d) * inn];
 }
 
 // 지킬 자리로 쓰지 않는 엄폐 자리: 평면도의 열린 출입구(닫힌 문짝 말고) doorMeters 안이거나, 둘레 1.2m 의 걷는 칸 몫이 openShare
@@ -101,25 +170,38 @@ function newRound(m, pc, r) {
         m.say.push({ kind: "site", site: m.site, choke });
       }
       m.order = calls.filter((c) => c.kind === "go").length;
-      m.say.push({ kind: "go", site: m.site });
-      // 모이는 자리: 그 목의 바깥 (지점 가운데에서 목 가운데로 MIND.stageOut 만큼 더 나간 곳) 둘레의 걷는 칸을 차례로
-      const ch = m.map.chokes.find((c) => c.id === choke);
-      if (ch) {
-        const sc = siteCenter(siteOf(m.map, m.site));
-        const d = dist(ch.mid, sc) || 1;
-        const pt = [ch.mid[0] + ((ch.mid[0] - sc[0]) / d) * MIND.stageOut, ch.mid[1] + ((ch.mid[1] - sc[1]) / d) * MIND.stageOut];
-        const spots = spotsNear(m.map, pt, 3);
-        m.stage = spots.length ? spots[(m.order * 5) % spots.length] : null;
-      } else m.stage = null;
+      // 역할 (5-7 셋째 지시): 주력 셋은 고른 목, 다른 목 하나는 같은 지점의 다른 목, 받침이나 흔들기 하나 (사람 팀이 '셋은 큰길, 하나는 골목,
+      // 하나는 B 흔들어' 라고 말하는 만큼). 폭탄 주인은 늘 주력
+      const carrier = r.bomb?.carrier === me.id;
+      m.role = carrier || m.forceSite ? "main" : MIND.roles[m.order % MIND.roles.length];
+      // 받침 (흔들기는 뺐다: 다른 지점 목에 머물다 설치 뒤 돌아오는 수비의 길에서 마주쳐 해체 셈을 깎았다. 800라운드 판에서 흔들기를 되살리면 85.2%)
+      if (m.role === "back") m.role = "support";
+      m.say.push({ kind: "go", site: m.site, role: m.role });
+      let ch = m.map.chokes.find((c) => c.id === choke);
+      if (ch && m.role === "other") {
+        // 같은 지점의 다른 목 가운데 내 자리에서 가까운 것
+        const others = m.map.chokes.filter((c) => c.site === m.site && c.id !== choke).sort((a, c) => dist(a.mid, [me.x, me.y]) - dist(c.mid, [me.x, me.y]));
+        if (others.length) ch = others[0];
+      }
+      m.shake = null;
+      if (m.role === "shake") {
+        // 다른 지점의 목 가운데 내 자리에서 가까운 것 바깥에서 지킨다
+        const other = m.map.chokes.filter((c) => c.site !== m.site).sort((a, c) => dist(a.mid, [me.x, me.y]) - dist(c.mid, [me.x, me.y]))[0];
+        if (other) m.shake = { at: stageSpot(m, outside(m, other, MIND.stageOut + 2), m.order, other.site) ?? outside(m, other, MIND.stageOut), look: bearing(outside(m, other, MIND.stageOut), other.mid) };
+      }
+      m.choke = ch ?? null;
+      // 모이는 자리: 그 목의 바깥 (지점 가운데에서 목 가운데로 MIND.stageOut 만큼, 받침은 4m 더) 둘레를 고루 나눠 (한 덩어리로 서지 않게)
+      m.stage = ch ? stageSpot(m, outside(m, ch, MIND.stageOut + (m.role === "support" ? 4 : 0)), m.order, m.site) : null;
       m.staged = !m.stage;
       m.stageAt = null;
+      m.crossAt = null;
     } else {
       const n = (id) => calls.filter((c) => c.kind === "hold" && c.site === id).length;
       const fewest = Math.min(...sites.map((x) => n(x.id)));
       const pick = sites.filter((x) => n(x.id) === fewest);
       m.site = m.forceSite ?? pick[me.id % pick.length].id;
       m.order = n(m.site);
-      m.say.push({ kind: "hold", site: m.site });
+      m.holds = calls.filter((c) => c.kind === "hold" && c.site === m.site && c.at);
     }
   } else {
     m.stage = null;
@@ -132,11 +214,99 @@ function newRound(m, pc, r) {
   const plants = m.map.plants.filter((p) => p.site === m.site);
   const pickFrom = (arr) => (arr.length ? arr[Math.floor(m.rng() * arr.length)] : null);
   // 엄폐 자리는 차례로 나눈다 (같은 팀이 한 자리로 몰려 서로 밀지 않게). 알림판이 있으면 목마다 돌려 가며 (같은 길로 몰리지 않게)
-  const cover = covers.length ? (calls ? byChoke(covers, m.order) : covers[m.order % covers.length]) : null;
-  m.spot = cover ? { at: cover.at, choke: m.map.chokes.find((c) => c.id === cover.choke) } : { at: siteCenter(siteOf(m.map, m.site)), choke: null };
+  let cover = covers.length ? (calls ? byChoke(covers, m.order) : covers[m.order % covers.length]) : null;
+  // 수비의 자리 (5-7 셋째 지시, 알림판이 있을 때): 둘씩 같은 목을 맡는다 (차례 0, 1 은 그 지점의 첫 목, 2, 3 은 다음 목, 사람 팀의 '둘이 큰길을
+  // 엇갈려 본다'). 그 목의 자리는 내다보는 자리 (다리가 가리고 몸 위로 목을 본다), 낮은 엄폐 자리, 엄폐 자리 차례로. 같은 목을 먼저 맡은 사람이
+  // 있으면 그 목 가운데에서 본 각이 MIND.crossDeg 넘고 MIND.crossGap 넘게 떨어진 자리부터 (엇갈려 쏘기)
+  if (calls && !attack && covers.length) {
+    const sChokes = [...new Set(covers.map((c) => c.choke))];
+    const chId = sChokes[Math.floor(m.order / 2) % sChokes.length];
+    const ch = m.map.chokes.find((c) => c.id === chId);
+    const kind = (c) => (c.peek ? 0 : c.low ? 1 : 2);
+    const cands = [...(m.map.peeks ?? []).filter((p) => p.choke === chId), ...(m.map.lows ?? []).filter((p) => p.choke === chId), ...covers.filter((c) => c.choke === chId)].filter((c) => (m.holds ?? []).every((h) => dist(h.at, c.at) > 1.5));
+    const first = (m.holds ?? []).find((h) => h.choke === chId);
+    // 각: 그 지점의 목 가운데 둘 다 25m 안인 목마다 목 가운데에서 본 두 자리 사이 각의 가장 작은 것 (맡은 목 하나만 보면 곁의 다른 목에서는
+    // 둘이 같은 쪽에 섰다)
+    const siteCh = m.map.chokes.filter((c) => c.site === m.site);
+    const angle = (c) => {
+      if (!first || !ch) return Math.PI;
+      let worst = Math.PI;
+      for (const k of siteCh) {
+        if (k.id !== chId && (dist(k.mid, c.at) > 25 || dist(k.mid, first.at) > 25)) continue;
+        const d = bearing(k.mid, c.at) - bearing(k.mid, first.at);
+        worst = Math.min(worst, Math.abs(dm.atan2(dm.sin(d), dm.cos(d))));
+      }
+      return worst;
+    };
+    const good = (c) => !first || (angle(c) >= MIND.crossDeg * (Math.PI / 180) && dist(c.at, first.at) > MIND.crossGap);
+    cands.sort((x, y) => (good(y) ? 1 : 0) - (good(x) ? 1 : 0) || kind(x) - kind(y) || angle(y) - angle(x));
+    if (cands.length) cover = cands[0];
+    // 둘째인데 맞는 자리가 없으면: 목 가운데 둘레 5 ~ 13m 를 5도마다 훑어 지점 안, 목 가운데가 보이고 각이 맞는 걷는 칸 (다리가 가리는 칸부터,
+    // 그다음 목 가운데에서 10m 에 가까운 칸. 목 바로 앞 5m 에 서면 들어오는 공격을 너무 쉽게 막아 공격 승이 22% 로 떨어졌다)
+    if (first && ch && !(cover && good(cover))) {
+      const sr = siteOf(m.map, m.site).rect;
+      let best = null;
+      for (let a = 0; a < 360; a += 5)
+        for (let r = 5; r <= 13; r += 2) {
+          const q = spotsNear(m.map, [ch.mid[0] - dm.sin((a * Math.PI) / 180) * r, ch.mid[1] + dm.cos((a * Math.PI) / 180) * r], 0.4)[0];
+          if (!q || q[0] <= sr[0] + 0.5 || q[1] <= sr[1] + 0.5 || q[0] >= sr[2] - 0.5 || q[1] >= sr[3] - 0.5) continue;
+          const c = { at: q, choke: chId };
+          if (!good(c) || lineBlocked(m.map, [q[0], q[1], MIND.standEye], [ch.mid[0], ch.mid[1], 1.1])) continue;
+          const legs = lineBlocked(m.map, [ch.mid[0], ch.mid[1], MIND.standEye], [q[0], q[1], 0.5]) ? 0 : 1;
+          const sc = legs * 100 + Math.abs(dist(q, ch.mid) - 10);
+          if (!best || sc < best.sc) best = { sc, c: { ...c, peek: legs === 0 } };
+        }
+      if (best) cover = best.c;
+    }
+  }
+  m.spot = cover ? { at: cover.at, choke: m.map.chokes.find((c) => c.id === cover.choke), peek: !!cover.peek } : { at: siteCenter(siteOf(m.map, m.site)), choke: null };
+  if (calls && !attack) m.say.push({ kind: "hold", site: m.site, at: m.spot.at, choke: m.spot.choke?.id ?? null });
   m.plant = pickFrom(plants)?.at ?? siteCenter(siteOf(m.map, m.site));
   m.task = null;
   m.score = -Infinity;
+}
+
+// 돌아 들어갈 자리 (맞닥뜨림마다 한 번 고른다): 상대 자리 e 에서 flankMin ~ flankMax 의 걷는 칸 가운데, e 에서 본 알린 사람 쪽과 flankDeg 넘게
+// 다르고, 지금 상대 쪽 길이 트인 (e 가 그 칸에서 보일 수 있는, 눈 높이 탄 판정 선) 칸 가운데 나에게서 가까운 것
+function flankSpot(m, here, c) {
+  const key = `${c.from}:${c.tick}`;
+  if (m.flankFor === key) return m.flankAt;
+  m.flankFor = key;
+  const e = c.at;
+  const ref = bearing(e, c.by ?? here);
+  // 상대 자리 둘레 열여섯 쪽에서 flankMin ~ flankMax 의 걷는 칸 하나씩 (알린 사람 쪽과 flankDeg 넘게 다른 쪽, 상대가 보이는 칸)
+  const cands = [];
+  for (let k = 0; k < 16; k++) {
+    const a = ref + Math.PI + ((k - 7.5) / 16) * 2 * Math.PI;
+    const off = Math.abs(dm.atan2(dm.sin(a - ref), dm.cos(a - ref)));
+    if (off < MIND.flankDeg * (Math.PI / 180)) continue;
+    for (const r of [MIND.flankMin + 2, MIND.flankMax - 1]) {
+      const q = spotsNear(m.map, [e[0] - dm.sin(a) * r, e[1] + dm.cos(a) * r], 1.0)[0];
+      if (!q || lineBlocked(m.map, [q[0], q[1], MIND.standEye], [e[0], e[1], 1.1])) continue;
+      cands.push(q);
+      break;
+    }
+  }
+  cands.sort((a, b) => dist(a, here) - dist(b, here));
+  // 가는 길에서 끝 flankHide 전까지 상대 자리가 보이지 않는 칸 (가까운 넷만 길을 찾아 본다). 없으면 돌지 않는다
+  m.flankAt = null;
+  for (const q of cands.slice(0, 4)) {
+    const route = findRoute(m.map, here, q);
+    if (!route) continue;
+    let left = 0;
+    let seen = false;
+    for (let i = route.length - 1; i > 0 && !seen; i--) {
+      left += dist(route[i], route[i - 1]);
+      if (left < MIND.flankHide) continue;
+      const p = route[i - 1];
+      seen = !lineBlocked(m.map, [p[0], p[1], MIND.standEye], [e[0], e[1], 1.1]);
+    }
+    if (!seen) {
+      m.flankAt = q;
+      break;
+    }
+  }
+  return m.flankAt;
 }
 
 // at 둘레 1.5m 안의 가장 가까운 걷는 칸 (0.5m 칸으로 어림해 잠깐 쥔다)
@@ -166,13 +336,22 @@ function options(m, pc) {
   const recent = pc.memory.seen.filter((x) => x.team !== me.team);
   const o = {};
   // 목을 넘기 전 (5-4): 모이는 자리로. 셋이 모였거나, 닿은 지 stageWait, 싸움 stageMax, 같은 팀이 '넘는다' 를 알렸으면 넘는다
-  if (attack && !planted && !m.staged) {
+  // 역할마다 (5-7 셋째 지시): 주력은 둘이 곁에 보이면 (셋이 모임), 다른 목은 '넘는다' 를 들으면 함께, 받침은 '넘는다' 뒤 MIND.backDelay 늦게
+  const crossCall = (pc.team ?? []).find((c) => c.kind === "cross");
+  if (attack && !planted && !m.staged && m.role !== "shake") {
     if (m.stageAt === null && dist(here, m.stage) < 1.5) m.stageAt = pc.tick;
-    const mates = pc.seen.filter((x) => x.team === me.team && dist(x.at, m.stage) < MIND.stageNear).length;
-    const called = (pc.team ?? []).some((c) => c.kind === "cross");
-    if (called || pc.tick - r.since > MIND.stageMax || (m.stageAt !== null && (mates >= 2 || pc.tick - m.stageAt > MIND.stageWait)) || enemies.length) {
+    const mates = pc.seen.filter((x) => x.team === me.team && dist(x.at, here) < MIND.stageSpread + 2).length;
+    const waited = m.stageAt !== null && pc.tick - m.stageAt > MIND.stageWait;
+    const late = pc.tick - r.since > MIND.stageMax;
+    let go = false;
+    if (m.role === "support") go = (crossCall && pc.tick - crossCall.tick > MIND.backDelay) || late || enemies.length > 0;
+    // 다른 목은 '넘는다' 를 듣고 otherDelay 늦게 (사람 팀은 두 목의 때를 딱 맞추지 못한다. 같은 때에 넘으니 공격 승이 61 ~ 63% 로 금 밖이었다)
+    else if (m.role === "other") go = (crossCall && pc.tick - crossCall.tick > MIND.otherDelay) || late || enemies.length > 0 || (waited && pc.tick - m.stageAt > MIND.stageWait * 2);
+    else go = !!crossCall || late || enemies.length > 0 || (m.stageAt !== null && (mates >= 2 || waited));
+    if (go) {
       m.staged = true;
-      if (!called) m.say.push({ kind: "cross" });
+      m.crossAt = pc.tick;
+      if (!crossCall && m.role === "main") m.say.push({ kind: "cross" });
     }
   }
   const staging = attack && !planted && !m.staged;
@@ -189,9 +368,17 @@ function options(m, pc) {
       const sr = siteOf(m.map, m.site).rect;
       const inside = here[0] > sr[0] + 0.6 && here[1] > sr[1] + 0.6 && here[0] < sr[2] - 0.6 && here[1] < sr[3] - 0.6;
       const atSpot = inside || dist(here, m.plant) <= MIND.plantArrive + 0.05;
-      o.plant = { score: 90, intent: staging ? { goal: m.stage, arrive: 0.6 } : { goal: m.plant, arrive: MIND.plantArrive, use: atSpot, keepUse: b.planting?.id === me.id } };
+      o.plant = { score: 90, intent: staging ? { goal: m.stage, arrive: 0.6, gap: true, preaim: m.site } : { goal: m.plant, arrive: MIND.plantArrive, use: atSpot, keepUse: b.planting?.id === me.id, preaim: m.site } };
     }
-    if (!planted) o.goSite = { score: 50, intent: staging ? { goal: m.stage, arrive: 0.6, look: bearing(m.stage, siteCenter(siteOf(m.map, m.site))) } : { goal: m.spot.at, arrive: 0.6, look: m.spot.choke ? bearing(m.spot.at, m.spot.choke.mid) : null } };
+    const shaking = m.role === "shake" && m.shake && pc.tick - r.since < MIND.shakeTicks;
+    if (!planted) o.goSite = { score: 50, intent: shaking ? { goal: m.shake.at, arrive: 0.6, look: m.shake.look, crouch: dist(here, m.shake.at) < 0.8 } : staging ? { goal: m.stage, arrive: 0.6, look: bearing(m.stage, siteCenter(siteOf(m.map, m.site))), gap: true, preaim: m.site } : { goal: m.spot.at, arrive: 0.6, look: m.spot.choke ? bearing(m.spot.at, m.spot.choke.mid) : null, gap: true, preaim: m.site } };
+    // 목을 넘기 전 (5-7 셋째 지시): 넘는 때에 주력 첫째는 섬광, 둘째는 연막, 다른 목은 섬광을 목 너머 지점 쪽으로 (사람처럼 넘기 직전에)
+    const nadeType = !planted && m.crossAt !== null && pc.tick - m.crossAt < 180 && m.choke ? (m.role === "main" ? (m.order === 0 ? "flash" : m.order === 1 ? "smoke" : null) : m.role === "other" ? "flash" : null) : null;
+    const nadeKey = nadeType ? `${m.roundKey}:${nadeType}` : null;
+    if (nadeType && !m.nadeDone.has(nadeKey) && !enemies.length && b.carrier !== me.id) {
+      const at = inside(m, m.choke, MIND.nadeIn[nadeType]);
+      o.nade = { score: 93, intent: { goal: null, throw: { type: nadeType, at: [at[0], at[1], 0.2], key: nadeKey }, noPreaim: true } };
+    }
     if (planted && b.at) {
       // 알림판이 있으면 (5-4) 설치한 지점 안의 엄폐 자리를 차례로 (지점 안에서 지킨다), 없으면 폭탄 14m 안의 엄폐 자리를 자리 번호로
       // 설치마다 한 번 고른다
@@ -203,11 +390,16 @@ function options(m, pc) {
         const order = (arr) => arr.map((c) => [seesBomb(c) ? 0 : 1, dist(c.at, b.at), c]).sort((a, c) => a[0] - c[0] || a[1] - c[1]).map((x) => x[2]);
         const inSite = pc.team ? order(m.map.covers.filter((c) => c.site === siteAt(m.map, b.at) && !byDoor(m.map, c.at))) : [];
         const list = inSite.length ? inSite : order(m.map.covers.filter((c) => dist(c.at, b.at) < 14 && !byDoor(m.map, c.at)));
-        m.holdSpot = list.length ? list[(inSite.length ? m.order : me.id) % list.length] : { at: b.at.slice(0, 2), choke: null };
+        // 서로 MIND.plantSpread 넘게 떨어진 자리부터 (5-7 셋째 지시: 폭탄 둘레에 몰려 한 번에 셋이 쓰러졌다)
+        const spreadL = [];
+        for (const c of list) if (spreadL.every((q) => dist(q.at, c.at) > MIND.plantSpread)) spreadL.push(c);
+        for (const c of list) if (!spreadL.includes(c)) spreadL.push(c);
+        m.holdSpot = spreadL.length ? spreadL[(inSite.length ? m.order : me.id) % spreadL.length] : { at: b.at.slice(0, 2), choke: null };
       }
       const near = m.holdSpot;
       const ch = m.map.chokes.find((c) => c.id === near.choke);
-      o.hold = { score: 60, intent: { goal: near.at, arrive: 0.6, look: ch ? bearing(near.at, ch.mid) : null, crouch: dist(here, near.at) < 0.8 } };
+      // 설치 뒤 지키는 공격은 싸울 때도 자리를 지킨다 (엄폐로 옮기지 않는다, 5-7 셋째 지시: 옮기며 맞쏘니 되찾기 해체 셈이 87% 로)
+      o.hold = { score: 60, intent: { goal: near.at, arrive: 0.6, look: ch ? bearing(near.at, ch.mid) : null, crouch: dist(here, near.at) < 0.8, stayPut: true } };
       // 해체가 시작되면 (화면의 해체 진행 줄, round 소식의 defusing) 폭탄이 보이는 가까운 자리로 가서 폭탄을 본다 (5-5. 사람은 해체 소리와
       // 진행 줄을 듣고 보면 폭탄을 들여다본다)
       if (b.defusing && dist(here, b.at) <= MIND.stopNear) {
@@ -216,7 +408,7 @@ function options(m, pc) {
           const ok = (c) => dist(c, b.at) >= 2.5 && !lineBlocked(m.map, [c[0], c[1], MIND.standEye], [b.at[0], b.at[1], 0.6]);
           m.stopAt = ok(here) ? here.slice() : (spotsNear(m.map, b.at, MIND.stopLook).filter(ok).sort((a, c) => dist(a, here) - dist(c, here))[0] ?? null);
         }
-        if (m.stopAt) o.stop = { score: 88, intent: { goal: m.stopAt, arrive: 0.5, look: bearing(m.stopAt, b.at), lookPitch: -0.15 } };
+        if (m.stopAt) o.stop = { score: 88, intent: { goal: m.stopAt, arrive: 0.5, look: bearing(m.stopAt, b.at), lookPitch: -0.15, stayPut: true } };
       }
     }
   } else {
@@ -226,20 +418,73 @@ function options(m, pc) {
       if (m.ringFor !== r.planted) (m.ringFor = r.planted), (m.ring = spotsNear(m.map, b.at, 1.35));
       // 같은 팀이 이미 폭탄 곁(1.4m 안)에 나보다 가까이 있으면 해체는 그에게 두고 둘레를 지킨다 (여럿이 한 자리로 몰려 밀었다)
       const mateAtBomb = pc.seen.some((x) => x.team === me.team && dist(x.at, b.at) < 1.4 && dist(x.at, b.at) < dist(here, b.at));
-      if (mateAtBomb && b.defusing?.id !== me.id) {
-        // 그 자리에 서서 폭탄 반대쪽(바깥)을 본다. 엄폐 자리로 가게 했더니 공격의 설치 뒤 지킴과 같은 자리로 몰려 서로 밀었다
-        o.guard = { score: 75, intent: { goal: null, look: bearing(b.at, here), crouch: true } };
+      const mateDefusing = b.defusing && b.defusing.id !== me.id;
+      if ((mateAtBomb || mateDefusing) && b.defusing?.id !== me.id) {
+        // 엄호 (5-7 셋째 지시, 감독): 같은 팀이 해체하면 폭탄 둘레 coverRing 의 걷는 칸에 앉아, 공격이 지키는 각 (본 상대, 없으면 그 지점의
+        // 엄폐 자리 가운데 폭탄이 보이는 곳) 을 겨눈다. 해체하는 사람이 맞지 않게 사람이 하는 것
+        if (m.escortFor !== `${r.planted}:${b.defusing?.since ?? "m"}`) {
+          m.escortFor = `${r.planted}:${b.defusing?.since ?? "m"}`;
+          const foes = [...enemies, ...recent].map((x) => x.at.slice(0, 2));
+          const sid = siteAt(m.map, b.at);
+          const angles = foes.length ? foes : m.map.covers.filter((c) => c.site === sid && !lineBlocked(m.map, [c.at[0], c.at[1], MIND.crouchEye], [b.at[0], b.at[1], 0.4])).map((c) => c.at);
+          const aim = angles.length ? angles[me.id % angles.length] : null;
+          const ring = spotsNear(m.map, b.at, MIND.coverRing[1]).filter((q) => dist(q, b.at) >= MIND.coverRing[0]);
+          // 그 각이 보이는 칸 가운데 나에게서 가까운 것
+          const ok = aim ? ring.filter((q) => !lineBlocked(m.map, [q[0], q[1], MIND.crouchEye], [aim[0], aim[1], 1.1])) : ring;
+          m.escort = { at: (ok.length ? ok : ring).sort((x, y) => dist(x, here) - dist(y, here))[0] ?? null, aim };
+        }
+        const e = m.escort;
+        o.guard = { score: 96, intent: { goal: e?.at ?? null, arrive: 0.4, look: e?.aim ? bearing(e.at ?? here, e.aim) : bearing(b.at, here), crouch: !!e?.at && dist(here, e.at) < 0.6, noPreaim: true } };
       } else {
-      // 폭탄 시계가 모자라면 (남은 시간 < 폭탄까지 어림 + 해체 + 여유) 또는 폭탄 6m 안이면 상대가 보여도 폭탄 쪽으로 걸으며 쏜다 (push).
-      // 서서 싸우면 지키는 공격과 맞서다 시계가 가고 쓰러진다 (2026-11-12, 셋째 셈 82.7%). 늘 걸으며 쏘게 하면 보통 수비가 쉬운 지킴을
-      // 거의 다 이겨 (수비 98%) 난이도 갈림이 89% 로 금 밖이었다
+      // 폭탄 시계가 모자라면 (남은 시간 < 폭탄까지 어림 + 해체 + 여유) 또는 폭탄 pushNear 안이면 상대가 보여도 폭탄 쪽으로 걸으며 쏜다 (push).
+      // (5-7 셋째 지시: 40m 에서 6m 로. 들어가는 길에 상대가 보이면 서서 맞춘다. 걸으며 쏘다 앉아 지키는 공격에게 먼저 보고도 졌다)
       const left = r.planted + MIND.bombTicks - pc.tick;
       const need = ((dist(here, b.at) * MIND.routeStretch) / MIND.rifleSpeed + BOMB.defuseSeconds + MIND.pushSlack) * 60;
       const push = left < need || dist(here, b.at) < MIND.pushNear;
-      o.defuse = { score: enemies.length ? 80 : 95, intent: { goal: m.ring[0] ?? b.at.slice(0, 2), ring: m.ring, arrive: 0.35, use: close, keepUse: b.defusing?.id === me.id, look: close ? bearing(here, b.at) : null, lookPitch: close ? -0.6 : 0, push, dashTo: b.at } };
+      // 같이 들어가기 (5-7 셋째 지시, 감독): 폭탄 regroupFar 밖에서 폭탄 쪽으로 가다가, 뒤에서 오는 같은 팀이 togetherNear 안에 보이면
+      // (보이는 같은 팀 가운데 폭탄에서 나보다 먼 사람) 폭탄 쪽 목 바깥에서 그를 togetherWait 틱까지 기다려 함께 들어간다. 오래 모여 기다리면
+      // 지키는 공격에게 시간을 주어 해체 셈이 83% 로 떨어졌다 (모이는 자리에서 '모인다' 를 적은 사람이 다 올 때까지 기다린 판)
+      // 들어가는 때에 앞선 사람이 공격이 지키는 목 너머로 섬광 (라운드마다 하나, 시계가 넉넉할 때)
+      const db = dist(here, b.at);
+      const behind = pc.seen.filter((x) => x.team === me.team && dist(x.at, b.at) > db && dist(x.at, here) < MIND.togetherNear);
+      m.wait ??= {};
+      if (m.wait.for !== r.planted) m.wait = { for: r.planted, since: null };
+      let g = null;
+      if (db > MIND.regroupFar && db < MIND.regroupFar + 8 && behind.length && left > need + 2 * 60 && !enemies.length) {
+        m.wait.since ??= pc.tick;
+        if (pc.tick - m.wait.since < MIND.togetherWait) g = { go: false, at: here, look: bearing(here, b.at) };
+      }
+      // 연막 속에서 해체 (5-7 셋째 지시, 감독): 폭탄 smokeBomb 사이에 든 첫 사람 (알림판에 먼저 말한 사람) 이, 상대가 보이지 않고 시계가 넉넉하면
+      // 폭탄 위에 연막을 던지고 바로 들어간다. 지키는 공격은 연막 너머를 보지 못한다 (사람이 되찾을 때 가장 크게 쓰는 수류탄)
+      const smokeKey = `${m.roundKey}:retake:smoke`;
+      const smoker = (pc.team ?? []).find((c) => c.kind === "smokeBomb" && c.planted === r.planted);
+      if (!g && (!smoker || smoker.from === me.id) && db >= MIND.smokeBomb[0] && db <= MIND.smokeBomb[1] && left > need + 60 && !enemies.length && !b.defusing && !m.nadeDone.has(smokeKey)) {
+        if (!smoker) m.say.push({ kind: "smokeBomb", planted: r.planted });
+        o.nade = { score: 97, intent: { goal: null, throw: { type: "smoke", at: [b.at[0], b.at[1], (b.at[2] ?? 0) + 0.2], key: smokeKey }, noPreaim: true } };
+      }
+      o.defuse =
+        g && !g.go
+          ? { score: enemies.length ? 80 : 95, intent: { goal: null, look: g.look, noPreaim: true } }
+          : { score: enemies.length ? 80 : 95, intent: { goal: m.ring[0] ?? b.at.slice(0, 2), ring: m.ring, arrive: 0.35, use: close, keepUse: b.defusing?.id === me.id, look: close ? bearing(here, b.at) : null, lookPitch: close ? -0.6 : 0, push, dashTo: b.at, noPreaim: true } };
       }
     }
-    o.hold = { score: 50, intent: { goal: m.spot.at, arrive: 0.6, look: m.spot.choke ? bearing(m.spot.at, m.spot.choke.mid) : null, crouch: dist(here, m.spot.at) < 0.8 } };
+    // 미리 돕기 (5-7 셋째 지시): 설치 전, 다른 지점에서 3초 안의 맞닥뜨림 알림이 오면 (상대가 그쪽으로 왔다), 내 지점을 둘째 이후로
+    // 지키는 수비 (차례 1 이상) 는 그 지점의 엄폐 자리 가운데 내 쪽에서 가까운 곳으로 옮긴다 (사람이 '적 봤다' 를 듣고 돕는 것. 설치된 뒤에야
+    // 먼 길을 돌아 되찾기가 늦었다)
+    if (!planted && pc.team && m.order >= 1) {
+      const other = m.map.plan.sites.find((x) => x.id !== m.site);
+      const calls = pc.team.filter((c) => c.kind === "contact" && pc.tick - c.tick <= 180 && siteAt(m.map, c.at) === other.id);
+      if (calls.length >= 1) {
+        if (m.rotFor !== m.roundKey) {
+          m.rotFor = m.roundKey;
+          const cands = m.map.covers.filter((c) => c.site === other.id).sort((a, c) => dist(a.at, here) - dist(c.at, here));
+          m.rotAt = cands[0]?.at ?? null;
+        }
+        if (m.rotAt) o.rotate = { score: 55, intent: { goal: m.rotAt, arrive: 0.6, crouch: dist(here, m.rotAt) < 0.8 } };
+      }
+    }
+    // 내다보는 자리에서는 서서 (머리만 내놓고) 지킨다
+    o.hold = { score: 50, intent: { goal: m.spot.at, arrive: 0.6, look: m.spot.choke ? bearing(m.spot.at, m.spot.choke.mid) : null, crouch: dist(here, m.spot.at) < 0.8 && !m.spot.peek } };
   }
   // 쫓기: 기억한 상대나 들은 총소리, 발소리 (가장 새 것). 폭탄 주인은 쫓지 않는다
   const lastSeen = recent.reduce((a, c) => (!a || c.tick > a.tick ? c : a), null);
@@ -249,22 +494,55 @@ function options(m, pc) {
     // 설치 전 수비는 (알림판이 있으면, 5-4) 지킬 자리 MIND.holdChase 안의 상대만 쫓는다. 다른 지점의 총소리를 쫓아 자리를 비우면
     // 두 지점에 나뉜 수비가 한쪽으로 몰린다
     const keep = pc.team && !attack && !planted ? (at) => dist(at, m.spot.at) < MIND.holdChase : () => true;
+    // 본 상대: 설치 전 수비는 (5-7 셋째 지시) 지킬 자리 MIND.holdChaseSeen 안이고 숨은 지 MIND.holdHideTicks 넘은 상대만 (엄폐에서 지킨다.
+    // 처음에는 본 상대를 바로 쫓아 엄폐를 떠나 싸우는 틱의 6% 만 몸이 가렸다)
+    const holdKeep = pc.team && !attack && !planted ? (x) => dist(x.at, m.spot.at) < MIND.holdChaseSeen && pc.tick - x.tick > MIND.holdHideTicks : () => true;
     // 쫓을 자리는 그 둘레 1.5m 안의 걷는 칸으로 (상자 위나 담 너머의 어림으로 가면 닿지 못하고 부딪치기를 되풀이한다,
     // 2026-11-12 5-4: 지점 안 두 자리에서 2초 제자리의 대부분). 걷는 칸이 없으면 쫓지 않는다
-    const seenAt = lastSeen && keep(lastSeen.at) ? walkSpot(m, lastSeen.at) : null;
+    const seenAt = lastSeen && keep(lastSeen.at) && holdKeep(lastSeen) ? walkSpot(m, lastSeen.at) : null;
+    // 돌아 들어가기 (5-7 셋째 지시): 같은 팀이 알린 맞닥뜨림 (MIND.contactFresh 안) 이 있고 그 총소리를 들었으면, 그 상대 자리에서
+    // flankMin ~ flankMax, 알린 사람 쪽과 flankDeg 넘게 다른 쪽의 걷는 칸으로 (같은 길로 줄지어 들어가지 않는다)
+    const contact = (pc.team ?? []).filter((c) => c.kind === "contact" && c.from !== me.id && pc.tick - c.tick <= MIND.contactFresh).at(-1);
+    const heardShot = [...pc.heard, ...pc.memory.heard].some((h) => h.kind === "shot");
+    // 설치 뒤 공격은 돌아 들어가지 않고 자리를 지킨다 (5-7 셋째 지시, 해체 셈)
+    const flank = !(attack && planted) && !enemies.length && contact && heardShot && keep(contact.at) ? flankSpot(m, here, contact) : null;
     if (seenAt) o.chase = { score: base + 5, intent: { goal: seenAt, arrive: 1.0 } };
-    else if (heard) {
+    else if (flank) o.chase = { score: base + 3, intent: { goal: flank, arrive: 1.0 } };
+    else if (heard && !(pc.team && !attack && !planted)) {
+      // 설치 전 수비는 들은 소리를 쫓아 자리를 비우지 않는다 (5-7 셋째 지시: 엄폐에서 지키고, 숨은 상대에게는 세열)
       const d = heard.dist === "near" ? 5 : heard.dist === "mid" ? 14 : 26;
       const at = [here[0] - dm.sin(heard.dir) * d, here[1] + dm.cos(heard.dir) * d];
       const g = keep(at) ? walkSpot(m, at) : null;
       if (g) o.chase = { score: base - 5, intent: { goal: g, arrive: 2.0 } };
     }
   }
+  // 숨은 자리에 세열 (5-7 셋째 지시): 보이는 상대가 없고, 본 지 fragMemory 안의 숨은 상대 (기억) 나 가까이에서 들은 상대의 발소리가 fragMin ~
+  // fragMax 에 있고 그 둘레 fragMate 안에 보이는 같은 팀이 없으면 그 자리로 한 번 (라운드마다 하나). 폭탄 주인과 설치, 해체 중은 던지지 않는다
+  // 수비는 설치 전에만 (목을 넘어오는 상대를 막는 쓰임. 설치 뒤에도 던지니 지키는 공격이 자리에서 밀려 공격 승이 35% 로 떨어졌다)
+  if (!enemies.length && b.carrier !== me.id && !b.planting && !b.defusing && !planted) {
+    const fragKey = `${m.roundKey}:frag`;
+    if (!m.nadeDone.has(fragKey)) {
+      let at = null;
+      if (lastSeen && pc.tick - lastSeen.tick <= MIND.fragMemory) at = lastSeen.at;
+      else {
+        const mates = [...pc.seen, ...pc.memory.seen].filter((x) => x.team === me.team).map((x) => bearing(here, x.at));
+        const step = pc.heard.find((h) => h.kind === "step" && h.dist !== "far" && !mates.some((a) => Math.abs(dm.atan2(dm.sin(a - h.dir), dm.cos(a - h.dir))) < MIND.mateDeg * (Math.PI / 180)));
+        if (step) {
+          const d = step.dist === "near" ? 8 : 14;
+          at = [here[0] - dm.sin(step.dir) * d, here[1] + dm.cos(step.dir) * d, me.z];
+        }
+      }
+      const d = at ? dist(here, at) : 0;
+      const keepFrag = !attack && !planted && pc.team ? dist(at ?? here, m.spot.at) < MIND.holdChase : true;
+      if (at && d >= MIND.fragMin && d <= MIND.fragMax && keepFrag && !pc.seen.some((x) => x.team === me.team && dist(x.at, at) < MIND.fragMate))
+        o.frag = { score: 83, intent: { goal: null, throw: { type: "frag", at: [at[0], at[1], (at[2] ?? 0) + 0.3], key: fragKey }, noPreaim: true } };
+    }
+  }
   // 물러남: 체력이 낮은데 상대가 보이거나 막 보였다. 가장 가까운 엄폐 자리 가운데 상대에게서 멀어지는 것
   const threat = enemies[0] ?? lastSeen;
   // 설치 뒤에는 물러나지 않는다: 수비는 폭탄 시계가 가고, 공격은 등을 보이며 엄폐 자리로 가다 쓰러졌다 (2026-11-12 5-5 진단: 설치 뒤
   // 쓰러진 공격의 할 일 가운데 물러남이 123 / 234)
-  if (me.hp < MIND.retreatHp && threat && !(planted && !attack)) {
+  if (me.hp < MIND.retreatHp && threat && !planted) {
     const cands = m.map.covers.filter((c) => dist(c.at, here) < 15 && dist(c.at, threat.at) > dist(here, threat.at));
     const c = cands.sort((a, d) => dist(a.at, here) - dist(d.at, here))[0];
     if (c) o.retreat = { score: 85, intent: { goal: c.at, arrive: 0.5, crouch: true } };
@@ -280,6 +558,10 @@ function dodgeOf(m, pc) {
   // 날아오는 수류탄은 본 두 자리로 빠르기를 어림해 nadeAhead 초 뒤 자리까지 본다 (사람은 궤적을 보고 떨어질 곳을 어림한다)
   for (const n of pc.nades ?? []) {
     if (n.type !== "frag") continue;
+    // 방금 제가 던진 세열 (던진 지 30틱 안에 처음 본 것이 2m 안) 은 피하지 않는다 (사람은 제 수류탄에서 도망치지 않는다)
+    m.ownNades ??= new Set();
+    if (!m.nadeMem.has(n.key) && pc.tick - (m.thrownAt ?? -1e9) < 30 && dist(here, n.at) < 2) m.ownNades.add(n.key);
+    if (m.ownNades.has(n.key)) continue;
     const old = m.nadeMem.get(n.key);
     const dt = old ? pc.tick - old.tick : 0;
     const v = old && dt > 0 && !n.resting ? [((n.at[0] - old.at[0]) / dt) * 60, ((n.at[1] - old.at[1]) / dt) * 60] : old?.v ?? [0, 0];
@@ -367,6 +649,9 @@ export function decide(m, pc) {
   if (r.phase === "prep" && m.roundKey !== key) (m.roundKey = key), newRound(m, pc, r);
   if (!m.site) newRound(m, pc, r);
   if (r.phase !== "fight" || r.result) return { task: "wait", goal: null };
+  // 맞닥뜨림 알림 (5-7 셋째 지시): 상대가 보이면 MIND.contactEvery 틱마다 알림판에 그 자리와 내 자리 (사람이 '적 봤다, 큰길' 하는 만큼)
+  const foe = pc.seen.find((x) => x.team !== pc.me.team);
+  if (foe && pc.team && (m.contactAt ?? -1e9) + MIND.contactEvery <= pc.tick) (m.contactAt = pc.tick), m.say.push({ kind: "contact", at: foe.at.slice(0, 2), by: [pc.me.x, pc.me.y] });
   const o = options(m, pc);
   let best = null;
   for (const [name, v] of Object.entries(o)) if (!best || v.score > best[1].score) best = [name, v];

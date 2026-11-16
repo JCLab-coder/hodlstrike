@@ -25,6 +25,7 @@
     <!-- 처음 온 사람의 길잡이 (기획서 5-7 둘째 지시, src/view/guide.js): 지점 표시, 설치와 해체 안내와 진행, 준비의 할 일, 공수 바뀜 -->
     <div id="marks"></div>
     <div id="use-hint" hidden></div>
+    <div id="site-here" hidden></div>
     <div id="use-progress" hidden><div id="use-progress-label"></div><div class="bar"><i id="use-progress-bar"></i></div></div>
     <div id="task" hidden><div id="task-last" hidden></div><div id="task-line"></div><div id="task-rule"></div></div>
     <div id="swap" hidden><b>공격과 수비가 바뀌었다</b><div id="swap-side"></div></div>
@@ -86,6 +87,12 @@
         <button id="make-bomb" class="item">폭탄전 방 만들기</button>
         <button id="make-room" class="item">자유 방 만들기</button>
         <button id="join-room" class="item" hidden>방에 들어가기</button>
+        <!-- 봇 고르기 (기획서 5-7 셋째 지시): 방을 만들 때 봇을 넣을지, 팀마다 몇 명까지, 난이도 -->
+        <div id="bot-pick" class="bot-pick">
+          <label><input type="checkbox" id="bot-on" checked /> 봇 넣기</label>
+          <label>팀마다 <select id="bot-fill"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select> 명까지</label>
+          <label>난이도 <select id="bot-level"><option value="easy">쉬움</option><option value="normal" selected>보통</option><option value="hard">어려움</option></select></label>
+        </div>
         <button id="solo" class="item">혼자 연습</button>
         <button class="item open-settings">설정</button>
         <p class="hint">아무것도 누르지 않고 화면을 클릭하면 혼자 연습합니다</p>
@@ -95,6 +102,11 @@
         <div>방 <b id="room-name"></b></div>
         <div class="link"><input id="room-link" readonly /><button id="copy-link">링크 복사</button></div>
         <div class="teams"><button id="team-wolf" data-team="wolf">청랑</button><button id="team-tiger" data-team="tiger">적호</button></div>
+        <!-- 방장의 봇 칸 (기획서 5-7 셋째 지시): 준비 동안 바로, 싸움 중에 누르면 다음 준비에 -->
+        <div id="bot-panel" class="bot-panel" hidden>
+          <div>봇 <b id="bot-level-now"></b> <span class="hint">(방장, 준비 동안 바뀝니다)</span></div>
+          <div>청랑 <button id="bot-wolf-minus">-</button> <b id="bot-wolf-n"></b> <button id="bot-wolf-plus">+</button> 적호 <button id="bot-tiger-minus">-</button> <b id="bot-tiger-n"></b> <button id="bot-tiger-plus">+</button></div>
+        </div>
         <ul id="roster"></ul>
         <button class="open-settings">설정</button>
         <p class="hint">화면을 클릭하면 들어갑니다. Enter 는 전체 채팅, T 는 팀 채팅</p>

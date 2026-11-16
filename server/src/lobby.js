@@ -6,8 +6,8 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
-import { addSeat, createRoom, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
+import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { addSeat, createRoom, hostOf, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
@@ -98,6 +98,17 @@ export function receive(lobby, conn, text) {
     return "ok";
   }
   if (msg.t === "chat") return chat(lobby, conn, msg);
+  // 방장의 봇 칸 (기획서 5-7 셋째 지시): 팀마다 채울 수. 준비 동안이면 바로 채우고 빼며, 싸움과 라운드 끝에 보낸 것은 다음 준비에 (5-4 의 '싸움
+  // 중에는 봇이 들고 나지 않는다'). 자유 방은 라운드가 없어 바로. 사람끼리만 고른 방과 방장이 아닌 사람은 받지 않는다
+  if (msg.t === "bots") {
+    if (!room.fill || room.botSpec) return refuse(conn, "nobots", "사람끼리만 고른 방이다");
+    if (hostOf(room) !== seat.id) return refuse(conn, "nothost", "방장만 바꿀 수 있다");
+    if (!TEAMS.includes(msg.team) || !Number.isInteger(msg.fill)) return "ignored";
+    room.fillTo[msg.team] = Math.max(1, Math.min(TEAM_MAX, msg.fill));
+    if (room.mode !== "bomb" || room.match?.phase === "prep") fillRoom(lobby, room, (w) => seatHuman(lobby, room, w));
+    room.rosterDirty = true;
+    return "ok";
+  }
   // 무기 고르기 (기획서 4-6): 폭탄전 방의 준비일 때만 받는다. 그 밖에는 읽지 않는다
   if (msg.t === "pick") return pickPrimary(room, seat, msg.weapon) ? "ok" : "ignored";
   if (msg.t === "bye") {
@@ -146,13 +157,19 @@ function hello(lobby, conn, msg) {
     // 봇과 함께 (기획서 5-4): 첫 화면의 '폭탄전 방 만들기' 가 bots 를 싣는다. 하네스의 옛 길(?mode=bomb)은 봇이 없다
     // 자유 방과 혼자 연습 (기획서 5-7): 배포 빌드의 '자유 방 만들기' 와 '혼자 연습' 도 bots 를 싣는다 (하네스 빌드와 가짜 플레이어는 싣지 않아
     // 3단계의 자유 방 검사들이 그대로다). 혼자 연습(solo)은 다른 사람이 방 이름으로 들어오지 못한다
-    if (msg.bots === true) {
+    // 봇 고르기 (기획서 5-7 셋째 지시, 규약 판 18): bots 가 { fill, level } 이면 팀마다 사람 + 봇을 fill (1 ~ 5) 까지, 그 난이도로.
+    // true 는 옛 길 (팀마다 5, 보통). 싣지 않으면 사람끼리만 (봇이 들어오지 않고 방장이 보내도 받지 않는다)
+    const pick = msg.bots && typeof msg.bots === "object" ? msg.bots : msg.bots === true ? {} : null;
+    if (pick) {
       room.fill = true;
+      const fill = Number.isInteger(pick.fill) ? Math.max(1, Math.min(TEAM_MAX, pick.fill)) : TEAM_MAX;
+      room.fillTo = Object.fromEntries(TEAMS.map((t) => [t, fill]));
+      room.botLevel = BOT_LEVELS.includes(pick.level) ? pick.level : BOT_LEVEL_DEFAULT;
       room.waiting = [];
       if (mode === "bomb") room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
       if (mode === "free" && msg.solo === true) room.solo = true;
       // 장면 봇 (기획서 5-5, harness/botlive.mjs): 하네스의 시험 자리 길이 켜졌을 때만, 채우는 대신 적힌 봇만 그 자리에 앉힌다
-      if (mode === "bomb" && testSeats() && Array.isArray(msg.botSpec)) room.botSpec = msg.botSpec.slice(0, 9).filter((b) => b && TEAMS.includes(b.team));
+      if (mode === "bomb" && testSeats() && Array.isArray(msg.botSpec)) room.botSpec = msg.botSpec.slice(0, 9).filter((b) => b && TEAMS.includes(b.team)).map((b) => ({ ...b, level: BOT_LEVELS.includes(b.level) ? b.level : undefined }));
     }
     // 연습 과녁 (기획서 5-7): 하네스의 시험 자리 길이 켜졌을 때 hello 에 targets 를 실은 자유 방에서만. 배포 서버의 방은 모두 과녁 0
     if (mode === "free" && testSeats() && msg.targets === true) room.targets = true;
@@ -202,6 +219,8 @@ function seatHuman(lobby, room, { conn, name, team, spawn, tick }, { send = true
   conn.waitRoom = null;
   const id = lobby.nextId++;
   const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick });
+  // 방장: 방을 연 사람, 나가면 남은 사람 가운데 먼저 들어온 사람 (pickHost)
+  if (room.host == null || !room.seats.has(room.host)) room.host = id;
   lobby.byToken.set(seat.token, { seat, room });
   Object.assign(conn, { seat, room });
   if (send) {
@@ -233,13 +252,13 @@ function newRoomName(lobby) {
   }
 }
 
-// 봇과 함께인 자유 방이 맞춰야 하는가: 사람이 없는데 봇이 있거나, 사람이 있는데 팀마다 사람 + 봇이 TEAM_MAX 가 아니다
+// 봇과 함께인 자유 방이 맞춰야 하는가: 사람이 없는데 봇이 있거나, 사람이 있는데 팀마다 사람 + 봇이 채울 수 (사람이 더 많으면 사람 수) 가 아니다
 function unfilled(room) {
   let people = 0;
   const n = {};
   for (const s of room.seats.values()) (n[s.team] = (n[s.team] ?? 0) + 1), s.bot || people++;
   if (people === 0) return room.seats.size > 0;
-  return TEAMS.some((t) => (n[t] ?? 0) !== TEAM_MAX);
+  return TEAMS.some((t) => (n[t] ?? 0) !== Math.max(room.fillTo?.[t] ?? TEAM_MAX, [...room.seats.values()].filter((s) => s.team === t && !s.bot).length));
 }
 
 // 게임 시계 한 틱: 방마다 한 틱. 사람이 없어진 지 EMPTY_TICKS 가 지난 방은 지운다. 이 틱에 일어난 일의 수를 돌려준다
@@ -311,7 +330,7 @@ export function openRooms(lobby) {
     if (!people) continue;
     const bots = seats.length - humans.length;
     const open = room.fill ? humans.length + (room.waiting?.length ?? 0) < ROOM_MAX : seats.length < ROOM_MAX;
-    out.push({ name: room.name, mode: room.mode, people, bots, round: room.match?.round ?? null, phase: room.match?.phase ?? null, open });
+    out.push({ name: room.name, mode: room.mode, people, bots, botsOn: !!room.fill, level: room.fill ? room.botLevel ?? "normal" : null, round: room.match?.round ?? null, phase: room.match?.phase ?? null, open });
   }
   out.sort((a, b) => b.people - a.people || (a.name < b.name ? -1 : 1));
   return out.slice(0, ROOM_LIST_MAX);

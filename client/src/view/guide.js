@@ -5,6 +5,7 @@
 //  - 진행 막대: 내가 설치하거나 해체하는 동안 (받은 round 소식의 시작 틱과 방 시각으로 셈한다)
 //  - 준비의 할 일: 내 팀의 할 일 한 줄과 판의 규칙 (먼저 winRounds 라운드, halfRounds 뒤 공수 바뀜), 지난 라운드 결과 한 줄
 //  - 공수 바뀜 알림: halfRounds + 1 라운드의 준비 동안 화면 가운데에
+//  - 지점 이름 (5-7 셋째 지시): 산 몸으로 지점 네모 안에 서 있으면 화면 위쪽에 '지금 자리: 우물터'
 //  - 내 쓰러뜨림 칸: 킬 알림(서버가 정한 맞힘)으로 바로 올리고, 폭탄전의 점수판(board, 1초마다)이 오면 그 값으로 맞춘다
 // 판정과 규칙은 서버와 shared 가 한다. 여기는 받은 소식을 그리기만 한다. 글자는 textContent 로만.
 
@@ -40,10 +41,11 @@ export function createGuide({ online, plan, camera, me }) {
     swapSide: $("swap-side"),
     kills: $("kills"),
     waiting: $("waiting"),
+    siteHere: $("site-here"),
   };
   const sites = plan.sites ?? [];
   // 지점 표시가 비켜 갈 화면 정보 칸
-  const avoid = ["mystat", "roundbar", "bomb-status", "task", "hud", "killfeed", "use-hint", "use-progress", "chat", "round-end", "swap", "dmg", "spectate", "down"];
+  const avoid = ["mystat", "roundbar", "bomb-status", "site-here", "task", "hud", "killfeed", "use-hint", "use-progress", "chat", "round-end", "swap", "dmg", "spectate", "down"];
   const mark = new Map(); // 표시 id → 요소
   const v = new THREE.Vector3();
   let round = null;
@@ -160,6 +162,11 @@ export function createGuide({ online, plan, camera, me }) {
         if (r.planted != null && b.defusing?.id === online.me) prog = ["해체 중", (roomNow - b.defusing.since) / ruleTicks("defuseSeconds")];
       }
       if (prog) hint = "";
+      // 지점 이름: 라운드가 있는 방에서 산 몸이 지점 네모 안에 서 있으면
+      const here = bombRoom && !p.dead ? siteAt(sites, p.x, p.y) : null;
+      const hereName = here ? sites.find((s) => s.id === here)?.name ?? "" : "";
+      set(el.siteHere, hereName ? `지금 자리: ${hereName}` : "");
+      if (el.siteHere) el.siteHere.hidden = !hereName;
       set(el.hint, hint);
       el.hint.hidden = !hint;
       el.prog.hidden = !prog;

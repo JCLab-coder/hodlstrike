@@ -179,7 +179,7 @@ function project(cam, at, fovDeg, W, H) {
 
 // ------------------------------------------------------------ 1) 처음 온 사람
 async function newcomer(k) {
-  const R = { k, planted: false, plantSec: null, progLow: false, progHigh: false, progDiff: 0, progSamples: 0, stale: 0, staleTest: false, hintBad: 0, hintSeen: false, eBeforeHint: 0, distDiff: 0, screenDiff: 0, markSamples: 0, task: false, bannerEnd: 0, bannerShown: 0, bannerTop: 0, events: [], notes: [], goals: [] };
+  const R = { k, planted: false, plantSec: null, progLow: false, progHigh: false, progDiff: 0, progSamples: 0, stale: 0, staleTest: false, hintBad: 0, hintSeen: false, siteIn: 0, siteOk: 0, siteOut: 0, siteOutN: 0, siteEx: [], eBeforeHint: 0, distDiff: 0, screenDiff: 0, markSamples: 0, task: false, bannerEnd: 0, bannerShown: 0, bannerTop: 0, events: [], notes: [], goals: [] };
   record.runs.push(R);
   const { ctx, page } = await openPage("?mode=bomb");
   if (k === 0) record.gpu = await liveGpu(page);
@@ -217,6 +217,7 @@ async function newcomer(k) {
   await relock();
   const st = { path: null, pathGoal: null, walkFrom: 1.0 };
   let goal = null;
+  let lastXY = null;
   let fightAt = null;
   let endAt = null;
   let prevHintOk = true;
@@ -250,6 +251,7 @@ async function newcomer(k) {
         H: innerHeight,
         marks,
         hint: vis(document.getElementById("use-hint")) ? document.getElementById("use-hint").textContent : "",
+        siteHere: vis(document.getElementById("site-here")) ? document.getElementById("site-here").textContent : "",
         prog: vis(prog) ? Number(prog.dataset.value) : null,
         task: vis(document.getElementById("task")) ? [document.getElementById("task-line").textContent, document.getElementById("task-rule").textContent] : null,
         banner: vis(end),
@@ -292,6 +294,19 @@ async function newcomer(k) {
           }
         }
       }
+    }
+    // 지점 이름 (5-7 셋째 지시): 산 몸으로 지점 네모 안 (가장자리 0.3m 안쪽) 에 선 장에 그 이름이 보이는가, 밖 (0.3m 바깥) 에서 칸이 보이는가.
+    // 멈춰 선 장 (앞 장과 0.01m 안) 은 화면과 서버의 자리가 같아 가장자리 여유를 0.05m 로 둔다. 처음에는 모든 장을 0.3m 로 두었는데,
+    // 걷는 사람이 장터 가장자리 (29.8, 51.1, 네모 끝 30 에서 0.2m 안) 에서 설치하고 라운드 끝까지 거기 서 있어 세 판 중 두 판이
+    // 한 장도 들지 못했다 (0 / 0 장, 그 장들의 화면에는 '지금 자리: 장터' 가 떠 있었다. 2026-11-16)
+    const still = lastXY && Math.hypot(x - lastXY[0], y - lastXY[1]) < 0.01;
+    lastXY = [x, y];
+    if (alive) {
+      const pad = still ? 0.05 : 0.3;
+      const inS = PLAN.sites.find((q) => x > q.rect[0] + pad && y > q.rect[1] + pad && x < q.rect[2] - pad && y < q.rect[3] - pad);
+      const outS = !PLAN.sites.some((q) => x > q.rect[0] - pad && y > q.rect[1] - pad && x < q.rect[2] + pad && y < q.rect[3] + pad);
+      if (inS) (R.siteIn++, s.siteHere.includes(inS.name) ? R.siteOk++ : R.siteEx.length < 3 && R.siteEx.push(`${inS.name} 안인데 '${s.siteHere}'`));
+      if (outS) (R.siteOutN++, s.siteHere && R.siteOut++);
     }
     // 설치 안내: 싸움, 산 몸, 설치 전, 폭탄 주인, 지점 안일 때만 (바뀌는 두 장 사이는 빼고)
     const hintOk = r.phase === "fight" && alive && r.planted == null && r.bomb?.carrier === s.me && siteAt(PLAN.sites, x, y) !== null && !r.result;
@@ -484,6 +499,9 @@ check("nc_list_s", L.delay ?? NaN);
 check("nc_list_join", L.joined ? 1 : 0);
 check("nc_list_solo", L.soloSamples ? L.solo : NaN, `표본 ${L.soloSamples ?? 0}`);
 check("nc_list_overlap", L.delay != null ? (L.overlaps ?? []).length : NaN, (L.overlaps ?? []).slice(0, 3).join("; "));
+const sIn = R.reduce((a, r) => a + r.siteIn, 0);
+check("nc_site_name", sIn ? (100 * R.reduce((a, r) => a + r.siteOk, 0)) / sIn : NaN, `${R.reduce((a, r) => a + r.siteOk, 0)} / ${sIn} 장${R.some((r) => r.siteEx.length) ? `, 보기 ${R.flatMap((r) => r.siteEx).slice(0, 2).join(", ")}` : ""}`);
+check("nc_site_name_out", R.reduce((a, r) => a + r.siteOutN, 0) ? R.reduce((a, r) => a + r.siteOut, 0) : NaN, `밖 ${R.reduce((a, r) => a + r.siteOutN, 0)} 장`);
 check("nc_errors", errors.length, errors.slice(0, 3).join(" / "));
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));
 writeFileSync(join(out, "결과.json"), JSON.stringify({ ...record, rows, failed, errors: errors.slice(0, 20) }, null, 1));

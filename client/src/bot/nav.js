@@ -6,7 +6,7 @@ import { PLAYER } from "../config.js";
 import { buildColliders, indexBoxes, nearBoxes, pushOutXY } from "../../../shared/sim/collision.js";
 import { createTargets, targetColliders } from "../../../shared/sim/targets.js";
 
-export const NAV = { cell: 0.25, margin: 0.02, bodyTop: 1.7, stepUnder: 0.35 }; // margin: 몸 둘레 여유. 0.06 이면 폭 0.9m 샛골목 문의 칸 가운데(문 기둥에서 0.325m)가 막혀 문을 못 썼다 (29장)
+export const NAV = { cell: 0.25, margin: 0.02, lineMargin: 0.12, bodyTop: 1.7, stepUnder: 0.35 }; // margin: 몸 둘레 여유. 0.06 이면 폭 0.9m 샛골목 문의 칸 가운데(문 기둥에서 0.325m)가 막혀 문을 못 썼다 (29장)
 
 export function createNav(plan) {
   // 몸에 걸리는 것만 (높은 차양, 문 위는 지나간다). 군인이 서는 자리도 막힌 곳으로 본다: 서 있는 군인은 몸을 막고, 쓰러져도
@@ -43,9 +43,12 @@ export function nearestFree(nav, x, y, maxCells = 12, reachOnly = false) {
 
 // 두 점 사이를 곧게 갈 수 있는지: 칸 반 크기마다 그 칸이 설 수 있는 칸이고, 그 자리에 몸(반지름 + 여유)이 상자에 걸리지 않는다.
 // 칸만 보면 좁은 문 옆에서 문 기둥 모서리를 깎는 길이 나와 기둥에 몸이 걸렸다 (끼임 찾기에서 찾은 것, docs/하네스.md 29장)
+// 곧게 펼 때의 여유는 lineMargin (칸의 margin 보다 크다): 펴 둔 줄이 바깥 모서리를 0.02m 로 스치면, 좌우로 훑어보며 8방향 키로
+// 걷는 몸이 모서리 기둥에 3초 걸렸다 (2026-11-16 편 마무리의 실제 시계 한 판, 수비 동쪽 초소 바깥 모서리 58, 90. wander 300판에서도
+// 같은 자리가 늘 나왔다). 곧게 못 펴면 칸 길을 그대로 따르므로 좁은 문은 그대로 지난다
 export function straight(nav, [ax, ay], [bx, by]) {
   const n = Math.ceil(Math.hypot(bx - ax, by - ay) / (NAV.cell * 0.5));
-  const r = PLAYER.radius + NAV.margin;
+  const r = PLAYER.radius + NAV.lineMargin;
   for (let k = 1; k <= n; k++) {
     const x = ax + ((bx - ax) * k) / n;
     const y = ay + ((by - ay) * k) / n;

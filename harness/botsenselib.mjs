@@ -48,13 +48,16 @@ export function readTables(rootDocs) {
   const gold = {};
   for (const [name, key, min, max] of readTable(md, "봇 감각 목표")) gold[key.replace(/`/g, "")] = { name, min: num(min), max: num(max) };
   // 감각 수치: 열쇠가 둘인 줄('nearMeters', 'midMeters')은 값도 '8, 20' 처럼 둘
-  const params = { easy: {}, normal: {} };
-  for (const [, keys, easy, normal] of readTable(md, "봇 감각 수치")) {
+  // 어려움 칸은 5-7 셋째 지시에서 더함 (까닭 칸 앞, 숫자 칸이면)
+  const params = { easy: {}, normal: {}, hard: {} };
+  for (const [, keys, easy, normal, hard] of readTable(md, "봇 감각 수치")) {
     const ks = keys.split(",").map((k) => k.trim().replace(/`/g, ""));
     const es = easy.split(",").map(Number);
     const ns = normal.split(",").map(Number);
-    ks.forEach((k, i) => ((params.easy[k] = es[i]), (params.normal[k] = ns[i])));
+    const hs = /^[\d., ]+$/.test(hard ?? "") ? hard.split(",").map(Number) : null;
+    ks.forEach((k, i) => ((params.easy[k] = es[i]), (params.normal[k] = ns[i]), hs && (params.hard[k] = hs[i])));
   }
+  if (!Object.keys(params.hard).length) delete params.hard;
   return { gold, params };
 }
 

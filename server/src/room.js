@@ -227,8 +227,19 @@ export function board(room) {
   return { t: "board", players: [...room.seats.values()].map((s) => [s.id, statOf(room, s.id).kills, statOf(room, s.id).deaths, s.ping ?? null]) };
 }
 
+// 방장 (기획서 5-7 셋째 지시): 방을 연 사람. 나갔으면 남은 사람 가운데 먼저 들어온 사람 (번호가 작은). 사람이 없으면 null
+export function hostOf(room) {
+  const s = room.host != null ? room.seats.get(room.host) : null;
+  if (s && !s.bot) return room.host;
+  const next = [...room.seats.values()].filter((x) => !x.bot).sort((a, b) => a.id - b.id)[0];
+  room.host = next ? next.id : null;
+  return room.host;
+}
+
 export function roster(room) {
-  return { t: "roster", room: room.name, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn, ...(s.bot ? { bot: true } : {}) })) };
+  // host: 방장 (봇 칸을 바꿀 수 있다), bots: 봇과 함께인 방의 난이도와 팀마다 채울 수 (사람끼리만이면 null, 기획서 5-7 셋째 지시)
+  const bots = room.fill ? { level: room.botLevel ?? "normal", fill: { ...(room.fillTo ?? {}) } } : null;
+  return { t: "roster", room: room.name, host: hostOf(room), bots, players: [...room.seats.values()].map((s) => ({ id: s.id, name: s.name, team: s.team, connected: !!s.conn, ...(s.bot ? { bot: true, level: s.bot.level } : {}) })) };
 }
 
 // 폭탄이 터진다 (기획서 4-2): 수류탄과 같은 셈(blastOn)에 폭탄 자리와 규칙 표의 피해, 반지름을 넣어 방의 살아 있고 붙어 있는 사람 모두에게.

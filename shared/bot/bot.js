@@ -15,6 +15,8 @@ export function think(bot, pc) {
   if (!pc?.me) return { input: {}, pick: null, task: null };
   const intent = decide(bot.mind, pc);
   const input = act(bot.body, pc, intent);
+  // 던진 수류탄 (5-7 셋째 지시): 몸이 다 던졌으면 판단이 같은 것을 다시 바라지 않게
+  if (bot.body.thrown) bot.mind.nadeDone.add(bot.body.thrown), (bot.body.thrown = null), (bot.mind.thrownAt = pc.tick);
   let pick = null;
   const r = pc.round;
   if (r && r.phase === "prep" && bot.pickedRound !== `${r.round}:${r.since}`) (pick = "rifle"), (bot.pickedRound = `${r.round}:${r.since}`);

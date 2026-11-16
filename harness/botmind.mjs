@@ -28,7 +28,7 @@ const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SR
 // (금의 1,000라운드는 편 마무리). 소리, 끼임, 장면, 같은 입력, 봇 파일은 판정한다
 const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
-const LATE = new Set(QUICK ? ["split_normal", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup", "bot_shot_heard"] : []);
+const LATE = new Set(QUICK ? ["split_normal", "split_hard", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup", "bot_shot_heard"] : []);
 const TRIALS = Number(arg("--trials", 100));
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
@@ -44,9 +44,12 @@ for (const [name, key, min, max] of tableOf("봇 판단 목표")) {
   const num = (s) => (s === "-" ? null : Number(s.replace(/[>, ]/g, "")));
   GOLD[key.replace(/`/g, "")] = { name, min: num(min), max: num(max), strict: min.startsWith(">") };
 }
-const BODYT = { easy: {}, normal: {} };
-for (const [, k, e, n] of tableOf("봇 몸 수치")) (BODYT.easy[k.replace(/`/g, "")] = Number(e)), (BODYT.normal[k.replace(/`/g, "")] = Number(n));
-const KEYS = ["bot_shot_silent", "bot_shot_heard", "same_digest", "same_paths", "stuck_per_round", "react_easy", "react_normal", "aim_easy", "aim_normal", "aim_damage", "split_normal", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup"];
+// 몸 수치 표: 머리줄의 난이도 칸을 읽는다 (5-7 셋째 지시에서 어려움 칸을 더함)
+const LV_NAME = { 쉬움: "easy", 보통: "normal", 어려움: "hard" };
+const bodyHead = md.match(/<!-- 봇 몸 수치 시작 -->\s*\n(\|[^\n]*)/)[1].replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+const BODYT = {};
+for (const row of tableOf("봇 몸 수치")) bodyHead.forEach((h, i) => LV_NAME[h] && ((BODYT[LV_NAME[h]] ??= {})[row[1].replace(/`/g, "")] = Number(row[i])));
+const KEYS = ["bot_shot_silent", "bot_shot_heard", "same_digest", "same_paths", "stuck_per_round", "react_easy", "react_normal", "react_hard", "aim_easy", "aim_normal", "aim15_easy", "aim15_normal", "aim15_hard", "ttk_easy", "ttk_normal", "ttk_hard", "aim_damage", "split_normal", "split_hard", "bomb_plant", "bomb_defuse", "bomb_defuse_walk", "bomb_pickup"];
 for (const k of KEYS) if (!GOLD[k]) throw new Error(`docs/봇.md 의 봇 판단 목표 표에 '${k}' 줄이 없다`);
 
 const rows = [];
@@ -57,7 +60,7 @@ function check(key, value, unit = "", note = "") {
   let ok = !bad && (g.min === null || (g.strict ? value > g.min : value >= g.min)) && (g.max === null || value <= g.max);
   if (LATE.has(key)) (note = `${note}${note ? ". " : ""}판정은 편 마무리 1,000라운드`), (ok = true);
   if (!ok) failed++;
-  const gt = g.min !== null && g.max !== null ? `${g.min} ~ ${g.max}${unit}` : g.min !== null ? `${g.min}${unit} ${g.strict ? "넘게" : "이상"}` : `${g.max}${unit} 이하`;
+  const gt = g.min !== null && g.max !== null ? `${g.min} ~ ${g.max}${unit}` : g.min !== null ? `${g.min}${unit} ${g.strict ? "넘게" : "이상"}` : g.max !== null ? `${g.max}${unit} 이하` : "참고";
   rows.push([ok ? "○" : "×", g.name, bad ? `못 잼${note ? ` (${note})` : ""}` : `${typeof value === "number" ? +value.toFixed(3) : value}${unit}${note ? ` (${note})` : ""}`, gt]);
 }
 const OUT = makeOutDir("botmind");
@@ -84,7 +87,7 @@ if (!mods.ready || !mods.BOT) {
 
 // 몸 수치 표와 코드
 const diffs = [];
-for (const lv of ["easy", "normal"]) for (const [k, v] of Object.entries(BODYT[lv])) if (Math.abs((mods.BOT.BODY?.[lv]?.[k] ?? NaN) - v) > 1e-9) diffs.push(`${lv}.${k} 표 ${v} 코드 ${mods.BOT.BODY?.[lv]?.[k]}`);
+for (const lv of Object.keys(BODYT)) for (const [k, v] of Object.entries(BODYT[lv])) if (Math.abs((mods.BOT.BODY?.[lv]?.[k] ?? NaN) - v) > 1e-9) diffs.push(`${lv}.${k} 표 ${v} 코드 ${mods.BOT.BODY?.[lv]?.[k]}`);
 console.log(`몸 수치 표와 코드: 다른 것 ${diffs.length}${diffs.length ? ` (${diffs.join(", ")})` : ""}`);
 
 const { plan, COL } = mods;
@@ -161,8 +164,11 @@ let dmgChecked = 0;
 
 // ------------------------------------------------------------ 장면: 반응 (상대는 서 있고 봇의 쉬는 시선이 등 뒤에서 돌아온다)
 const reactPairs = frontPairs([12, 16, 20, 9], 10);
-const react = { easy: [], normal: [] };
-for (const level of ["easy", "normal"])
+// 난이도 셋 (5-7 셋째 지시에서 어려움을 더함). 그 판의 몸 수치에 없는 난이도는 재지 않는다 (못 잼)
+const LEVELS = ["easy", "normal", "hard"];
+const hasLevel = (lv) => !!mods.BOT.BODY?.[lv];
+const react = { easy: [], normal: [], hard: [] };
+for (const level of LEVELS.filter(hasLevel))
   for (let k = 0; k < TRIALS; k++) {
     const P = reactPairs[k % reactPairs.length];
     const face = yawDeg(P.t[0] - P.o[0], P.t[1] - P.o[1]);
@@ -187,7 +193,7 @@ for (const level of ["easy", "normal"])
     }
     react[level].push(seen !== null && shot !== null ? (shot - seen) / 60 : Infinity);
   }
-console.log(`장면 반응 (자리 ${reactPairs.length} 곳): 쉬움 가운데 ${median(react.easy).toFixed(3)}초, 보통 ${median(react.normal).toFixed(3)}초 (못 쏜 판 쉬움 ${react.easy.filter((v) => !Number.isFinite(v)).length}, 보통 ${react.normal.filter((v) => !Number.isFinite(v)).length})`);
+console.log(`장면 반응 (자리 ${reactPairs.length} 곳): ${LEVELS.map((lv) => `${lv} 가운데 ${median(react[lv]).toFixed(3)}초 (못 쏜 판 ${react[lv].filter((v) => !Number.isFinite(v)).length})`).join(", ")}`);
 
 // ------------------------------------------------------------ 장면: 겨누기 (20m 앞에 서 있는 상대, 첫 세 발)
 const aimPairs = frontPairs([20], 10);
@@ -222,6 +228,41 @@ for (const level of ["easy", "normal"])
     dmgChecked += s.O.dmgChecked ?? 0;
   }
 const pct = (a) => (a.shots ? (a.hits / a.shots) * 100 : NaN);
+
+// ------------------------------------------------------------ 장면: 15m 첫 세 발과 쓰러뜨리기까지 (5-7 셋째 지시, 사람 기준)
+// 봇은 15m 앞의 사람(방탄복 100, 체력 100, 서 있고 쏘지 않는다)을 보고 선다. 처음 본 틱에서 첫 세 발 (서버 판정) 과 서버가 쓰러뜨린 틱까지 (7초까지)
+const near15 = frontPairs([15], 10);
+const aim15 = { easy: { shots: 0, hits: 0 }, normal: { shots: 0, hits: 0 }, hard: { shots: 0, hits: 0 } };
+const ttk = { easy: [], normal: [], hard: [] };
+for (const level of LEVELS.filter(hasLevel))
+  for (let k = 0; k < TRIALS; k++) {
+    const P = near15[k % near15.length];
+    const face = yawDeg(P.t[0] - P.o[0], P.t[1] - P.o[1]);
+    const s = session([{ name: "O", team: "wolf", spawn: atSpawn(P.o[0], P.o[1], face) }, { name: "T", team: "tiger", spawn: atSpawn(P.t[0], P.t[1], face + 180) }]);
+    attachMind(mods, botMap, s.O, { level, seed: 1500 + k, stay: { at: P.o, lookYaw: rad(face) } });
+    s.waitFight();
+    const seat = s.seat(s.O);
+    const tseat = s.seat(s.T);
+    const tid = tseat.id;
+    const seqs = [];
+    let seen = null;
+    let down = null;
+    for (let w = 0; w < 600 && down === null; w++) {
+      const before = seat.game.stats.shots;
+      s.step();
+      mindsTick(mods, s, [s.O]);
+      if (seen === null && s.O.bot.pc.seen.some((x) => x.id === tid)) seen = s.O.bot.pc.tick;
+      if (seat.game.stats.shots > before && seqs.length < 3) seqs.push(seat.appliedSeq);
+      if (seen !== null && tseat.game.health.dead) down = s.room.tick;
+    }
+    s.run(10);
+    for (const seq of seqs) {
+      aim15[level].shots++;
+      if (s.O.judged.some((j) => j[0] === seq && j[1] === tid)) aim15[level].hits++;
+    }
+    ttk[level].push(seen === null ? 7 : down === null ? 7 : Math.min(7, (down - seen) / 60));
+  }
+console.log(`장면 15m (자리 ${near15.length} 곳): ${LEVELS.map((lv) => `${lv} 첫 세 발 ${aim15[lv].hits} / ${aim15[lv].shots}, 쓰러뜨리기 가운데 ${median(ttk[lv]).toFixed(3)}초`).join("; ")}`);
 console.log(`장면 겨누기 (20m, 자리 ${aimPairs.length} 곳): 쉬움 ${aim.easy.hits} / ${aim.easy.shots}, 보통 ${aim.normal.hits} / ${aim.normal.shots}. 피해를 견준 발 ${dmgChecked} (다른 것 ${damageBad.length})`);
 
 // ------------------------------------------------------------ 같은 입력을 다시 돌리기 (봇 대 봇 두 라운드)
@@ -279,6 +320,25 @@ const results = (
   )
 ).filter(Boolean);
 const Rall = results.flatMap((r) => r.R);
+// 어려움 다섯 대 보통 다섯 (5-7 셋째 지시): 같은 수의 라운드를 따로 (팀 셈만, 폭탄 일은 위 판으로)
+const hardRes = hasLevel("hard")
+  ? (
+      await Promise.all(
+        Array.from({ length: WORKERS }, (_, w) => {
+          const rounds = Math.min(per, ROUNDS - per * w);
+          if (rounds <= 0) return null;
+          return new Promise((res, rej) => {
+            const wk = new Worker(new URL("./botmindwork.mjs", import.meta.url), { workerData: { root: SRC, docsRoot: ROOT, rounds, seed: 9400 + w, trace: false, normalTeam: w % 2 ? "tiger" : "wolf", hi: "hard", lo: "normal" } });
+            wk.on("message", res);
+            wk.on("error", rej);
+            wk.on("exit", (c) => c && rej(new Error(`워커 ${w} 종료 코드 ${c}`)));
+          });
+        }),
+      )
+    ).filter(Boolean)
+  : [];
+const Hall = hardRes.flatMap((r) => r.R);
+const hardWins = Hall.filter((r) => r.normalWon).length;
 const wall = (performance.now() - t0) / 1000;
 const stuck = results.reduce((a, r) => a + r.stuck, 0);
 const stand = results.reduce((a, r) => a + (r.stand ?? 0), 0);
@@ -325,13 +385,18 @@ check("same_paths", badPaths.length, "", `봇 파일 ${pathFiles.length}${badPat
 check("stuck_per_round", Rall.length ? stuck / Rall.length : NaN, "", `끼임 ${stuck}, ${Rall.length}라운드. 참고 제자리 ${stand} (라운드마다 ${(stand / Math.max(1, Rall.length)).toFixed(3)})`);
 check("react_easy", median(react.easy), "초", `${TRIALS}번`);
 check("react_normal", median(react.normal), "초", `${TRIALS}번`);
+check("react_hard", react.hard.length ? median(react.hard) : NaN, "초", react.hard.length ? `${TRIALS}번` : "어려움이 없다");
 check("aim_easy", pct(aim.easy), "%", `${aim.easy.hits} / ${aim.easy.shots}발`);
 check("aim_normal", pct(aim.normal), "%", `${aim.normal.hits} / ${aim.normal.shots}발`);
+for (const lv of LEVELS) check(`aim15_${lv}`, pct(aim15[lv]), "%", aim15[lv].shots ? `${aim15[lv].hits} / ${aim15[lv].shots}발` : "그 난이도가 없다");
+for (const lv of LEVELS) check(`ttk_${lv}`, ttk[lv].length ? median(ttk[lv]) : NaN, "초", ttk[lv].length ? `${ttk[lv].length}번, 7초 안에 못 쓰러뜨린 판 ${ttk[lv].filter((v) => v >= 7).length}` : "그 난이도가 없다");
 check("aim_damage", dmgChecked ? damageBad.length : NaN, "", `견준 발 ${dmgChecked}`);
 check("split_normal", Rall.length ? (normalWins / Rall.length) * 100 : NaN, "%", `${normalWins} / ${Rall.length}, 보통이 공격 ${normalAttack}`);
+check("split_hard", Hall.length ? (hardWins / Hall.length) * 100 : NaN, "%", Hall.length ? `${hardWins} / ${Hall.length}` : "어려움이 없다");
 check("bomb_plant", reached.length ? (plantedOfReached / reached.length) * 100 : NaN, "%", `${plantedOfReached} / ${reached.length}`);
 check("bomb_defuse", defOpp.length ? (defStarted / defOpp.length) * 100 : NaN, "%", `${defStarted} / ${defOpp.length}, 처음 셈 ${defStartedPlant} / ${defOppPlant.length}`);
-check("bomb_defuse_walk", defOppWalk.length ? (defStartedWalk / defOppWalk.length) * 100 : NaN, "%", `${defStartedWalk} / ${defOppWalk.length}`);
+const walkBy = (easyDef) => defOppWalk.filter((r) => r.normalAttack === easyDef);
+check("bomb_defuse_walk", defOppWalk.length ? (defStartedWalk / defOppWalk.length) * 100 : NaN, "%", `${defStartedWalk} / ${defOppWalk.length}. 쉬움 수비 ${walkBy(true).filter((r) => r.defuseStarted).length} / ${walkBy(true).length}, 보통 수비 ${walkBy(false).filter((r) => r.defuseStarted).length} / ${walkBy(false).length}`);
 check("bomb_pickup", dropOpp.length ? (picked / dropOpp.length) * 100 : NaN, "%", `${picked} / ${dropOpp.length}, 처음 셈 ${picked1} / ${dropOpp1.length}`);
 rows.push([diffs.length ? "×" : "○", "(더함) 몸 수치 표와 코드 다른 것", String(diffs.length), "0"]);
 if (diffs.length) failed++;
@@ -349,7 +414,7 @@ if (!flag("--no-png")) {
   if (flag("--doc")) await page.screenshot({ path: join(ROOT, "docs", "실제화면", `봇판단_봇대봇_${LABEL}.png`) });
   await browser.close();
 }
-finish({ drops: dropOpp.map((r) => ({ picked: r.picked, reason: r.reason, winner: r.winner, normalAttack: r.normalAttack, ...r.drop })), stand, react, aim, digDiff, sameTicks: digA.length, R: Rall.length, normalWins, normalAttack, stuck, reasons, bomb: { reached: reached.length, plantedOfReached, defOpp: defOpp.length, defStarted, defOppPlant: defOppPlant.length, defStartedPlant, defOppWalk: defOppWalk.length, defStartedWalk, missedWalk: defOppWalk.filter((r) => !r.defuseStarted).slice(0, 40).map((r) => ({ reason: r.reason, walk: r.walk, normalAttack: r.normalAttack })), dropOpp: dropOpp.length, picked }, heard, silent, damageBad: damageBad.slice(0, 20), diffs, wallSeconds: wall, bad: results.flatMap((r) => r.bad).slice(0, 50), stuckAt: results.flatMap((r) => r.stuckAt ?? []), standAt: results.flatMap((r) => r.standAt ?? []) });
+finish({ aim15, ttk, hardWins, hardRounds: Hall.length, drops: dropOpp.map((r) => ({ picked: r.picked, reason: r.reason, winner: r.winner, normalAttack: r.normalAttack, ...r.drop })), stand, react, aim, digDiff, sameTicks: digA.length, R: Rall.length, normalWins, normalAttack, stuck, reasons, bomb: { reached: reached.length, plantedOfReached, defOpp: defOpp.length, defStarted, defOppPlant: defOppPlant.length, defStartedPlant, defOppWalk: defOppWalk.length, defStartedWalk, missedWalk: defOppWalk.filter((r) => !r.defuseStarted).slice(0, 40).map((r) => ({ reason: r.reason, walk: r.walk, normalAttack: r.normalAttack })), dropOpp: dropOpp.length, picked }, heard, silent, damageBad: damageBad.slice(0, 20), diffs, wallSeconds: wall, bad: results.flatMap((r) => r.bad).slice(0, 50), stuckAt: results.flatMap((r) => r.stuckAt ?? []), standAt: results.flatMap((r) => r.standAt ?? []) });
 
 function drawSvg(t) {
   const Sx = 12;

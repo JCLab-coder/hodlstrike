@@ -53,6 +53,20 @@ if (!BOTS) {
     const d = sites.map((s) => routeLen([p.x, p.y], center(s)));
     return d[0] <= d[1] ? sites[0].id : sites[1].id;
   };
+  // 5-7 셋째 지시의 셈 (팀이 나뉘어 다님, 사람처럼 싸우기). 셈은 기획서 5-7 셋째 지시의 '정한 것'
+  const chokes = plan.chokepoints.map((c) => ({ id: c.id, site: c.site, mid: [(c.from[0] + c.to[0]) / 2, (c.from[1] + c.to[1]) / 2] }));
+  const covers = botMap.covers;
+  const blockedLine = (a, b) => mods.MAP.lineBlocked(botMap, a, b);
+  const eyeOf = (p) => [p.x, p.y, p.z + 1.7 + (1.05 - 1.7) * (p.crouch ?? 0)];
+  const bodyPts = (p) => {
+    const k = 1 + (0.6 - 1) * (p.crouch ?? 0); // 몸 높이 비 (앉으면 1.08 / 1.8)
+    return [0.5, 1.1, 1.6].map((z) => [p.x, p.y, p.z + z * k]);
+  };
+  const brg = (a, b) => Math.atan2(-(b[0] - a[0]), b[1] - a[1]);
+  const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const DEG = Math.PI / 180;
+  const T3 = { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, over: 0, wipe: 0, diag: { wipe: [], cross: [], cover: {}, flank: {} } };
+  const tally = (o, k) => (o[k] = (o[k] ?? 0) + 1);
   const R0 = [];
   let cur = null;
   let lastRound = 0;
@@ -66,6 +80,200 @@ if (!BOTS) {
   let ticks = 0;
   let botMsMax = 0;
   const botMs = [];
+  // 틱마다 (싸움 동안): 쓰러짐, 지점에 든 자리, 15초 무리, 걷는 간격, 엇갈려 쏘기, 엄폐, 미리 겨누기, 돌아 들어가기, 수류탄, 되찾기
+  function third(all, m, rt, b) {
+    const att = all.filter((s) => s.team === m.attack);
+    const def = all.filter((s) => s.team !== m.attack);
+    const since = rt - cur.fightAt;
+    const planted = m.plantTick !== null;
+    for (const s of all)
+      if (s.game.health.dead && !cur.deadIds.has(s.id)) (cur.deadIds.add(s.id), cur.deaths.push({ rt, team: s.team, at: [s.game.player.x, s.game.player.y] }));
+    // 지점에 처음 든 자리 (공격, 지점마다)
+    for (const s of att) {
+      if (s.game.health.dead) continue;
+      const p = s.game.player;
+      for (const site of sites) if (inRect(site.rect, p.x, p.y)) ((cur.entries[site.id] ??= {})[s.id] ??= [p.x, p.y]), (cur.firstSiteIn ??= rt);
+    }
+    if (att.some((s) => !s.game.health.dead && s.bot?.pc?.seen.some((x) => x.team !== s.team))) cur.contact = true;
+    // 15초 무리
+    if (since === 900 && !planted && cur.deaths.length === 0) {
+      const pts = att.filter((s) => !s.game.health.dead).map((s) => [s.game.player.x, s.game.player.y]);
+      const g = pts.map((_, i) => i);
+      const find = (i) => (g[i] === i ? i : (g[i] = find(g[i])));
+      for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) if (Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]) <= 12) g[find(i)] = find(j);
+      cur.roles = new Set(pts.map((_, i) => find(i))).size;
+    }
+    // 걷는 간격 (첫 맞닥뜨림 전, 0.5초마다)
+    if (since % 30 === 0 && !cur.contact && !planted && cur.deaths.length === 0) {
+      const live = att.filter((s) => !s.game.health.dead);
+      for (const s of live) {
+        const p = s.game.player;
+        if (Math.hypot(p.vx, p.vy) <= 2) continue;
+        const d = Math.min(...live.filter((q) => q !== s).map((q) => Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y)));
+        if (Number.isFinite(d)) T3.gaps.push(d);
+      }
+    }
+    // 엇갈려 쏘기 (설치 전 수비, 0.5초마다): 0.5초 넘게 서 있고 목 가운데 25m 안을 20도 안으로 보는 수비의 짝
+    if (!planted && since % 30 === 0) {
+      const watch = new Map();
+      for (const s of def) {
+        if (s.game.health.dead) continue;
+        const p = s.game.player;
+        const st = cur.still.get(s.id);
+        const here = [p.x, p.y];
+        if (!st || Math.hypot(st.at[0] - p.x, st.at[1] - p.y) > 0.3) cur.still.set(s.id, { at: here, since: rt });
+        else if (rt - st.since >= 30)
+          for (const c of chokes) if (Math.hypot(c.mid[0] - p.x, c.mid[1] - p.y) < 25 && Math.abs(wrapA(p.yaw - brg(here, c.mid))) < 20 * DEG) (watch.get(c.id) ?? watch.set(c.id, []).get(c.id)).push([s.id, here]);
+      }
+      for (const [cid, list] of watch)
+        for (let i = 0; i < list.length; i++)
+          for (let j = i + 1; j < list.length; j++) {
+            const key = `${cid}:${Math.min(list[i][0], list[j][0])}:${Math.max(list[i][0], list[j][0])}`;
+            if (cur.pairs.has(key)) continue;
+            cur.pairs.add(key);
+            const mid = chokes.find((c) => c.id === cid).mid;
+            const ang = Math.abs(wrapA(brg(mid, list[i][1]) - brg(mid, list[j][1])));
+            T3.cross.n++;
+            const okC = ang >= 30 * DEG && Math.hypot(list[i][1][0] - list[j][1][0], list[i][1][1] - list[j][1][1]) > 3;
+            if (okC) T3.cross.ok++;
+            if (T3.diag.cross.length < 200) {
+              const a = room.seats.get(list[i][0]).bot?.brain?.mind;
+              const b2 = room.seats.get(list[j][0]).bot?.brain?.mind;
+              T3.diag.cross.push({ c: cid, ok: okC, ang: +(ang / DEG).toFixed(0), d: +Math.hypot(list[i][1][0] - list[j][1][0], list[i][1][1] - list[j][1][1]).toFixed(1), own: [a?.spot?.choke?.id ?? null, b2?.spot?.choke?.id ?? null], task: [a?.task, b2?.task] });
+            }
+          }
+    }
+    // 엄폐물 쓰기와 미리 겨누기 (6틱마다)
+    if (since % 6 === 0) {
+      if (!planted)
+        for (const s of def) {
+          if (s.game.health.dead || !s.bot?.pc) continue;
+          const foes = s.bot.pc.seen.filter((x) => x.team !== s.team);
+          if (!foes.length) continue;
+          const e = room.seats.get(foes.reduce((a, c) => (c.dist < a.dist ? c : a)).id);
+          if (!e || e.game.health.dead) continue;
+          T3.cover.n++;
+          const eye = eyeOf(e.game.player);
+          const hidC = bodyPts(s.game.player).some((q) => blockedLine(eye, q));
+          if (hidC) T3.cover.hid++;
+          const mnd = s.bot.brain.mind;
+          const atSpot = mnd.spot ? Math.hypot(mnd.spot.at[0] - s.game.player.x, mnd.spot.at[1] - s.game.player.y) < 1 : false;
+          const bcs = s.bot.brain.body.cs;
+          tally(T3.diag.cover, `${mnd.task}:${atSpot ? "자리" : "밖"}:${(s.game.player.crouch ?? 0) > 0.5 ? "앉음" : "섬"}:${hidC ? "가림" : "트임"}:${bcs ? (bcs.goal ? "옮김" : bcs.sit ? "앉기" : "없음") : "-"}:${Math.round(Math.hypot(e.game.player.x - s.game.player.x, e.game.player.y - s.game.player.y) / 10) * 10}m`);
+        }
+      if (!planted)
+        for (const s of att) {
+          if (s.game.health.dead || !s.bot?.pc) continue;
+          const p = s.game.player;
+          if (s.bot.pc.seen.some((x) => x.team !== s.team) || Math.hypot(p.vx, p.vy) < 1) continue;
+          const eye = eyeOf(p);
+          for (const c of covers) {
+            if (Math.hypot(c.at[0] - p.x, c.at[1] - p.y) > 30) continue;
+            const k = `${s.id}:${c.at[0]},${c.at[1]}`;
+            const open = !blockedLine(eye, [c.at[0], c.at[1], 1.1]);
+            const was = cur.opened.get(k);
+            if (was === undefined) cur.opened.set(k, open ? "seen" : "hid");
+            else if (was === "hid" && open) {
+              cur.opened.set(k, "seen");
+              T3.prefire.n++;
+              if (Math.abs(wrapA(p.yaw - brg([p.x, p.y], c.at))) < 20 * DEG) T3.prefire.ok++;
+            }
+          }
+        }
+    }
+    // 돌아 들어가기: 같은 팀 X 가 상대 E 를 보며 쏘는 동안 총소리를 듣고 E 를 보지 않던 Y 가 10초 안에 E 를 처음 본 때 방향 차
+    for (const x of all) {
+      if (x.game.health.dead || !x.bot?.pc || !x.last?.fire) continue;
+      for (const f of x.bot.pc.seen.filter((q) => q.team !== x.team)) cur.engaged.set(`${x.team}:${f.id}`, { by: x.id, rt });
+    }
+    for (const y of all) {
+      if (y.game.health.dead || !y.bot?.pc) continue;
+      const heardShot = y.bot.pc.heard.some((h) => h.kind === "shot");
+      for (const [k, v] of cur.engaged) {
+        const [team, eid] = k.split(":");
+        if (team !== y.team || v.by === y.id || rt - v.rt > 0) continue;
+        const fk = `${y.id}:${eid}`;
+        if (!cur.flank.has(fk) && heardShot && !y.bot.pc.seen.some((q) => q.id === Number(eid))) cur.flank.set(fk, { rt, by: v.by });
+      }
+    }
+    for (const [fk, f] of cur.flank) {
+      if (f.done) continue;
+      const [yid, eid] = fk.split(":").map(Number);
+      const y = room.seats.get(yid);
+      const e = room.seats.get(eid);
+      const x = room.seats.get(f.by);
+      if (!y || !e || !x || y.game.health.dead || e.game.health.dead || rt - f.rt > 600) {
+        f.done = true;
+        continue;
+      }
+      if (y.bot.pc.seen.some((q) => q.id === eid)) {
+        f.done = true;
+        T3.flank.n++;
+        const ep = [e.game.player.x, e.game.player.y];
+        const okF = Math.abs(wrapA(brg(ep, [y.game.player.x, y.game.player.y]) - brg(ep, [x.game.player.x, x.game.player.y]))) >= 45 * DEG;
+        if (okF) T3.flank.ok++;
+        tally(T3.diag.flank, `${y.team === m.attack ? "공격" : "수비"}:${y.bot.brain.mind.task}:${y.bot.brain.mind.flankAt && y.bot.brain.mind.task === "chase" ? "돌기" : "-"}:${okF ? "ok" : "x"}`);
+      }
+    }
+    // 수류탄 (봇 몸의 수류탄 목록에 새로 든 것 = 던짐)
+    for (const s of all) {
+      for (const gr of s.game.grenades ?? []) {
+        const k = `${s.id}:${gr.id}`;
+        if (cur.nadeSeen.has(k)) continue;
+        cur.nadeSeen.add(k);
+        const p = s.game.player;
+        cur.nades.push({ rt, id: s.id, team: s.team, type: gr.type });
+        if (gr.type === "frag" && s.bot?.pc) {
+          T3.frag.n++;
+          const pc = s.bot.pc;
+          const sees = pc.seen.some((x) => x.team !== s.team);
+          const toward = (a) => Math.abs(wrapA(p.yaw - a)) < 20 * DEG;
+          const hidden = [...pc.memory.seen.filter((x) => x.team !== s.team).map((x) => brg([p.x, p.y], x.at)), ...[...pc.heard, ...pc.memory.heard].filter((h) => h.kind === "step" || h.kind === "shot").map((h) => h.dir)].some(toward);
+          if (!sees && hidden) T3.frag.hidden++;
+        }
+      }
+    }
+    // 되찾기: 설치 뒤 폭탄 10m 안에 처음 든 때 (설치된 틱에 산 수비)
+    if (planted && b.at) {
+      cur.defAtPlant ??= def.filter((s) => !s.game.health.dead).length;
+      for (const s of def) if (!s.game.health.dead && !cur.retakeIn.has(s.id) && Math.hypot(s.game.player.x - b.at[0], s.game.player.y - b.at[1]) < 10) cur.retakeIn.set(s.id, rt);
+    }
+  }
+  function endThird(m) {
+    // 두 목: 설치된 지점에 공격이 처음 든 자리마다 그 지점의 가장 가까운 목
+    if (cur.planted && cur.plantSite) {
+      const ent = Object.values(cur.entries[cur.plantSite] ?? {});
+      const ids = new Set(ent.map((e) => chokes.filter((c) => c.site === cur.plantSite).reduce((a, c) => (!a || Math.hypot(c.mid[0] - e[0], c.mid[1] - e[1]) < Math.hypot(a.mid[0] - e[0], a.mid[1] - e[1]) ? c : a), null)?.id));
+      cur.chokesIn = ids.size;
+    }
+    // 한꺼번에 쓰러짐: 같은 팀 셋 이상이 180틱 안, 모두 가운데에서 5m 안
+    for (const team of ["wolf", "tiger"]) {
+      const d = cur.deaths.filter((x) => x.team === team).sort((a, c) => a.rt - c.rt);
+      for (let i = 0; i < d.length; ) {
+        const win = d.filter((x) => x.rt >= d[i].rt && x.rt <= d[i].rt + 180);
+        const cx = win.reduce((a, x) => a + x.at[0], 0) / win.length;
+        const cy = win.reduce((a, x) => a + x.at[1], 0) / win.length;
+        if (win.length >= 3 && win.every((x) => Math.hypot(x.at[0] - cx, x.at[1] - cy) <= 5)) {
+          T3.wipe++;
+          if (T3.diag.wipe.length < 300) T3.diag.wipe.push({ side: team === m.attack ? "공격" : "수비", planted: cur.planted && cur.plantRt <= win[0].rt, at: [+cx.toFixed(1), +cy.toFixed(1)], n: win.length, span: win.at(-1).rt - win[0].rt, site: sites.find((q) => inRect(q.rect, cx, cy))?.id ?? null });
+          i += win.length;
+        } else i++;
+      }
+    }
+    // 목을 넘기 전 연막이나 섬광 (지점에 처음 든 틱 전 8초)
+    if (cur.firstSiteIn !== null) cur.nadeCross = cur.nades.some((n) => n.team === m.attack && (n.type === "smoke" || n.type === "flash") && n.rt <= cur.firstSiteIn && n.rt >= cur.firstSiteIn - 480);
+    // 한 봇이 한 라운드에 한 종류를 둘 넘게
+    const per = {};
+    for (const n of cur.nades) per[`${n.id}:${n.type}`] = (per[`${n.id}:${n.type}`] ?? 0) + 1;
+    T3.over += Object.values(per).filter((v) => v > 2).length;
+    for (const [k, v] of Object.entries(per)) if (v > 2 && (T3.diag.over ?? []).length < 100) T3.diag.over = [...(T3.diag.over ?? []), { k, v, side: cur.nades.find((n) => `${n.id}:${n.type}` === k)?.team === m.attack ? "공격" : "수비", rts: cur.nades.filter((n) => `${n.id}:${n.type}` === k).map((n) => n.rt) }];
+    // 되찾기
+    if (cur.planted && (cur.defAtPlant ?? 0) >= 2) {
+      const t = [...cur.retakeIn.values()].sort((a, c) => a - c);
+      if (t.length >= 2) cur.retake = t[1] - t[0] <= 180;
+    }
+    for (const k of ["deadIds", "entries", "nadeSeen", "pairs", "opened", "still", "flank", "engaged", "retakeIn", "nades", "deaths"]) delete cur[k];
+  }
   while (R0.length < rounds) {
     const t0 = performance.now();
     R.stepLobby(lobby);
@@ -76,7 +284,7 @@ if (!BOTS) {
     if (m.round < lastRound) matchNo++;
     lastRound = m.round;
     const key = `${matchNo}:${m.round}`;
-    if (!cur || cur.key !== key) cur = { key, attack: m.attack, fightAt: null, planted: false, plantSite: null, inSite: {}, split: null, rotate: null, defuseStarted: false, reason: null };
+    if (!cur || cur.key !== key) cur = { key, attack: m.attack, fightAt: null, planted: false, plantSite: null, inSite: {}, split: null, rotate: null, defuseStarted: false, reason: null, deaths: [], deadIds: new Set(), entries: {}, contact: false, firstSiteIn: null, nades: [], nadeSeen: new Set(), pairs: new Set(), opened: new Map(), still: new Map(), flank: new Map(), engaged: new Map(), retakeIn: new Map(), roles: null };
     const all = seats();
     if (m.phase === "fight" && !m.result) {
       if (cur.fightAt === null) cur.fightAt = rt;
@@ -121,6 +329,7 @@ if (!BOTS) {
         }
       }
       if (b.defusing) cur.defuseStarted = true;
+      third(all, m, rt, b);
       // 끼임과 제자리 (botmindwork.mjs 와 같은 셈)
       for (const s of all) {
         if (!s.bot || s.game.health.dead) {
@@ -156,10 +365,11 @@ if (!BOTS) {
       cur.winner = m.result.winner;
       cur.attackWon = m.result.winner === m.attack;
       cur.inSite = Object.fromEntries(Object.entries(cur.inSite).map(([k, v]) => [k, v.size]));
+      endThird(m);
       R0.push(cur);
     }
   }
   botMs.sort((a, b) => a - b);
   botMsMax = botMs.at(-1);
-  parentPort.postMessage({ seed, ticks, R: R0, shots, stuck, stand, standAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
+  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
 }

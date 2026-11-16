@@ -34,7 +34,10 @@ const LABEL = opt("--label", BAD ? "일부러틀린판_서있는봇" : "지금")
 const SEOUL = args.includes("--seoul");
 const HARNESS_BUILD = args.includes("--harness-build");
 // peek: 머리만 내놓기 판 (5-7 둘째 지시, 감독이 정함: 시험 자리 길로 봇 하나를 정한 자리에 세운다. 이 맥의 서버, 서울 판에서도 이 맥에서)
-const PARTS = opt("--parts", args.includes("--bad") ? "solo,free" : "solo,free,wolf,tiger,peek,direct").split(",");
+// level: 난이도 판 (5-7 셋째 지시: 시험 자리 길로 봇 하나를 15m 앞에 세우고 사람은 옆으로 나와 서 있는다. 난이도마다 LEVEL_TRIALS 판)
+const PARTS = opt("--parts", args.includes("--bad") ? "solo,free" : "solo,free,wolf,tiger,peek,direct,level").split(",");
+// 난이도마다 30판 (2026-11-16: 10판에서는 같은 코드의 보통 15m 첫 세 발이 82.8% 와 93.1% 로 금 너비 (60 ~ 85) 만큼 갈렸다)
+const LEVEL_TRIALS = Number(opt("--level-trials", 30));
 const PEEK_TRIALS = Number(opt("--peek-trials", 12));
 const ROUNDS = Number(opt("--rounds", 7));
 const FREE_S = Number(opt("--seconds", 180));
@@ -266,7 +269,7 @@ mkdirSync(join(out, "장면"), { recursive: true });
 let BASE;
 let DIST = null; // 이 맥의 배포 빌드 (머리만 내놓기 판의 시험 자리 서버도 이것을 내준다)
 if (SEOUL) BASE = remote.SITE.replace(/\/$/, "");
-if (!SEOUL || PARTS.includes("peek")) {
+if (!SEOUL || PARTS.includes("peek") || PARTS.includes("level")) {
   DIST = mkdtempSync(join(tmpdir(), "hodlstrike-humanplay-"));
   const d = DIST;
   onShutdown(() => rmSync(d, { recursive: true, force: true }));
@@ -478,7 +481,7 @@ async function playPart(part, partKey = part) {
         top = !!document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)?.closest("#round-end");
         st.remove();
       }
-      const screen = { downs: document.body.dataset.downs ?? "", kills: document.getElementById("kills")?.textContent ?? null, killsShown: vis("kills"), banner: vis("round-end"), top, task: vis("task"), taskLine: document.getElementById("task-line")?.textContent ?? "", taskRule: document.getElementById("task-rule")?.textContent ?? "", taskLast: vis("task-last") ? document.getElementById("task-last").textContent : "", waiting: vis("waiting"), swap: vis("swap"), boards: t.boards.slice(c.boards), hint: vis("use-hint") ? document.getElementById("use-hint").textContent : "", prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null, rtNow: t.snapRt == null || !t.snapAt ? null : t.snapRt + ((performance.now() - t.snapAt) / 1000) * 60 };
+      const screen = { downs: document.body.dataset.downs ?? "", kills: document.getElementById("kills")?.textContent ?? null, killsShown: vis("kills"), banner: vis("round-end"), top, task: vis("task"), taskLine: document.getElementById("task-line")?.textContent ?? "", taskRule: document.getElementById("task-rule")?.textContent ?? "", taskLast: vis("task-last") ? document.getElementById("task-last").textContent : "", waiting: vis("waiting"), swap: vis("swap"), boards: t.boards.slice(c.boards), hint: vis("use-hint") ? document.getElementById("use-hint").textContent : "", prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null, siteHere: vis("site-here") ? document.getElementById("site-here").textContent : "", rtNow: t.snapRt == null || !t.snapAt ? null : t.snapRt + ((performance.now() - t.snapAt) / 1000) * 60 };
       const o = { screen, cam: document.body.dataset.cam, hp: Number(document.getElementById("hp")?.textContent ?? "0"), ammo: document.getElementById("ammo")?.textContent, spec: !!document.body.dataset.spectate && document.getElementById("spectate") && !document.getElementById("spectate").hidden, locked: !!document.pointerLockElement, r: t.r, players: t.players, others: t.others, me: t.me, team: t.team, rt: t.snapRt, shots: t.shots.slice(c.shots), hits: t.hits.slice(c.hits), rounds: t.rounds.slice(c.rounds).map((x) => ({ at: x.at, m: x.m })) };
       return o;
     }, cursor).catch(() => null);
@@ -544,6 +547,15 @@ async function playPart(part, partKey = part) {
         P_.swap.shown++;
       }
       if (s.screen.swap && !swapTime) P_.swap.bad++;
+    }
+    // 지점 이름 (5-7 셋째 지시): 산 몸으로 지점 네모 안에 선 장에 그 이름이 보이는가, 밖에서 칸이 보이는가 (가장자리 0.3m 는 빼고)
+    if (bomb0 && r0 && s.hp > 0 && s.cam && !s.spec) {
+      const [, cx, cy] = s.cam.split(":").map(Number);
+      const inSite = PLAN.sites.find((q) => cx > q.rect[0] + 0.3 && cy > q.rect[1] + 0.3 && cx < q.rect[2] - 0.3 && cy < q.rect[3] - 0.3);
+      const outSite = !PLAN.sites.some((q) => cx > q.rect[0] - 0.3 && cy > q.rect[1] - 0.3 && cx < q.rect[2] + 0.3 && cy < q.rect[3] + 0.3);
+      P_.site ??= { inN: 0, inOk: 0, out: 0, outN: 0, ex: [] };
+      if (inSite) (P_.site.inN++, s.screen.siteHere.includes(inSite.name) ? P_.site.inOk++ : P_.site.ex.length < 3 && P_.site.ex.push(`${inSite.name} 안인데 '${s.screen.siteHere}'`));
+      if (outSite) (P_.site.outN++, s.screen.siteHere && (P_.site.out++, P_.site.ex.length < 3 && P_.site.ex.push(`밖인데 '${s.screen.siteHere}'`)));
     }
     // 해체 안내와 진행 막대 (적호 판): 수비, 설치됨, 폭탄 1.5m 안, 싸움, 산 몸일 때만 안내 (바뀌는 두 장 사이는 빼고)
     if (part === "tiger" && r0) {
@@ -1131,6 +1143,140 @@ async function peekPart() {
   return P_;
 }
 
+// ------------------------------------------------------------ 난이도 판 (5-7 셋째 지시, 재기 전에 정함)
+// 시험 자리 길로 띄운 이 맥의 서버 (같은 배포 빌드). 방을 여는 hello 에만 장면 봇 (난이도, 15m 앞에 서서 사람이 나올 자리를 본다) 과 내 시작
+// 자리를 싣는다. 사람 (방탄복 100, 체력 100) 은 봇 눈에서 몸 세 점이 모두 가린 자리에서 시작해, 싸움이 열리고 1초 뒤 옆걸음으로 1.5m 옆의
+// 트인 자리로 나와 서 있는다 (쏘지 않는다). 봇이 처음 본 때는 화면이 받은 그 봇의 자리와 시선으로 셈한다 (봇의 감각과 같은 시야, 40m, 탄 판정 선)
+async function levelPart() {
+  const P_ = { part: "level", trials: [], sheets: [], notes: [] };
+  record.parts.level = P_;
+  const { port } = await testServer();
+  let seed = 4242;
+  const rng = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const deg = (r) => Math.round((r * 180) / Math.PI);
+  const eyeLine = (a, b) => clearLine(BOXES, a, b);
+  // 자리 찾기: 봇 B, 나올 자리 H1 (B 에서 15m, 서 있는 몸 세 점이 모두 보임), 숨은 자리 H0 (H1 에서 옆으로 1.5m, 몸 세 점이 모두 가림)
+  const picks = [];
+  for (let tries = 0; picks.length < 12 && tries < 200000; tries++) {
+    const B = [4 + rng() * (PLAN.size[0] - 8), 4 + rng() * (PLAN.size[1] - 8)];
+    if (!isOpen(PLAN, BOXES, B[0], B[1], 0.5) || picks.some((q) => dist(q.B, B) < 12)) continue;
+    const th = rng() * Math.PI * 2;
+    const H1 = [B[0] + Math.cos(th) * 15, B[1] + Math.sin(th) * 15];
+    if (!isOpen(PLAN, BOXES, H1[0], H1[1], 0.5)) continue;
+    const eye = [B[0], B[1], 1.7];
+    if (![0.5, 1.1, 1.6].every((z) => eyeLine(eye, [H1[0], H1[1], z]))) continue;
+    for (const side of [1, -1]) {
+      const H0 = [H1[0] - Math.sin(th) * 1.5 * side, H1[1] + Math.cos(th) * 1.5 * side];
+      if (!isOpen(PLAN, BOXES, H0[0], H0[1], 0.4) || !eyeLine([H0[0], H0[1], 1.0], [H1[0], H1[1], 1.0])) continue;
+      if ([0.5, 1.1, 1.6].some((z) => eyeLine(eye, [H0[0], H0[1], z]))) continue;
+      picks.push({ B, H0, H1, side, th });
+      break;
+    }
+  }
+  if (!picks.length) P_.notes.push("나올 자리를 찾지 못했다");
+  const NAME = { easy: "쉬움", normal: "보통", hard: "어려움" };
+  const shots = [];
+  for (const level of ["easy", "normal", "hard"])
+    for (let n = 0; n < LEVEL_TRIALS && picks.length; n++) {
+      const pk = picks[n % picks.length];
+      const T = { level, n, B: pk.B, H1: pk.H1, seen: null, shots: [], hits: 0, down: null, notes: [] };
+      P_.trials.push(T);
+      const spec = [{ team: "tiger", spawn: atSpawn(pk.B[0], pk.B[1], deg(bearing(pk.B, pk.H1))), stay: true, level }];
+      const ctx = await browser.newContext({ viewport: VIEWPORT });
+      await ctx.addInitScript(pointerLockStandIn);
+      await ctx.addInitScript(trace);
+      await ctx.addInitScript(({ spec, spawn }) => {
+        const send = WebSocket.prototype.send;
+        WebSocket.prototype.send = function (d) {
+          if (typeof d === "string" && d.includes('"t":"hello"') && d.includes('"create":true')) {
+            const m = JSON.parse(d);
+            Object.assign(m, { botSpec: spec, spawn });
+            d = JSON.stringify(m);
+          }
+          return send.call(this, d);
+        };
+      }, { spec, spawn: atSpawn(pk.H0[0], pk.H0[1], deg(bearing(pk.H0, pk.B))) });
+      const page = await ctx.newPage();
+      page.on("pageerror", (e) => errors.push(e.message));
+      page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+      await page.goto(`http://127.0.0.1:${port}/`, { timeout: 60_000 });
+      await page.waitForFunction(() => /클릭/.test(document.querySelector("#status")?.textContent ?? ""), null, { timeout: 60_000 });
+      await page.click("#nick");
+      await page.keyboard.type("가람", { delay: 30 });
+      await page.click("#make-bomb");
+      await page.waitForFunction(() => document.body.dataset.net === "in-room", null, { timeout: 20_000 }).catch(() => T.notes.push("방에 들어가지 않았다"));
+      await page.mouse.click(VIEWPORT.width / 2, VIEWPORT.height / 2);
+      await page.waitForFunction(() => !!document.pointerLockElement, null, { timeout: 5000 }).catch(() => {});
+      await page.waitForFunction(() => window.__hp.r?.phase === "fight", null, { timeout: 20_000 }).catch(() => T.notes.push("싸움이 열리지 않았다"));
+      await wait(1000);
+      // 시선은 봇 쪽 (시작 자리가 그쪽을 본다). 옆걸음: H1 이 내 왼쪽이면 A, 오른쪽이면 D
+      const me0 = await page.evaluate(() => document.body.dataset.cam).catch(() => null);
+      if (!me0) {
+        T.notes.push("화면이 없다");
+        await ctx.close().catch(() => {});
+        continue;
+      }
+      const [, x0, y0, , yaw0] = me0.split(":").map(Number);
+      const rel = Math.atan2(-(pk.H1[0] - x0), pk.H1[1] - y0) - yaw0;
+      const keyName = Math.sin(rel) > 0 ? "KeyA" : "KeyD";
+      await page.keyboard.down(keyName);
+      const tEnd = Date.now() + 8500;
+      let moving = true;
+      let lastRt = null;
+      let shotFile = null;
+      while (Date.now() < tEnd) {
+        const sm = await page.evaluate(() => ({ cam: document.body.dataset.cam, others: window.__hp.others, shots: window.__hp.shots.slice(), hits: window.__hp.hits.slice(), me: window.__hp.me, rt: window.__hp.snapRt })).catch(() => null);
+        if (!sm || !sm.cam) break;
+        const [, x, y, z] = sm.cam.split(":").map(Number);
+        if (moving && dist([x, y], pk.H1) < 0.25) (await page.keyboard.up(keyName), (moving = false));
+        if (moving && dist([x, y], pk.H0) > 2.2) (await page.keyboard.up(keyName), (moving = false), T.notes.push("지나쳤다"));
+        if (sm.rt !== lastRt) {
+          lastRt = sm.rt;
+          const o = sm.others.map((a) => ({ id: a[0], x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1) })).find((q) => !q.dead);
+          if (o && T.seen === null) {
+            T.botId = o.id;
+            const ey = [o.x, o.y, o.z + o.h - 0.1];
+            const sy = Math.sin(o.yaw), cy = Math.cos(o.yaw), sp = Math.sin(o.pitch), cp = Math.cos(o.pitch);
+            const feet = z - 1.7;
+            const vis = [0.5, 1.1, 1.6].some((k) => {
+              const v = [x - ey[0], y - ey[1], feet + k - ey[2]];
+              if (Math.hypot(...v) > 40) return false;
+              const zz = v[0] * -sy * cp + v[1] * cy * cp + v[2] * sp;
+              if (zz <= 0 || Math.abs(v[0] * cy + v[1] * sy) > zz * Math.tan((107.5 / 2) * (Math.PI / 180)) || Math.abs(v[0] * sy * sp - v[1] * cy * sp + v[2] * cp) > zz * Math.tan((75 / 2) * (Math.PI / 180))) return false;
+              return eyeLine(ey, [x, y, feet + k]);
+            });
+            if (vis) T.seen = sm.rt;
+          }
+        }
+        if (T.seen !== null) {
+          T.shots = sm.shots.filter(([id, rt]) => id === T.botId && rt >= T.seen).map(([, rt]) => rt);
+          const first3 = T.shots.slice(0, 3);
+          T.hits = sm.hits.filter((h) => h[0] === T.botId && h[1] === sm.me && first3.includes(h[4])).length;
+          const d = sm.hits.find((h) => h[0] === T.botId && h[1] === sm.me && h[3] === 1);
+          if (n < 2 && T.shots.length >= 2 && !shotFile) {
+            shotFile = join(out, "장면", `난이도_${NAME[level]}_${n + 1}.jpg`);
+            await page.screenshot({ path: shotFile, type: "jpeg", quality: 80 }).catch(() => {});
+          }
+          if (d && T.down === null) {
+            T.down = d[4];
+            break;
+          }
+        }
+        await wait(15);
+      }
+      if (moving) await page.keyboard.up(keyName).catch(() => {});
+      if (shotFile) shots.push({ file: shotFile, label: `${NAME[level]} ${n + 1}: 첫 발 ${T.shots.length && T.seen !== null ? ((T.shots[0] - T.seen) / 60).toFixed(2) : "-"}초, 첫 세 발 맞음 ${T.hits}, 쓰러뜨리기 ${T.down !== null ? ((T.down - T.seen) / 60).toFixed(2) + "초" : "없음"}` });
+      log(`난이도 ${NAME[level]} ${n + 1}: 처음 봄 ${T.seen !== null ? "있음" : "없음"}, 첫 발 ${T.shots.length && T.seen !== null ? ((T.shots[0] - T.seen) / 60).toFixed(2) + "초" : "없음"}, 첫 세 발 맞음 ${T.hits} / ${Math.min(3, T.shots.length)}, 쓰러뜨리기 ${T.down !== null ? ((T.down - T.seen) / 60).toFixed(2) + "초" : "없음"}${T.notes.length ? ` (${T.notes.join(", ")})` : ""}`);
+      await ctx.close().catch(() => {});
+    }
+  if (shots.length) {
+    const file = join(out, "장면", "난이도_모음.png");
+    await sheet(browser, shots.map((q) => q.file), shots.map((q) => q.label), file, 3, 400);
+    P_.sheets.push(relative(ROOT, file));
+  }
+  return P_;
+}
+
 // ------------------------------------------------------------ 직접 설치와 해체 판 (5-7 둘째 지시, 감독이 정함)
 // 실제 판에서는 같은 팀 봇이 먼저 해체해 (적호 판을 두 번 열고 손을 네 번 바꿔도 14라운드에 0) 사람이 직접 하는 것을 잴 수 없었다. 장면으로 세운다.
 // 시험 자리 길로 띄운 이 맥의 서버 (같은 배포 빌드), '폭탄전 방 만들기' 의 hello 에만 장면 봇과 내 팀, 시작 자리를 싣는다.
@@ -1230,7 +1376,7 @@ async function directPart() {
             hp: Number(document.getElementById("hp")?.textContent ?? "0"),
             locked: !!document.pointerLockElement,
             hint: vis("use-hint") ? document.getElementById("use-hint").textContent : "",
-            prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null,
+            prog: vis("use-progress") ? Number(document.getElementById("use-progress").dataset.value) : null, siteHere: vis("site-here") ? document.getElementById("site-here").textContent : "",
             marks: [...document.querySelectorAll("#marks .mark")].filter((e) => e.checkVisibility()).map((e) => e.querySelector("b")?.textContent),
             rtNow: t.snapRt == null || !t.snapAt ? null : t.snapRt + ((performance.now() - t.snapAt) / 1000) * 60,
           };
@@ -1363,13 +1509,14 @@ async function directPart() {
   }
   return P_;
 }
-for (const part of PARTS) await (part === "peek" ? peekPart() : part === "direct" ? directPart() : playPart(part));
+for (const part of PARTS) await (part === "peek" ? peekPart() : part === "direct" ? directPart() : part === "level" ? levelPart() : playPart(part));
 await browser.close();
 
 // ------------------------------------------------------------ 판정
 const peekP = record.parts.peek ?? null;
 const directP = record.parts.direct ?? null;
-const parts = Object.values(record.parts).filter((p) => p.part !== "peek" && p.part !== "direct");
+const levelP = record.parts.level ?? null;
+const parts = Object.values(record.parts).filter((p) => p.part !== "peek" && p.part !== "direct" && p.part !== "level");
 const name = (p) => PART_NAME[p.part];
 const tgt = [...parts.map((p) => p.targets), extraTargets.query, extraTargets.hello];
 check("hp_targets", tgt.some((v) => v === null || v === undefined) ? NaN : tgt.reduce((a, b) => a + b, 0), `${parts.map((p) => `${name(p)} ${p.targets ?? "모름"}`).join(", ")}, 주소로 켜 봄 ${extraTargets.query ?? "모름"}, hello 로 켜 봄 ${extraTargets.hello ?? "모름"}`);
@@ -1431,6 +1578,27 @@ if (bombParts.length) {
     const pn = tigers.reduce((a, p) => a + (p.progN ?? 0), 0);
     check("hp_hint_bad", hc ? tigers.reduce((a, p) => a + (p.hintBad ?? 0), 0) : NaN, `잰 장 ${hc}`);
     check("hp_prog_diff", pn ? Math.max(...tigers.map((p) => p.progDiff ?? 0)) : NaN, `해체 중 표본 ${pn}`);
+  }
+}
+// 5-7 셋째 지시: 지점 이름과 난이도 판
+if (bombParts.length) {
+  const si = bombParts.reduce((a, p) => ({ inN: a.inN + (p.site?.inN ?? 0), inOk: a.inOk + (p.site?.inOk ?? 0), out: a.out + (p.site?.out ?? 0), outN: a.outN + (p.site?.outN ?? 0) }), { inN: 0, inOk: 0, out: 0, outN: 0 });
+  const ex = bombParts.flatMap((p) => p.site?.ex ?? []).slice(0, 2).join(", ");
+  check("hp_site_name", si.inN ? (100 * si.inOk) / si.inN : NaN, `${si.inOk} / ${si.inN} 장${ex ? `, 보기 ${ex}` : ""}`);
+  check("hp_site_name_out", si.outN ? si.out : NaN, `밖 ${si.outN} 장`);
+}
+if (levelP) {
+  const med = (a) => (a.length ? [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)] : NaN);
+  for (const lv of ["easy", "normal", "hard"]) {
+    const ts = levelP.trials.filter((t) => t.level === lv);
+    const seen = ts.filter((t) => t.seen !== null);
+    const re = seen.filter((t) => t.shots.length).map((t) => (t.shots[0] - t.seen) / 60);
+    const sh = seen.reduce((a, t) => a + Math.min(3, t.shots.length), 0);
+    const hi = seen.reduce((a, t) => a + t.hits, 0);
+    const tk = seen.map((t) => (t.down === null ? 7 : Math.min(7, (t.down - t.seen) / 60)));
+    check(`hp_lv_react_${lv}`, med(re), `${ts.length}판, 처음 본 판 ${seen.length}, 쏜 판 ${re.length}`);
+    check(`hp_lv_aim_${lv}`, sh ? (100 * hi) / sh : NaN, `${hi} / ${sh}발`);
+    check(`hp_lv_ttk_${lv}`, med(tk), `7초 안에 못 쓰러뜨린 판 ${tk.filter((v) => v >= 7).length}`);
   }
 }
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));

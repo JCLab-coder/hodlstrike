@@ -3,7 +3,9 @@
 //  - 길 그물: 걷는 칸을 block × block 칸 묶음으로 나눠 묶음 안의 이어진 덩어리마다 마디 하나, 맞닿은 이웃 덩어리 사이에 줄 하나.
 //    마디 사이 가장 짧은 길의 '다음 줄' 표를 미리 셈해 두고, 길 찾기는 그 표를 따라간 마디 길에 처음과 끝 묶음 안의 칸 길을
 //    잇고, 몸이 곧게 지나가는 만큼 편다 (두 층 길 찾기)
-//  - 엄폐 자리: 목마다, 그 목이 드는 지점 안에서 목의 눈 세 점에서 몸 세 점이 모두 가리고, 가린 것이 coverNear 안에 있는 자리
+//  - 엄폐 자리: 목마다, 그 목이 드는 지점 안에서 목의 눈 세 점에서 몸 세 점이 모두 가리고, 가린 것이 coverNear 안에 있는 자리.
+//    그리고 낮은 엄폐 자리 (5-7 셋째 지시, lows): 낮은 소품 (충돌 윗면 lowTop, 우물) lowNear 안에서 앉은 몸 아래 두 점이 가리는 자리를 목마다 하나,
+//    내다보는 자리 (peeks): 선 몸의 다리는 가리고 머리는 목에서 보이는 자리
 //  - 설치 자리: 지점마다, 네모 안 siteInset 안쪽의 걷는 칸 가운데 목에서 많이 숨는 자리부터 plantGap 씩 떨어지게
 //  - 목: 평면도의 목(chokepoints)과 목 선분이 지나는 걷는 칸
 // 숫자 목표와 재는 법은 docs/봇.md 3.1, docs/하네스.md 52.1 (harness/botmap.mjs). 같은 평면도면 늘 같은 지도 (난수 없음).
@@ -15,6 +17,9 @@ import * as dm from "../sim/dmath.js";
 
 export const BOTMAP = {
   routeMemory: 20000, // 펴 둔 길을 기억하는 칸 쌍 수 (넘으면 비우고 다시. 하나에 점 몇 개라 수 MB 아래)
+  localMax: 12, // 짧은 길의 다시 찾기 (5-7 셋째 지시): 곧은 거리 이 안에서
+  localRatio: 1.3, // 길이 곧은 거리의 이만큼 배를 넘으면
+  localPad: 3, // 둘레 이만큼 안의 걷는 칸으로 칸 단위 길을 다시 찾는다 (m)
   cell: 0.125, // 칸 (m). 0.25 면 담 모서리 안쪽에 선 몸에서 0.3m 안에 칸 가운데가 없을 수 있다 (안쪽 모서리에서 가장 가까운 칸이 0.38m)
   margin: 0.02, // 몸 둘레 여유 (m). 2-1 의 nav.js 와 같다 (폭 0.9m 문)
   block: 16, // 길 그물 묶음 (칸 수, 2m = 평면도 모듈)
@@ -27,6 +32,11 @@ export const BOTMAP = {
   coverPerChoke: 4, // 목마다 고르는 엄폐 자리
   coverGap: 1.5, // 같은 목의 엄폐 자리끼리 (m)
   coverBand: [4, 14], // 목 가운데에서 이 거리 안의 자리부터 (지키기 좋은 거리, m)
+  lowTop: [0.8, 1.0], // 낮은 엄폐물: 소품의 충돌 윗면이 이 사이 (우물 0.9m, 5-7 셋째 지시)
+  lowNear: 1.6, // 낮은 엄폐 자리: 그 소품 가운데에서 이 안의 걷는 칸
+  lowBody: [0.32, 0.7], // 앉은 몸 (1.15m) 의 아래 두 점 (몸 세 점 0.5, 1.1 을 앉은 높이로)
+  peekPerChoke: 3, // 내다보는 자리 (5-7 셋째 지시): 목마다 이만큼, 서로 peekGap 떨어져
+  peekGap: 2.5,
   plantPerSite: 4,
   plantGap: 4, // 같은 지점 설치 자리끼리 (m)
   siteInset: 0.5, // 설치 자리는 지점 네모에서 이만큼 안쪽 (설치하며 0.1m 움직여도 네모 안)
@@ -87,7 +97,7 @@ export function buildBotMap(plan) {
       free[j * nx + i] = clear[j * nx + i] >= r ? 1 : 0;
     }
 
-  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, calls: { route: 0, routeHit: 0, line: 0 }, routes: new Map(), reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], chokes: [] };
+  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, calls: { route: 0, routeHit: 0, line: 0 }, routes: new Map(), reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], peeks: [], lows: [], chokes: [] };
   m.scratch = makeScratch(N);
   binBoxes(m);
 
@@ -802,7 +812,69 @@ function routeMid(m, s0, t0) {
   // 처음과 끝: 몸이 선 자리에서 가장 가까운 칸으로 바로 (0.3m 안팎). 펴기는 그 칸들 사이에서
   if (s0 !== s) cells.unshift(s0);
   if (t0 !== t) cells.push(t0);
-  const pts = cells.map((k) => pointOf(m, k));
+  const mid = pullPoints(m, cells.map((k) => pointOf(m, k)));
+  // 짧은 길의 다시 찾기 (2026-11-15 5-7 셋째 지시, 봇 지도 검사의 길 길이 1.691): 묶음 마디를 따라 펴면 묶음 경계를 따라 돌아가는 일이 있다.
+  // 곧은 거리 localMax 안에서 길이 곧은 거리의 localRatio 배를 넘으면, 둘레 localPad 안의 걷는 칸으로 칸 단위 길을 다시 찾아 짧으면 그것으로
+  const len = (q) => q.reduce((a, p, n) => (n ? a + dm.hypot(p[0] - q[n - 1][0], p[1] - q[n - 1][1]) : 0), 0);
+  const p0 = pointOf(m, s0);
+  const p1 = pointOf(m, t0);
+  const straight = dm.hypot(p1[0] - p0[0], p1[1] - p0[1]);
+  if (straight > 0.5 && straight < BOTMAP.localMax && len(mid) > straight * BOTMAP.localRatio) {
+    const local = localCells(m, s0, t0, BOTMAP.localPad);
+    if (local) {
+      const alt = pullPoints(m, local.map((k) => pointOf(m, k)));
+      if (len(alt) < len(mid) - 1e-6) return alt;
+    }
+  }
+  return mid;
+}
+
+// 둘레 pad 안의 걷는 칸으로 s 에서 t 까지 칸 단위 A* (여덟 쪽, 대각선은 두 옆 칸이 다 걷는 칸일 때). 못 찾으면 null
+function localCells(m, s, t, pad) {
+  const nx = m.nx;
+  const [si, sj, ti, tj] = [s % nx, Math.floor(s / nx), t % nx, Math.floor(t / nx)];
+  const p = Math.ceil(pad / m.cell);
+  const i0 = Math.max(0, Math.min(si, ti) - p);
+  const i1 = Math.min(nx - 1, Math.max(si, ti) + p);
+  const j0 = Math.max(0, Math.min(sj, tj) - p);
+  const j1 = Math.min(m.ny - 1, Math.max(sj, tj) + p);
+  const ok = (i, j) => i >= i0 && i <= i1 && j >= j0 && j <= j1 && m.reach[j * nx + i];
+  const h = (k) => {
+    const di = Math.abs((k % nx) - ti);
+    const dj = Math.abs(Math.floor(k / nx) - tj);
+    return Math.max(di, dj) + (Math.SQRT2 - 1) * Math.min(di, dj);
+  };
+  const g = new Map([[s, 0]]);
+  const came = new Map();
+  const shut = new Set();
+  const heap = [];
+  heapPush(heap, h(s), s);
+  while (heap.length) {
+    const k = heapPop(heap);
+    if (shut.has(k)) continue;
+    if (k === t) {
+      const out = [t];
+      for (let c = t; c !== s; ) out.push((c = came.get(c)));
+      return out.reverse();
+    }
+    shut.add(k);
+    const i = k % nx;
+    const j = Math.floor(k / nx);
+    for (let di = -1; di <= 1; di++)
+      for (let dj = -1; dj <= 1; dj++) {
+        if (!di && !dj) continue;
+        if (!ok(i + di, j + dj)) continue;
+        if (di && dj && !(ok(i + di, j) && ok(i, j + dj))) continue;
+        const q = (j + dj) * nx + i + di;
+        const ng = g.get(k) + (di && dj ? Math.SQRT2 : 1);
+        if (ng < (g.get(q) ?? Infinity)) (g.set(q, ng), came.set(q, k), heapPush(heap, ng + h(q), q));
+      }
+  }
+  return null;
+}
+
+// 칸 점들을 편다: 앞에서부터 곧게 갈 수 있는 가장 먼 점으로 뛰고, 고무줄로 당긴다
+function pullPoints(m, pts) {
   // 1) 앞에서부터: 한 점에서 곧게 갈 수 있는 가장 먼 점을 늘려 뛰며 찾고 반 갈라 좁힌다. 이웃한 점은 칸 길이나 다리라 늘 잇는다
   const mid = [pts[0]];
   let a = 0;
@@ -946,7 +1018,45 @@ function buildCovers(m) {
       cands.push({ at: [x, y], score: off * 10 + near, k });
     }
     cands.sort((a, b) => a.score - b.score || a.k - b.k);
-    for (const v of spread(cands, C.coverPerChoke, C.coverGap)) m.covers.push({ choke: c.id, site: c.site, at: v.at });
+    const picked = spread(cands, C.coverPerChoke, C.coverGap);
+    // 내다보는 자리 (5-7 셋째 지시): 서 있으면 목의 눈 세 점에서 다리 (0.5) 는 가까운 낮은 것 (상자, 우물, 자루, 창턱) 에 가리고
+    // 머리 (1.6) 는 둘 넘는 눈에서 보이는 자리. 사람이 낮은 것 뒤에 서서 몸 위만 내놓고 목을 지키는 자리다
+    const peekC = [];
+    for (const k of siteCells(m, site, 0)) {
+      const [x, y] = centerOf(m, k);
+      const eyes = eyesOf(c);
+      if (!eyes.every((e) => blocked(m, e, [x, y, 0.5]))) continue;
+      if (eyes.filter((e) => !blocked(m, e, [x, y, 1.6])).length < 2) continue;
+      const near = firstHit(m, [x, y, 0.5], [c.mid[0], c.mid[1], 0.5]);
+      if (near > C.coverNear) continue;
+      const d = dm.hypot(x - c.mid[0], y - c.mid[1]);
+      const off = d < C.coverBand[0] ? C.coverBand[0] - d : d > C.coverBand[1] ? d - C.coverBand[1] : 0;
+      peekC.push({ at: [x, y], score: off * 10 + near, k });
+    }
+    peekC.sort((a, b) => a.score - b.score || a.k - b.k);
+    for (const v of spread(peekC, C.peekPerChoke, C.peekGap)) m.peeks.push({ choke: c.id, site: c.site, at: v.at, peek: true });
+    for (const v of picked) m.covers.push({ choke: c.id, site: c.site, at: v.at });
+    // 낮은 엄폐 자리 (5-7 셋째 지시): 그 지점 안 낮은 소품 둘레에서 목의 눈 세 점에서 앉은 몸 아래 두 점이 모두 가리고 가린 것이 몸 가까이인
+    // 자리 하나 (목 가운데에 가까운 것부터, 다른 엄폐 자리와 coverGap 떨어져)
+    const lows = (m.plan.props ?? []).filter((q) => {
+      const spec = m.plan.collision?.props?.[q.kind];
+      const top = spec?.boxes?.length ? Math.max(...spec.boxes.map((b) => b[5])) : 0;
+      return top >= C.lowTop[0] && top <= C.lowTop[1] && q.at[0] > site.rect[0] && q.at[1] > site.rect[1] && q.at[0] < site.rect[2] && q.at[1] < site.rect[3];
+    });
+    if (lows.length) {
+      const low = [];
+      for (const k of siteCells(m, site, 0)) {
+        const [x, y] = centerOf(m, k);
+        if (!lows.some((q) => dm.hypot(q.at[0] - x, q.at[1] - y) <= C.lowNear)) continue;
+        if (!eyesOf(c).every((e) => C.lowBody.every((z) => blocked(m, e, [x, y, z])))) continue;
+        const near = firstHit(m, [x, y, 0.5], [c.mid[0], c.mid[1], C.eye]);
+        if (near > C.coverNear) continue;
+        if (picked.some((v) => dm.hypot(v.at[0] - x, v.at[1] - y) < C.coverGap)) continue;
+        low.push({ at: [x, y], score: dm.hypot(x - c.mid[0], y - c.mid[1]) + near, k });
+      }
+      low.sort((a, b) => a.score - b.score || a.k - b.k);
+      if (low.length) m.lows.push({ choke: c.id, site: c.site, at: low[0].at, low: true });
+    }
   }
 }
 

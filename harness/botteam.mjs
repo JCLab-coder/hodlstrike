@@ -25,7 +25,8 @@ const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SR
 const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
 const EVENTS = Number(arg("--events", 100));
-const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff"] : []);
+const THIRD = ["team_site3", "team_roles", "team_two_chokes", "team_gap_med", "team_gap_close", "team_wipe", "team_cross", "team_cover", "team_prefire", "team_flank", "team_nade_cross", "team_nade_hidden", "team_nade_over", "team_retake"];
+const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", ...THIRD] : []);
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
 const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
@@ -36,7 +37,7 @@ for (const [name, key, min, max] of tm[1].split("\n").filter((l) => l.trim().sta
   const num = (s) => (s === "-" ? null : Number(s.replace(/[>, ]/g, "")));
   GOLD[key.replace(/`/g, "")] = { name, min: num(min), max: num(max) };
 }
-const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", "names", "names_unlisted"];
+const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", ...THIRD, "team_split", "team_split_clean", "team_rotate", "team_ff", "names", "names_unlisted"];
 for (const k of KEYS) if (!GOLD[k]) throw new Error(`봇 팀 목표 표에 '${k}' 줄이 없다`);
 const rows = [];
 let failed = 0;
@@ -46,7 +47,7 @@ function check(key, value, unit = "", note = "") {
   let ok = !bad && (g.min === null || value >= g.min) && (g.max === null || value <= g.max);
   if (LATE.has(key)) (note = `${note}${note ? ". " : ""}판정은 편 마무리 1,000라운드`), (ok = true);
   if (!ok) failed++;
-  const gt = g.min !== null && g.max !== null ? `${g.min} ~ ${g.max}${unit}` : g.min !== null ? `${g.min}${unit} 이상` : `${g.max}${unit} 이하`;
+  const gt = g.min !== null && g.max !== null ? `${g.min} ~ ${g.max}${unit}` : g.min !== null ? `${g.min}${unit} 이상` : g.max !== null ? `${g.max}${unit} 이하` : "참고";
   rows.push([ok ? "○" : "×", g.name, bad ? `못 잼${note ? ` (${note})` : ""}` : `${+value.toFixed(3)}${unit}${note ? ` (${note})` : ""}`, gt]);
 }
 const OUT = makeOutDir("botteam");
@@ -210,6 +211,41 @@ check("fill_over", BOTS ? fill.over : NaN, "", `들고 나기 ${fill.list.length
 check("fill_fight", BOTS ? fill.fight : NaN, "", `봇이 들고 난 ${fill.botLog ?? 0}번`);
 check("fill_swap", fill.joins ? (fill.swapped / fill.joins) * 100 : NaN, "%", `${fill.swapped} / ${fill.joins} (기다린 ${fill.waited}). 참고: 나간 뒤 봇이 들어옴 ${fill.refilled} / ${fill.leaves}`);
 check("team_site", planted.length ? (four / planted.length) * 100 : NaN, "%", `${four} / ${planted.length}`);
+// 5-7 셋째 지시: 팀이 나뉘어 다님, 사람처럼 싸우기
+const T3 = results.reduce(
+  (a, r) => {
+    const t = r.T3 ?? { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, over: 0, wipe: 0 };
+    a.gaps.push(...t.gaps);
+    for (const k of ["cover", "prefire", "flank", "cross", "frag"]) for (const [kk, v] of Object.entries(t[k])) a[k][kk] = (a[k][kk] ?? 0) + v;
+    a.over += t.over;
+    a.wipe += t.wipe;
+    return a;
+  },
+  { gaps: [], cover: {}, prefire: {}, flank: {}, cross: {}, frag: {}, over: 0, wipe: 0 },
+);
+const pc = (a, b) => (b ? (a / b) * 100 : NaN);
+const three = planted.filter((r) => (r.inSite[r.plantSite] ?? 0) >= 3).length;
+const rolesR = Rall.filter((r) => r.roles !== null && r.roles !== undefined);
+const twoR = planted.filter((r) => r.chokesIn !== undefined);
+const gapSorted = [...T3.gaps].sort((a, b) => a - b);
+const gapMed = gapSorted.length ? gapSorted[Math.floor(gapSorted.length / 2)] : NaN;
+const crossR = Rall.filter((r) => r.nadeCross !== undefined);
+const retakeR = Rall.filter((r) => r.retake !== undefined);
+const has3 = results.some((r) => r.T3);
+check("team_site3", planted.length ? pc(three, planted.length) : NaN, "%", `${three} / ${planted.length}`);
+check("team_roles", has3 && rolesR.length ? pc(rolesR.filter((r) => r.roles >= 2).length, rolesR.length) : NaN, "%", `${rolesR.filter((r) => r.roles >= 2).length} / ${rolesR.length}`);
+check("team_two_chokes", has3 && twoR.length ? pc(twoR.filter((r) => r.chokesIn >= 2).length, twoR.length) : NaN, "%", `${twoR.filter((r) => r.chokesIn >= 2).length} / ${twoR.length}`);
+check("team_gap_med", has3 && gapSorted.length ? gapMed : NaN, "m", `표본 ${gapSorted.length}`);
+check("team_gap_close", has3 && gapSorted.length ? pc(gapSorted.filter((v) => v < 1.5).length, gapSorted.length) : NaN, "%", `${gapSorted.filter((v) => v < 1.5).length} / ${gapSorted.length}`);
+check("team_wipe", has3 && Rall.length ? T3.wipe / Rall.length : NaN, "", `${T3.wipe} / ${Rall.length}라운드`);
+check("team_cross", has3 && T3.cross.n ? pc(T3.cross.ok, T3.cross.n) : NaN, "%", `${T3.cross.ok ?? 0} / ${T3.cross.n ?? 0} 짝`);
+check("team_cover", has3 && T3.cover.n ? pc(T3.cover.hid, T3.cover.n) : NaN, "%", `${T3.cover.hid ?? 0} / ${T3.cover.n ?? 0} 표본`);
+check("team_prefire", has3 && T3.prefire.n ? pc(T3.prefire.ok, T3.prefire.n) : NaN, "%", `${T3.prefire.ok ?? 0} / ${T3.prefire.n ?? 0}`);
+check("team_flank", has3 && T3.flank.n ? pc(T3.flank.ok, T3.flank.n) : NaN, "%", `${T3.flank.ok ?? 0} / ${T3.flank.n ?? 0}`);
+check("team_nade_cross", has3 && crossR.length ? pc(crossR.filter((r) => r.nadeCross).length, crossR.length) : NaN, "%", `${crossR.filter((r) => r.nadeCross).length} / ${crossR.length}`);
+check("team_nade_hidden", has3 && T3.frag.n ? pc(T3.frag.hidden, T3.frag.n) : NaN, "%", `${T3.frag.hidden ?? 0} / ${T3.frag.n ?? 0} (세열을 던진 수)`);
+check("team_nade_over", has3 ? T3.over : NaN, "", "");
+check("team_retake", has3 && retakeR.length ? pc(retakeR.filter((r) => r.retake).length, retakeR.length) : NaN, "%", `${retakeR.filter((r) => r.retake).length} / ${retakeR.length}`);
 check("team_split", splitR.length ? (splitOk / splitR.length) * 100 : NaN, "%", `${splitOk} / ${splitR.length}, 처음 셈 (산 수비만) ${split1Ok} / ${split1.length}`);
 check("team_split_clean", splitClean.length ? (splitCleanOk / splitClean.length) * 100 : NaN, "%", `${splitCleanOk} / ${splitClean.length}`);
 check("team_rotate", rotR.length ? (rotOk / rotR.length) * 100 : NaN, "%", `${rotOk} / ${rotR.length}`);
@@ -218,6 +254,6 @@ check("names", names ? names.length : NaN, "", names ? names.join(", ") : "share
 check("names_unlisted", unlisted ? unlisted.length : NaN, "", unlisted?.length ? unlisted.join(", ") : "");
 rows.push(["-", "(참고) 끼임, 갈 곳이 있는데 2초 제자리 (라운드마다)", Rall.length ? `${(stuck / Rall.length).toFixed(3)}, ${(stand / Rall.length).toFixed(3)} (${stuck}, ${stand} / ${Rall.length}라운드)` : "못 잼", "5-3 의 제자리 0.76"]);
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));
-writeFileSync(join(OUT, "결과.json"), JSON.stringify({ ...record, rows, failed, fill, wallSeconds: wall, reasons, attackWins, shots, stuck, stand, standAt: results.flatMap((r) => r.standAt ?? []).slice(0, 300), splitBad: splitR.filter((r) => !Object.values(r.split2.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split2), split1Bad: split1.filter((r) => !Object.values(r.split.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split), rotBad: rotR.filter((r) => r.rotate.moved !== r.rotate.n).slice(0, 40).map((r) => ({ reason: r.reason, ...r.rotate })), siteBad: planted.filter((r) => (r.inSite[r.plantSite] ?? 0) < 4).slice(0, 60).map((r) => ({ reason: r.reason, site: r.plantSite, inSite: r.inSite })), perf: results.map((r) => ({ p99: r.tickP99, max: r.tickMax })) }, null, 1));
+writeFileSync(join(OUT, "결과.json"), JSON.stringify({ ...record, diag3: results.map((r) => r.T3?.diag ?? null), rows, failed, fill, wallSeconds: wall, reasons, attackWins, shots, stuck, stand, standAt: results.flatMap((r) => r.standAt ?? []).slice(0, 300), splitBad: splitR.filter((r) => !Object.values(r.split2.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split2), split1Bad: split1.filter((r) => !Object.values(r.split.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split), rotBad: rotR.filter((r) => r.rotate.moved !== r.rotate.n).slice(0, 40).map((r) => ({ reason: r.reason, ...r.rotate })), siteBad: planted.filter((r) => (r.inSite[r.plantSite] ?? 0) < 4).slice(0, 60).map((r) => ({ reason: r.reason, site: r.plantSite, inSite: r.inSite })), perf: results.map((r) => ({ p99: r.tickP99, max: r.tickMax })) }, null, 1));
 console.log(`\n기록: ${OUT}`);
 exitWith(failed ? 1 : 0, `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.5)`);

@@ -11,6 +11,7 @@
 import { buildBotMap } from "../../shared/bot/map.js";
 import { createSenses, perceive } from "../../shared/bot/senses.js";
 import { createBot, think } from "../../shared/bot/bot.js";
+import { warmStages } from "../../shared/bot/mind.js";
 import { botName } from "../../shared/bot/names.js";
 import { boardOf, createBoards, post } from "../../shared/bot/team.js";
 import { TEAMS, TEAM_MAX, wireInput } from "../../shared/net/protocol.js";
@@ -19,7 +20,7 @@ import { addSeat, createRoom, pickPrimary, pushInput, removeSeat, senseWorld, st
 const maps = new WeakMap(); // 평면도 → 봇의 지도 (서버가 켜진 뒤 처음 봇을 앉힐 때 한 번 만든다, 0.7 ~ 1.7초)
 export function botMapOf(plan) {
   let m = maps.get(plan);
-  if (!m) maps.set(plan, (m = buildBotMap(plan)));
+  if (!m) maps.set(plan, (m = buildBotMap(plan))), warmStages(m);
   return m;
 }
 
@@ -41,6 +42,8 @@ export function addBot(room, { id, team, level = room.botLevel ?? "normal", spec
   const at = spawn ? spawn.slice(3).split(",").map(Number) : null;
   // crouch: 앉아서 지킨다 (5-7 둘째 지시의 사람 판 '머리만 내놓기', 창턱은 앉은 봇의 눈에서만 머리만이 된다)
   const stay = spec?.stay && at ? { at: [at[0], at[1]], lookYaw: (at[2] * Math.PI) / 180, crouch: spec.crouch === true } : null;
+  // 장면 봇은 그 난이도로 (하네스의 시험 자리 길, 5-7 셋째 지시의 사람 판 난이도 판)
+  if (spec?.level) level = spec.level;
   seat.bot = { level, senses: createSenses({ map, level }), brain: createBot({ map, level, seed: ((room.seed * 7919 + id * 104729) >>> 0) || 1, stay, site: typeof spec?.site === "string" ? spec.site : null }), seq: 0, spend: Number.isInteger(spec?.spend) ? Math.min(30, Math.max(0, spec.spend)) : 0 };
   room.botLog?.push({ rt: room.tick, kind: "in", id, team, phase: room.match?.phase ?? null });
   return seat;
@@ -79,11 +82,13 @@ export function fillRoom(lobby, room, seatWaiting) {
     for (const b of botsOf(room)) removeBot(room, b);
     return;
   }
+  // 팀마다 사람 + 봇 = 채울 수 (방을 만들 때 고른 수, 방장이 준비 동안 바꾼다. 기획서 5-7 셋째 지시. 옛 길은 5)
   for (const team of TEAMS) {
+    const target = Math.min(TEAM_MAX, room.fillTo?.[team] ?? TEAM_MAX);
     const people = [...room.seats.values()].filter((s) => s.team === team);
-    let extra = people.length - TEAM_MAX;
+    let extra = people.length - target;
     for (const b of botsOf(room, team).reverse()) if (extra-- > 0) removeBot(room, b);
-    for (let k = people.length; k < TEAM_MAX; k++) addBot(room, { id: lobby.nextId++, team });
+    for (let k = people.length; k < target; k++) addBot(room, { id: lobby.nextId++, team });
   }
 }
 

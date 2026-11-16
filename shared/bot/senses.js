@@ -14,6 +14,7 @@ import * as dm from "../sim/dmath.js";
 export const SENSE = {
   easy: { hfovDeg: 107.5, vfovDeg: 75, seeMeters: 40, blindWhite: 0.5, hearFloor: 0.01, dirStepDeg: 22.5, nearMeters: 8, midMeters: 20, seenMemory: 3, heardMemory: 2 },
   normal: { hfovDeg: 107.5, vfovDeg: 75, seeMeters: 40, blindWhite: 0.5, hearFloor: 0.01, dirStepDeg: 22.5, nearMeters: 8, midMeters: 20, seenMemory: 5, heardMemory: 3 },
+  hard: { hfovDeg: 107.5, vfovDeg: 75, seeMeters: 40, blindWhite: 0.5, hearFloor: 0.01, dirStepDeg: 22.5, nearMeters: 8, midMeters: 20, seenMemory: 6, heardMemory: 4 },
 };
 export const BODY_POINTS = [0.5, 1.1, 1.6]; // 몸 세 점 (선 몸 1.8m 의 발 위 높이. 앉으면 몸 높이에 맞춰 낮춘다)
 // 겨눌 높이 (5-7): 몸통(1.1)이 보이면 몸통. 가렸으면 이 높이들 가운데 보이는 것이 가장 길게 이어진 토막의 가운데 (사람은 상대의 어느 부위가

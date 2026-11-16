@@ -1089,7 +1089,85 @@
     "pixels": 413,
     "sun": null
    }
+  },
+  "well": {
+   "name": "우물 돌 둘레 (지름 1.6m, 높이 0.86m, 나무 뚜껑)",
+   "source": "직접",
+   "tris": 48,
+   "size": [
+    1.6,
+    1.6,
+    0.87
+   ],
+   "materials": [
+    "shutter",
+    "stone"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.041,
+    "vivid": 0.0,
+    "pixels": 16382,
+    "sun": {
+     "hue": 30.8,
+     "sat": 0.194,
+     "val": 0.62,
+     "pixels": 10141
+    }
+   }
+  },
+  "well_frame": {
+   "name": "우물 도르래 틀 (기둥 둘, 가로대, 도르래, 두레박)",
+   "source": "직접",
+   "tris": 72,
+   "size": [
+    1.86,
+    0.3,
+    2.2
+   ],
+   "materials": [
+    "rust",
+    "timber"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.096,
+    "vivid": 0.0,
+    "pixels": 5145,
+    "sun": {
+     "hue": 24.6,
+     "sat": 0.233,
+     "val": 0.394,
+     "pixels": 1755
+    }
+   }
+  },
+  "stall": {
+   "name": "장터 좌판 (나무 탁자, 기둥 넷, 천 차양, 물건 상자 둘)",
+   "source": "직접",
+   "tris": 324,
+   "size": [
+    1.6,
+    1.2,
+    2.45
+   ],
+   "materials": [
+    "cloth",
+    "timber"
+   ],
+   "role": "그 밖",
+   "look": {
+    "flat": 0.109,
+    "vivid": 0.0,
+    "pixels": 9586,
+    "sun": {
+     "hue": 32.1,
+     "sat": 0.341,
+     "val": 0.494,
+     "pixels": 5084
+    }
+   }
   }
  },
- "renders": "harness-output/kit-2026-11-02T11-37-40"
+ "renders": "harness-output/kit-2026-11-16T08-09-08"
 }

@@ -304,6 +304,7 @@ console.log(`길 찾기 ${PAIRS}쌍 (${ROUNDS}바퀴, 쌍마다 가장 짧은 �
 
 // 길 길이: 앞 300쌍을 2-1 의 nav.js 로
 let ratios = [];
+let ratioWorst = null; // 가장 큰 비의 쌍 (까닭을 보려고 기록에)
 let refMissing = 0;
 let refMs = 0;
 {
@@ -321,6 +322,7 @@ let refMs = 0;
     const lr = pathLen(rp);
     if (lr < 0.5) continue; // 거의 같은 자리 (비가 뜻이 없다)
     ratios.push(pathLen(mine) / lr);
+    if (!ratioWorst || pathLen(mine) / lr > ratioWorst.ratio) ratioWorst = { ratio: +(pathLen(mine) / lr).toFixed(3), from: a.map((v) => +v.toFixed(2)), to: b.map((v) => +v.toFixed(2)), mine: +pathLen(mine).toFixed(2), ref: +lr.toFixed(2), route: mine.map((q) => q.map((v) => +v.toFixed(2))) };
   }
 }
 const ratioMean = ratios.length ? ratios.reduce((s, v) => s + v, 0) / ratios.length : NaN;
@@ -489,7 +491,7 @@ writeFileSync(
       digest: [d1, d2],
       missing: { count: missing.length, places: clump(missing).slice(0, 40) },
       falses: { count: falses.length, places: clump(falses).slice(0, 40) },
-      path: { pairs: PAIRS, rounds: ROUNDS, found, slowest, slowestAgain: again, firstRound: { p50: firstPct(50), p99: firstPct(99), max: firstSorted.at(-1) }, p50: pct(50), p99: pct(99), max: sorted.at(-1), blocked: blockedPts, blockedPlaces: clump(blockedAt).slice(0, 40), ratioMean, ratioMax, ratioPairs: ratios.length, refMissing, refMeanMs: refMs / RATIO_PAIRS },
+      path: { pairs: PAIRS, rounds: ROUNDS, found, slowest, slowestAgain: again, firstRound: { p50: firstPct(50), p99: firstPct(99), max: firstSorted.at(-1) }, p50: pct(50), p99: pct(99), max: sorted.at(-1), blocked: blockedPts, blockedPlaces: clump(blockedAt).slice(0, 40), ratioMean, ratioMax, ratioWorst, ratioPairs: ratios.length, refMissing, refMeanMs: refMs / RATIO_PAIRS },
       plants: plantRows,
       covers: coverRows,
       chokes: leakRows,
