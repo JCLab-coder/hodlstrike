@@ -113,7 +113,8 @@
     "newcomer": "node newcomer.mjs",
     "roomlist": "node roomlist.mjs",
     "mapwell": "node mapwell.mjs",
-    "botpick": "node botpick.mjs"
+    "botpick": "node botpick.mjs",
+    "killboard": "node killboard.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

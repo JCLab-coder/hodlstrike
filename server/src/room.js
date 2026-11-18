@@ -451,11 +451,6 @@ export function stepRoom(room) {
   const pt2 = performance.now();
   if (room.match) stepRoundOf(room, rt);
   const pt3 = performance.now();
-  // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다)
-  if (room.match && rt % BOARD_TICKS === 0) {
-    const b = board(room);
-    for (const seat of room.seats.values()) seat.conn?.send(b);
-  }
   // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
   // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
   if (rt % SNAP_TICKS === 0) {
@@ -494,6 +489,13 @@ export function stepRoom(room) {
     room.bursts = [];
     room.hits = [];
     room.spawns = [];
+  }
+  // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다). 같은 틱의 snap 뒤에 보낸다
+  // (2026-11-18 서울 사람 판: snap 앞에 보내니, 쓰러뜨린 수는 이미 센 점수판이 먼저 닿고 그 쓰러뜨림의 맞힘이 실린 snap 이 뒤에 닿아 화면의
+  // 쓰러뜨림 칸이 하나 더 올라 4 에서 6 이 되었다가 1초 뒤 점수판에 5 로 내려왔다. 하네스 harness/killboard.mjs)
+  if (room.match && rt % BOARD_TICKS === 0) {
+    const b = board(room);
+    for (const seat of room.seats.values()) seat.conn?.send(b);
   }
   const pt4 = performance.now();
   room.roomPart = { sim: pt1 - pt0, judge: pt2 - pt1, rounds: pt3 - pt2, snap: pt4 - pt3, seats: room.seats.size };
