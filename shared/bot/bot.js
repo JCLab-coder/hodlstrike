@@ -7,7 +7,7 @@ import { createMind, decide } from "./mind.js";
 export { BODY };
 
 export function createBot({ map, level = "normal", seed = 1, stay = null, site = null }) {
-  return { level, mind: createMind({ map, seed, stay, site }), body: createBody({ map, level, seed: seed * 31 + 7 }), pickedRound: null, task: null };
+  return { level, mind: createMind({ map, seed, stay, site, level }), body: createBody({ map, level, seed: seed * 31 + 7 }), pickedRound: null, task: null };
 }
 
 // 한 틱: { input, pick, task, say }

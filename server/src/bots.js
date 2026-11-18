@@ -44,6 +44,8 @@ export function addBot(room, { id, team, level = room.botLevel ?? "normal", spec
   const spawn = typeof spec?.spawn === "string" && /^at:-?[\d.]+,-?[\d.]+,-?[\d.]+$/.test(spec.spawn) ? spec.spawn : undefined;
   const seat = addSeat(room, { id, token: `bot-${id}`, name: botName(taken, id), team, conn, spawn, tick: room.tick });
   const map = botMapOf(room.plan);
+  // 봇이 던지기를 미리 굴려 볼 게임 충돌 상자 (2026-11-17)
+  if (!map.boxes && room.boxes) map.boxes = room.boxes;
   const at = spawn ? spawn.slice(3).split(",").map(Number) : null;
   // crouch: 앉아서 지킨다 (5-7 둘째 지시의 사람 판 '머리만 내놓기', 창턱은 앉은 봇의 눈에서만 머리만이 된다)
   const stay = spec?.stay && at ? { at: [at[0], at[1]], lookYaw: (at[2] * Math.PI) / 180, crouch: spec.crouch === true } : null;

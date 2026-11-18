@@ -65,7 +65,14 @@ if (!BOTS) {
   const brg = (a, b) => Math.atan2(-(b[0] - a[0]), b[1] - a[1]);
   const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const DEG = Math.PI / 180;
-  const T3 = { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, over: 0, wipe: 0, diag: { wipe: [], cross: [], cover: {}, flank: {} } };
+  const landPend = new Map();
+  // 같은 팀 섬광과 세열 (2026-11-17): 던진 모든 수류탄을 터질 때까지 따라가, 터진 틱에 던진 사람의 같은 팀마다 서버와 같은 셈 (flashStrength,
+  // blastOn) 으로 눈먼 세기와 피해 거리를 잰다
+  const G = await import(at("shared/sim/game.js"));
+  const GR = await import(at("shared/sim/grenade.js"));
+  const W = await import(at("shared/weapons.js"));
+  const matePend = new Map();
+  const T3 = { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, land: { n: 0, ok: 0 }, mate: { flash: 0, frag: 0 }, over: 0, wipe: 0, diag: { wipe: [], cross: [], cover: {}, flank: {} } };
   const tally = (o, k) => (o[k] = (o[k] ?? 0) + 1);
   const R0 = [];
   let cur = null;
@@ -215,6 +222,29 @@ if (!BOTS) {
         tally(T3.diag.flank, `${y.team === m.attack ? "공격" : "수비"}:${y.bot.brain.mind.task}:${y.bot.brain.mind.flankAt && y.bot.brain.mind.task === "chase" ? "돌기" : "-"}:${okF ? "ok" : "x"}`);
       }
     }
+    // 던진 수류탄이 겨눈 자리에 떨어진 몫 (2026-11-17): 새로 든 수류탄을 던진 봇 몸이 손을 떠날 때 적은 겨눈 자리와 짝짓고, 목록에서 사라진 틱
+    // (터짐) 의 마지막 자리와의 수평 거리를 잰다
+    for (const [k, l] of landPend) {
+      const s = room.seats.get(l.seat);
+      if (s?.game?.grenades?.includes(l.gr)) continue;
+      landPend.delete(k);
+      T3.land.n++;
+      if (Math.hypot(l.gr.x - l.at[0], l.gr.y - l.at[1]) <= 3) T3.land.ok++;
+    }
+    for (const [k, l] of matePend) {
+      if (l.s.game?.grenades?.includes(l.gr)) continue;
+      matePend.delete(k);
+      const def = W.weaponDef(l.gr.type);
+      const pt = [l.gr.x, l.gr.y, l.gr.z];
+      for (const v of all) {
+        if (v === l.s || v.team !== l.s.team || v.game.health.dead) continue;
+        if (def.flash) {
+          const aim = G.aimAngles(v.game);
+          if (GR.flashStrength(room.boxes, G.eyePosition(v.game.player), G.aimDirection(aim.yaw, aim.pitch), pt, def.flash) >= 0.5) T3.mate.flash++;
+        }
+        if (def.blast && GR.blastOn(room.boxes, G.bodyPoints(v.game.player), pt, def.blast)) T3.mate.frag++;
+      }
+    }
     // 수류탄 (봇 몸의 수류탄 목록에 새로 든 것 = 던짐)
     for (const s of all) {
       for (const gr of s.game.grenades ?? []) {
@@ -223,6 +253,9 @@ if (!BOTS) {
         cur.nadeSeen.add(k);
         const p = s.game.player;
         cur.nades.push({ rt, id: s.id, team: s.team, type: gr.type });
+        matePend.set(k, { s, gr });
+        const lt = s.bot?.brain?.body?.lastThrow;
+        if (lt && lt.type === gr.type && s.bot.pc && s.bot.pc.tick - lt.tick <= 10) landPend.set(k, { seat: s.id, gr, at: lt.at });
         if (gr.type === "frag" && s.bot?.pc) {
           T3.frag.n++;
           const pc = s.bot.pc;

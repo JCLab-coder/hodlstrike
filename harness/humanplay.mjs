@@ -522,6 +522,8 @@ async function playPart(part, partKey = part) {
     }
     const r0 = s.r;
     if (bomb0 && r0?.phase === "end" && r0.result) {
+      // 사람이 이긴 라운드 (2026-11-18 감독, 재기 전에 더함): 라운드마다 한 번, 끝난 라운드의 이긴 팀이 내 팀인지
+      (P_.won ??= {})[r0.round] ??= r0.result.winner === s.team;
       P_.banner.end++;
       if (s.screen.banner) (P_.banner.shown++, s.screen.top && P_.banner.top++);
       if (!P_.endShot) (P_.endShot = true), P_.events.push({ kind: "라운드 끝", at: now });
@@ -1559,6 +1561,9 @@ if (bombParts.length) {
       if (sm[1] !== b.mine) (kbad++, kex.push(`${name(p)} 칸 ${sm[1]} 점수판 ${b.mine}`));
     }
   }
+  // 사람이 이긴 라운드 몫 (2026-11-18 감독: 실제로 해 본 사람이 '봇이 약하다' 고 했다. 사람 하나와 같은 팀 보통 봇 넷이 보통 봇 다섯과 싸운 폭탄전 두 판)
+  const won = bombParts.flatMap((p) => Object.values(p.won ?? {}));
+  check("hp_human_win", won.length ? (100 * won.filter(Boolean).length) / won.length : NaN, `${won.filter(Boolean).length} / ${won.length} 라운드 (${bombParts.map((p) => `${name(p)} ${Object.values(p.won ?? {}).filter(Boolean).length} / ${Object.keys(p.won ?? {}).length}`).join(", ")})`);
   check("hp_kills_n", kn, bombParts.map((p) => `${name(p)} ${(p.myKills ?? []).length}`).join(", "));
   check("hp_kills_bad", kn ? kbad : NaN, kex.slice(0, 3).join(", "));
   const end = bombParts.reduce((a, p) => a + p.banner.end, 0);

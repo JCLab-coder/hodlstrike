@@ -25,7 +25,7 @@ const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SR
 const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
 const EVENTS = Number(arg("--events", 100));
-const THIRD = ["team_site3", "team_roles", "team_two_chokes", "team_gap_med", "team_gap_close", "team_wipe", "team_cross", "team_cover", "team_prefire", "team_flank", "team_nade_cross", "team_nade_hidden", "team_nade_over", "team_retake"];
+const THIRD = ["team_site3", "team_roles", "team_two_chokes", "team_gap_med", "team_gap_close", "team_wipe", "team_cross", "team_cover", "team_prefire", "team_flank", "team_nade_cross", "team_nade_hidden", "team_nade_over", "team_nade_land", "team_flash_mate", "team_frag_mate", "team_retake"];
 const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", ...THIRD] : []);
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
@@ -214,14 +214,14 @@ check("team_site", planted.length ? (four / planted.length) * 100 : NaN, "%", `$
 // 5-7 셋째 지시: 팀이 나뉘어 다님, 사람처럼 싸우기
 const T3 = results.reduce(
   (a, r) => {
-    const t = r.T3 ?? { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, over: 0, wipe: 0 };
+    const t = r.T3 ?? { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, land: { n: 0, ok: 0 }, mate: { flash: 0, frag: 0 }, over: 0, wipe: 0 };
     a.gaps.push(...t.gaps);
-    for (const k of ["cover", "prefire", "flank", "cross", "frag"]) for (const [kk, v] of Object.entries(t[k])) a[k][kk] = (a[k][kk] ?? 0) + v;
+    for (const k of ["cover", "prefire", "flank", "cross", "frag", "land", "mate"]) for (const [kk, v] of Object.entries(t[k])) a[k][kk] = (a[k][kk] ?? 0) + v;
     a.over += t.over;
     a.wipe += t.wipe;
     return a;
   },
-  { gaps: [], cover: {}, prefire: {}, flank: {}, cross: {}, frag: {}, over: 0, wipe: 0 },
+  { gaps: [], cover: {}, prefire: {}, flank: {}, cross: {}, frag: {}, land: {}, mate: {}, over: 0, wipe: 0 },
 );
 const pc = (a, b) => (b ? (a / b) * 100 : NaN);
 const three = planted.filter((r) => (r.inSite[r.plantSite] ?? 0) >= 3).length;
@@ -245,6 +245,9 @@ check("team_flank", has3 && T3.flank.n ? pc(T3.flank.ok, T3.flank.n) : NaN, "%",
 check("team_nade_cross", has3 && crossR.length ? pc(crossR.filter((r) => r.nadeCross).length, crossR.length) : NaN, "%", `${crossR.filter((r) => r.nadeCross).length} / ${crossR.length}`);
 check("team_nade_hidden", has3 && T3.frag.n ? pc(T3.frag.hidden, T3.frag.n) : NaN, "%", `${T3.frag.hidden ?? 0} / ${T3.frag.n ?? 0} (세열을 던진 수)`);
 check("team_nade_over", has3 ? T3.over : NaN, "", "");
+check("team_flash_mate", has3 && Rall.length ? (T3.mate.flash ?? 0) / Rall.length : NaN, "", `${T3.mate.flash ?? 0} / ${Rall.length}라운드`);
+check("team_frag_mate", has3 && Rall.length ? (T3.mate.frag ?? 0) / Rall.length : NaN, "", `${T3.mate.frag ?? 0} / ${Rall.length}라운드`);
+check("team_nade_land", has3 && T3.land.n ? pc(T3.land.ok, T3.land.n) : NaN, "%", `${T3.land.ok ?? 0} / ${T3.land.n ?? 0} (던진 수류탄)`);
 check("team_retake", has3 && retakeR.length ? pc(retakeR.filter((r) => r.retake).length, retakeR.length) : NaN, "%", `${retakeR.filter((r) => r.retake).length} / ${retakeR.length}`);
 check("team_split", splitR.length ? (splitOk / splitR.length) * 100 : NaN, "%", `${splitOk} / ${splitR.length}, 처음 셈 (산 수비만) ${split1Ok} / ${split1.length}`);
 check("team_split_clean", splitClean.length ? (splitCleanOk / splitClean.length) * 100 : NaN, "%", `${splitCleanOk} / ${splitClean.length}`);

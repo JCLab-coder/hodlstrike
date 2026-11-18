@@ -37,6 +37,17 @@ export const BOTMAP = {
   lowBody: [0.32, 0.7], // 앉은 몸 (1.15m) 의 아래 두 점 (몸 세 점 0.5, 1.1 을 앉은 높이로)
   peekPerChoke: 3, // 내다보는 자리 (5-7 셋째 지시): 목마다 이만큼, 서로 peekGap 떨어져
   peekGap: 2.5,
+  // 사격 자리 (2026-11-17, 감독: 엄폐 19%): 다가오는 눈 (공격 시작 자리에서 그 지점의 설치 자리로 가는 길 가운데 그 목을 지나는 길 위,
+  // 목 바깥 shootOut 에서 안쪽 shootIn 까지 shootStep 마다, 눈 높이) 에서 머리 (1.6) 가 보이는 눈 가운데 다리 (0.5) 나 가슴 (1.1) 이 가리는
+  // 몫이 shootShare 넘고, 머리가 보이는 눈이 shootSeen 넘는 칸 (shootEvery 칸마다). 목마다 shootPerChoke, 서로 shootGap
+  shootOut: 6,
+  shootIn: 6,
+  shootStep: 1.5,
+  shootEvery: 8,
+  shootShare: 0.6,
+  shootSeen: 0.3,
+  shootPerChoke: 6,
+  shootGap: 2.5,
   plantPerSite: 4,
   plantGap: 4, // 같은 지점 설치 자리끼리 (m)
   siteInset: 0.5, // 설치 자리는 지점 네모에서 이만큼 안쪽 (설치하며 0.1m 움직여도 네모 안)
@@ -97,7 +108,7 @@ export function buildBotMap(plan) {
       free[j * nx + i] = clear[j * nx + i] >= r ? 1 : 0;
     }
 
-  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, calls: { route: 0, routeHit: 0, line: 0 }, routes: new Map(), reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], peeks: [], lows: [], chokes: [] };
+  const m = { plan, cell, nx, ny, W, H, all, body, clear, free, calls: { route: 0, routeHit: 0, line: 0 }, routes: new Map(), reach: new Uint8Array(N), leaf: new Int32Array(N).fill(-1), spots: new Map(), comp: new Int32Array(N).fill(-1), nodes: [], edges: [], bridges: [], plants: [], covers: [], peeks: [], lows: [], shoots: [], shootGrid: {}, chokes: [] };
   m.scratch = makeScratch(N);
   binBoxes(m);
 
@@ -124,6 +135,7 @@ export function buildBotMap(plan) {
   buildChokes(m);
   buildCovers(m);
   buildPlants(m);
+  buildShoots(m);
   return m;
 }
 
@@ -1072,6 +1084,77 @@ function buildCovers(m) {
       low.sort((a, b) => a.score - b.score || a.k - b.k);
       if (low.length) m.lows.push({ choke: c.id, site: c.site, at: low[0].at, low: true });
     }
+  }
+}
+
+// 사격 자리 (위 BOTMAP 의 shoot*): 사람이 목을 지킬 때 서는 자리는 목에서만이 아니라 다가오는 길 어디에서 상대가 보여도 몸 아래가 가린다.
+// 처음의 자리 셋 (내다보기, 낮은 엄폐, 엄폐) 은 목 선분의 눈 세 점으로만 골라, 싸움이 난 때 상대 눈에서 몸 세 점이 다 트인 표본이 81% 였다
+// (2026-11-17 진단: 트인 표본의 69% 가 지킬 자리에 서 있었고 그 자리가 그 상대에게서 가려 주지 않았다)
+function approachEyes(m, c) {
+  const C = BOTMAP;
+  const eyes = new Map();
+  // 길 r 위에서 처음부터 잰 길이 a ~ b 를 shootStep 마다
+  const sample = (r, a, b) => {
+    const along = [0];
+    for (let i = 1; i < r.length; i++) along.push(along[i - 1] + dm.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]));
+    for (let s = Math.max(0, a); s <= Math.min(b, along.at(-1)); s += C.shootStep) {
+      let j = 1;
+      while (j < along.length - 1 && along[j] < s) j++;
+      const t = (s - along[j - 1]) / Math.max(1e-6, along[j] - along[j - 1]);
+      const x = r[j - 1][0] + (r[j][0] - r[j - 1][0]) * t;
+      const y = r[j - 1][1] + (r[j][1] - r[j - 1][1]) * t;
+      eyes.set(`${Math.round(x)},${Math.round(y)}`, [x, y, C.eye]);
+    }
+    return along.at(-1);
+  };
+  // 공격은 고른 목을 넘는다 (5-4 의 모이는 자리): 시작 자리 → 목 가운데의 끝 shootOut, 목 가운데 → 설치 자리의 처음 shootIn
+  for (const sp of (m.plan.spawns ?? []).filter((q) => q.team === "attack")) {
+    const r = findRoute(m, sp.at, c.mid);
+    if (!r) continue;
+    let len = 0;
+    for (let i = 1; i < r.length; i++) len += dm.hypot(r[i][0] - r[i - 1][0], r[i][1] - r[i - 1][1]);
+    sample(r, len - C.shootOut, len);
+  }
+  for (const p of m.plants.filter((q) => q.site === c.site)) {
+    const r = findRoute(m, c.mid, p.at);
+    if (r) sample(r, 0, C.shootIn);
+  }
+  return [...eyes.values()];
+}
+
+function buildShoots(m) {
+  const C = BOTMAP;
+  for (const c of m.chokes) {
+    const site = m.plan.sites.find((q) => q.id === c.site);
+    if (!site) continue;
+    const eyes = approachEyes(m, c);
+    if (!eyes.length) continue;
+    const [x0, y0, x1, y1] = site.rect;
+    const cands = [];
+    for (let j = Math.ceil(y0 / m.cell); (j + 0.5) * m.cell < y1; j += C.shootEvery)
+      for (let i = Math.ceil(x0 / m.cell); (i + 0.5) * m.cell < x1; i += C.shootEvery) {
+        const k = j * m.nx + i;
+        if (!m.reach[k] || m.leaf[k] >= 0) continue;
+        const [x, y] = centerOf(m, k);
+        let seen = 0;
+        let hid = 0;
+        for (const e of eyes) {
+          if (blocked(m, e, [x, y, 1.6])) continue;
+          seen++;
+          if (blocked(m, e, [x, y, 0.5]) || blocked(m, e, [x, y, 1.1])) hid++;
+        }
+        // 칸마다의 셈은 남겨 둔다 (판단이 엇갈려 설 자리를 찾을 때 쓴다, mind.js 의 newRound)
+        if (seen >= eyes.length * 0.2) (m.shootGrid[c.id] ??= []).push({ at: [x, y], share: +(hid / seen).toFixed(3), seen: +(seen / eyes.length).toFixed(3) });
+        if (seen < eyes.length * C.shootSeen || hid < seen * C.shootShare) continue;
+        cands.push({ at: [x, y], score: hid / seen, seen: seen / eyes.length, k });
+      }
+    cands.sort((a, b) => b.score - a.score || b.seen - a.seen || a.k - b.k);
+    if (m.shootDiag) m.shootDiag.push({ choke: c.id, eyes: eyes.length, cands: cands.length });
+    // 같은 지점의 다른 목에서 이미 고른 사격 자리와도 shootGap 떨어져 (처음에는 목마다만 떨어뜨려 장터 두 목의 자리가 2.2m 사이로 붙어,
+    // 두 수비가 나란히 같은 쪽을 보아 엇갈려 쏘기가 58% 로 떨어졌다)
+    const taken = m.shoots.filter((q) => q.site === c.site).map((q) => ({ at: q.at }));
+    const free = cands.filter((v) => taken.every((q) => dm.hypot(q.at[0] - v.at[0], q.at[1] - v.at[1]) >= C.shootGap));
+    for (const v of spread(free, C.shootPerChoke, C.shootGap)) m.shoots.push({ choke: c.id, site: c.site, at: v.at, peek: true, shoot: true, share: +v.score.toFixed(3), seen: +v.seen.toFixed(3) });
   }
 }
 

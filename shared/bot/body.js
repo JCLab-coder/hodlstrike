@@ -8,20 +8,23 @@
 // 수치는 docs/봇.md 2-3 의 몸 수치 표와 같아야 한다 (harness/botmind.mjs 가 견준다). 같은 씨앗, 같은 알아챈 것이면 같은 input
 
 import { clearanceAt, findRoute, routeAllowed, lineBlocked, spotsNear, walkable } from "./map.js";
-import { GRENADE } from "../config.js";
+import { GRENADE, VIEW } from "../config.js";
+import { createGrenade, stepGrenade } from "../sim/grenade.js";
 import { weaponDef } from "../weapons.js";
 import * as dm from "../sim/dmath.js";
 
 export const BODY = {
-  easy: { reactSeconds: 0.45, turnDeg: 9, turnShare: 0.35, aimSigmaDeg: 2.1, fireWithinDeg: 1.5, burstShots: 2, burstRest: 40, predict: false },
-  normal: { reactSeconds: 0.2, turnDeg: 12, turnShare: 0.45, aimSigmaDeg: 0.9, fireWithinDeg: 1.5, burstShots: 3, burstRest: 30, predict: false },
-  hard: { reactSeconds: 0.18, turnDeg: 20, turnShare: 0.7, aimSigmaDeg: 0.65, fireWithinDeg: 1.2, burstShots: 3, burstRest: 20, predict: true },
+  easy: { reactSeconds: 0.45, turnDeg: 9, turnShare: 0.35, aimSigmaDeg: 2.1, fireWithinDeg: 1.5, burstShots: 2, burstRest: 40, predict: false, settleTicks: 3 },
+  normal: { reactSeconds: 0.2, turnDeg: 12, turnShare: 0.45, aimSigmaDeg: 0.9, fireWithinDeg: 1.5, burstShots: 3, burstRest: 30, predict: false, settleTicks: 3 },
+  hard: { reactSeconds: 0.18, turnDeg: 20, turnShare: 0.7, aimSigmaDeg: 0.65, fireWithinDeg: 1.2, burstShots: 3, burstRest: 20, predict: true, settleTicks: 0 },
 };
 const STAND = { ticks: 120, keep: 60, memory: 120, crouchEye: 1.05, hurtDists: [5, 10, 20] }; // crouchEye: 앉은 눈 (PLAYER.crouchEyeHeight), hurtDists: 거리를 모르는 쪽(맞은 쪽, 먼 소리)을 볼 거리 // 앉은 봇이 일어서 있는 틱, 싸우는 동안 이어 서 있는 틱, 막 사라진 상대로 칠 틱 (5-7)
 // gap: 걷는 간격 (5-7 셋째 지시): 가는 쪽 앞 gapDeg 안 gapMeters 안에 같은 팀이 있으면 gapTicks 까지 기다린다 (몇 m 씩 떨어져 걷는다)
 // preaim: 걷는 동안 미리 겨누기 (5-7 셋째 지시): 30m 안의 엄폐 자리 (사람이 자주 서는 자리) 가운데 아직 가린 것을 가는 쪽 preaimDeg 안에서
-const GAP = { meters: 3.2, deg: 40, ticks: 40 };
-const PREAIM = { meters: 30, deg: 45, degSoon: 70, every: 6, z: 1.1, ahead: 1.5, site: 25 };
+const GAP = { meters: 3.2, deg: 40, ticks: 40, side: 2.5 };
+// degSoon: 곧 보일 모퉁이는 가는 쪽에서 이 각까지 (2026-11-17 설치 전 섬광 장면: 70 이면 옆에서 트이는 모퉁이를 겨누지 않아 미리 겨누기 56.9%, 100 이면
+// 72.2%. 사람은 걸으며 옆 모퉁이도 살핀다)
+const PREAIM = { meters: 30, deg: 45, degSoon: 100, every: 6, z: 1.1, ahead: 1.5, site: 25, wide: false };
 // 싸우며 엄폐로 (5-7 셋째 지시): every 틱마다, 상대 눈에서 내 몸 아래 두 점 (0.5, 1.1) 이 다 트였으면 둘레 radii 의 열여섯 쪽 자리 가운데
 // 아래 한 점이 가리고 내 눈에서 상대 가슴이 트인 가까운 자리로 Shift 로 걸으며 쏜다 (사람이 상자 옆으로 한 걸음 비키는 것)
 const COVERSTEP = { every: 30, radii: [1.2, 2.3, 3.5], dirs: 16 };
@@ -133,7 +136,10 @@ function walkTo(b, pc, goal, arrive) {
   if (!mate) b.waited = 0;
   // 걷는 간격 (5-7 셋째 지시): 앞 GAP.deg 안 GAP.meters 안의 같은 팀 (뒤에 오는 사람이 기다린다). 막혀 서 있는 같은 팀 뒤에서 오래 서지 않게
   // GAP.ticks 까지만, 그 뒤에는 그 사람이 앞에서 사라질 때까지 기다리지 않는다
-  const ahead = !mate && b.gapOn && pc.seen.some((x) => x.team === me.team && x.dist < GAP.meters && x.dist > 0.3 && Math.abs(wrap(bearing(here, x.at) - moveYaw)) < GAP.deg * DEG);
+  // 옆에 붙어 걷기도 (2026-11-17 돌아 들어가기 장면: 다른 목을 맡은 공격이 주력과 1m 안에 나란히 걷다가 주력이 싸우면 같은 자리에서 같은 쪽으로
+  // 그 상대를 보았다): GAP.side 안 옆의 같은 팀이 있으면 번호가 큰 사람이 기다린다
+  const beside = !mate && b.gapOn && pc.seen.some((x) => x.team === me.team && x.id < me.id && x.dist < GAP.side && x.dist > 0.3);
+  const ahead = beside || (!mate && b.gapOn && pc.seen.some((x) => x.team === me.team && x.dist < GAP.meters && x.dist > 0.3 && Math.abs(wrap(bearing(here, x.at) - moveYaw)) < GAP.deg * DEG));
   if (ahead && (b.gapWait ?? 0) < GAP.ticks) {
     b.gapWait = (b.gapWait ?? 0) + 1;
     b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
@@ -158,16 +164,24 @@ function walkTo(b, pc, goal, arrive) {
 }
 
 // 눈에서 겨눈 점까지의 줄에 같은 팀 몸(발 위 0.5 ~ 1.6m)이 0.6m 안으로 지나가는가 (그 사람이 겨눈 점보다 가까울 때)
-function mateInLine(pc, eye, tp) {
+function mateInLine(pc, eye, tp, spray = false) {
   const d = [tp[0] - eye[0], tp[1] - eye[1], tp[2] - eye[2]];
   const len = dm.hypot(d[0], d[1], d[2]);
   if (len <= 0) return false;
-  for (const x of pc.seen) {
+  // 보이는 같은 팀에 기억하는 같은 팀도 (섬광에 눈이 먼 동안은 보이는 것이 없어, 폭탄 쪽으로 뿌리다 곁의 같은 팀을 맞혔다. 2026-11-17 봇 검증의
+  // 같은 팀 사격이 기준의 4배)
+  // 기억하는 같은 팀은 눈이 먼 동안만 (늘 넣으니 지나간 자리를 막힌 줄로 보아 쏘지 않다가 설치 전 공격이 다 쓰러진 몫이 6% 에서 15% 로 늘었다)
+  // 연기 속 폭탄에 대고 뿌릴 때도 (2026-11-18 같은 팀 맞힘 장면 300라운드: 같은 팀을 맞힌 35 가운데 22 가 뿌리기였다. 연기 속의 같은 팀은 보이지 않아
+  // 그 줄에 서 있어도 쏘았다. 사람은 같은 팀이 연기로 든 자리를 안다)
+  const blind = (pc.me.white ?? 0) >= 0.5 || spray;
+  for (const x of blind ? [...pc.seen, ...(pc.memory?.seen ?? [])] : pc.seen) {
     if (x.team !== pc.me.team) continue;
     for (const k of [0.5, 1.1, 1.6]) {
       const q = [x.at[0] - eye[0], x.at[1] - eye[1], x.at[2] + k - eye[2]];
       const t = (q[0] * d[0] + q[1] * d[1] + q[2] * d[2]) / len;
-      if (t <= 0 || t >= len) continue;
+      // 뿌릴 때는 겨눈 점 너머 30m 까지 (같은 팀 맞힘 장면: 연기 속 폭탄 자리에 대고 뿌린 탄이 폭탄을 지나 지점 건너편의 같은 팀을 맞혔다. 상대 몸에
+      // 대고 쏠 때는 그 몸이 탄을 받는다)
+      if (t <= 0 || t >= len + (spray ? 30 : 0)) continue;
       if (dm.hypot(q[0] - (d[0] * t) / len, q[1] - (d[1] * t) / len, q[2] - (d[2] * t) / len) < 0.6) return true;
     }
   }
@@ -240,11 +254,17 @@ function preaimOf(b, pc, moveYaw) {
     // 곧 보일 모퉁이 (1.5m 앞의 눈에서 보이는 자리) 를 먼저, 그다음 가린 자리 가운데 가까운 것 (사람은 돌아설 모퉁이 너머 자리를 겨눈다)
     const ahead = [eye[0] - dm.sin(moveYaw) * PREAIM.ahead, eye[1] + dm.cos(moveYaw) * PREAIM.ahead, eye[2]];
     let best = null;
-    // 고른 지점 (intent.preaim) 가운데에서 PREAIM.site 안에 들었을 때 그 지점의 엄폐 자리만
+    // 가는 길의 엄폐 자리 모두 (2026-11-17, 감독: 미리 겨누기가 45 ~ 49% 로 금 밖): 처음에는 고른 지점 가운데에서 PREAIM.site 안에 든 뒤 그 지점의
+    // 엄폐 자리만 겨누어, 다른 목으로 도는 공격 (역할 other) 이 지나는 길의 엄폐 자리가 트일 때 다른 쪽을 보았다. 사람은 길의 모퉁이마다 겨눈다
+    // (설치 뒤 (PREAIM.wide 가 거짓일 때) 는 옛 꼴: 고른 지점 가운데 PREAIM.site 안에 든 뒤 그 지점의 엄폐 자리만. 걷는 봇 모두가 길의 엄폐 자리를 겨누니 봇 검증의
+    // 해체 셋째 셈이 91% 에서 87% 로 떨어졌다. docs/봇.md 2-6 의 (가) 와 같은 까닭)
     const site = (b.map.plan.sites ?? []).find((q) => q.id === b.preaimSite);
-    const near = site && dm.hypot((site.rect[0] + site.rect[2]) / 2 - me.x, (site.rect[1] + site.rect[3]) / 2 - me.y) <= PREAIM.site;
-    for (const c of near ? b.map.covers ?? [] : []) {
-      if (c.site !== b.preaimSite) continue;
+    // 설치 전에는 길의 엄폐 자리 모두, 설치 뒤에는 옛 꼴 (2026-11-17: 옛 꼴만 쓰니 다른 목으로 도는 공격이 설치 전에 다 쓰러진 몫이 6.1% 에서
+    // 15.5% 로, 장터 설치 몫이 88% 에서 70% 로 떨어졌다)
+    const wide = PREAIM.wide || pc.round?.planted == null;
+    const near = wide || (site && dm.hypot((site.rect[0] + site.rect[2]) / 2 - me.x, (site.rect[1] + site.rect[3]) / 2 - me.y) <= PREAIM.site);
+    for (const c of b.preaimSite && near ? b.map.covers ?? [] : []) {
+      if (!wide && c.site !== b.preaimSite) continue;
       const d = dm.hypot(c.at[0] - me.x, c.at[1] - me.y);
       if (d > PREAIM.meters || d < 2) continue;
       const a = bearing([me.x, me.y], c.at);
@@ -265,6 +285,83 @@ function preaimOf(b, pc, moveYaw) {
 
 // 수류탄을 던질 시선 (yaw, pitch): 손을 떠난 자리에서 조준보다 throwUp 위로 speed 로 날아 at (높이 at[2]) 에 내려앉는 낮은 쪽 궤적.
 // 튕김과 담은 셈하지 않는다 (사람도 대강 어림해 던진다)
+// 던지기를 게임의 충돌 상자로 미리 굴려 본다 (2026-11-17 감독: 벽을 셈하지 않은 포물선이라 봇이 던진 수류탄 가운데 겨눈 자리 3m 안에서 터진 것이
+// 17.5% (505 / 2881) 였다. 좁은 골목에서 연막이 담에 맞아 4 ~ 11m 모자란 데 피었다). 게임의 throwGrenade 와 같은 손 자리, 빠르기로 수류탄을 만들어
+// 터질 틱까지 stepGrenade 로 굴리고, 터진 자리가 겨눈 자리에 가장 가까운 겨눔을 고른다. 한 틱에 THROW_SIM.perTick 개씩 (무거운 틱을 만들지 않게)
+const MATE_SAFE = { frag: false, flash: false, flashNear: 20 };
+const THROW_SIM = { wide: { near: 5, ahead: 20, spots: 12 }, fireDeg: 0.3, on: true, move: true, preaimMove: true, perTick: 1, perTickNade: 4, defFast: true, still: 99, budget: 20, spotBudget: [8, 6], lob: [0.8, 1.0], pitch: [-0.5, 1.2, 0.05], yawDeg: [0, -6, 6, -12, 12], good: 1.5, reach: 3, near: 2.5, spots: 6, along: 2, ahead: 10, aheadNade: 10 };
+const SIM_CACHE = new WeakMap();
+function simLand(boxes, eye, yaw, pitch, type) {
+  let cache = SIM_CACHE.get(boxes);
+  if (!cache) SIM_CACHE.set(boxes, (cache = new Map()));
+  const e = eye.map((v) => Math.round(v * 20) / 20);
+  const yw = Math.round(yaw * 1000) / 1000;
+  const pt = Math.round(pitch * 1000) / 1000;
+  const key = `${type}|${e.join(",")}|${yw}|${pt}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const land = simLandRaw(boxes, e, yw, pt, type);
+  if (cache.size > 200000) cache.clear();
+  cache.set(key, land);
+  return land;
+}
+function simLandRaw(boxes, eye, yaw, pitch, type) {
+  const def = weaponDef(type);
+  const dir = (y, p) => [-dm.sin(y) * dm.cos(p), dm.cos(y) * dm.cos(p), dm.sin(p)];
+  const look = dir(yaw, pitch);
+  const up = dir(yaw, Math.min(VIEW.pitchLimit, pitch + GRENADE.throwUp));
+  const pos = [0, 1, 2].map((i) => eye[i] + look[i] * GRENADE.handOffset);
+  const gr = createGrenade(0, type, pos, up.map((v) => v * def.throw.speed), 0, def.throw.fuseTicks);
+  for (let k = 1; k < def.throw.fuseTicks; k++) stepGrenade(gr, boxes);
+  return [gr.x, gr.y];
+}
+// 미리 굴려 고른 겨눔. 다 고르기 전에는 null (n.sim 에 이어 셈한다)
+const AIM_CACHE = new WeakMap();
+const SPOT_CACHE = new WeakMap();
+function throwAimSim(b, n, eye, at, type) {
+  const boxes = b.map.boxes;
+  if (!boxes) return throwAim(eye, at, type);
+  let ac = AIM_CACHE.get(boxes);
+  if (!ac) AIM_CACHE.set(boxes, (ac = new Map()));
+  // 고른 겨눔도 기억한다 (손 자리 0.1m 칸. 0.5m 칸이면 문간에서 손 자리가 조금만 달라도 다른 데 떨어졌다)
+  const akey = `${type}|${Math.round(eye[0] * 10)},${Math.round(eye[1] * 10)},${Math.round(eye[2] * 10)}|${Math.round(at[0] * 2)},${Math.round(at[1] * 2)}`;
+  const got = ac.get(akey);
+  if (got) return { yaw: bearing(eye, at) + got.dyaw, pitch: got.pitch, err: got.err, land: got.land };
+  if (!n.sim || dm.hypot(n.sim.eye[0] - eye[0], n.sim.eye[1] - eye[1]) > 0.5) {
+    // 던지기마다 굴리기는 THROW_SIM.budget 번까지 (2026-11-17 봇 검증 성능: 겨눔을 다 굴리니 서버 한 틱 99번째 백분위가 11 ~ 29ms 로 금 8ms 밖이었다).
+    // 벽을 셈하지 않은 포물선의 겨눔에서 가까운 것부터, 그리고 높이 띄우는 겨눔 몇 (문틀 위로 넘겨야 닿는 목 안쪽). 1m 안이면 그만 본다
+    const p0 = throwAim(eye, at, type)?.pitch ?? 0.3;
+    const ps = [];
+    for (let p = THROW_SIM.pitch[0]; p <= THROW_SIM.pitch[1] + 1e-9; p += THROW_SIM.pitch[2]) ps.push(p);
+    ps.sort((x, y) => Math.abs(x - p0) - Math.abs(y - p0));
+    const cands = [[0, p0], ...ps.slice(0, THROW_SIM.budget - 1).map((p) => [0, p]), ...THROW_SIM.lob.map((p) => [0, p])];
+    n.sim = { eye: eye.slice(), cands, i: 0, best: null, base: bearing(eye, at) };
+  }
+  const S = n.sim;
+  for (let k = 0; k < (n.perTick ?? THROW_SIM.perTick) && S.i < S.cands.length; k++, S.i++) {
+    const [yd, p] = S.cands[S.i];
+    // 곧바로 겨눈 쪽에서 good 안이면 옆으로 틀어 보지 않는다
+    if (yd !== 0 && S.best && S.best.err <= THROW_SIM.good) {
+      S.i = S.cands.length;
+      break;
+    }
+    const yaw = S.base + yd * DEG;
+    const land = simLand(boxes, eye, yaw, p, type);
+    const err = dm.hypot(land[0] - at[0], land[1] - at[1]);
+    if (!S.best || err < S.best.err - 1e-9) S.best = { yaw, pitch: p, err, land };
+    if (S.best.err <= 1) {
+      S.i = S.cands.length;
+      break;
+    }
+  }
+  if (S.i >= S.cands.length && S.best && !S.stored) {
+    S.stored = true;
+    if (ac.size > 50000) ac.clear();
+    ac.set(akey, { dyaw: S.best.yaw - bearing(eye, at), pitch: S.best.pitch, err: S.best.err, land: S.best.land });
+  }
+  return S.i >= S.cands.length ? S.best : null;
+}
+
 function throwAim(eye, at, type) {
   const speed = weaponDef(type).throw.speed;
   const yaw = bearing(eye, at);
@@ -298,6 +395,12 @@ function throwStep(b, pc, intent, out) {
     return false;
   }
   if (!b.nade || b.nade.key !== t.key) b.nade = { key: t.key, stage: "draw", since: pc.tick, cycles: 0 };
+  // 목을 넘기 전 수류탄 (할 일 nade, 설치 전) 은 한 틱에 THROW_SIM.perTickNade 개씩 (늦게 던지면 지점에 처음 들기 전 8초 안에 던진 몫이 떨어진다. 라운드에
+  // 두 번 남짓이라 봇 틱의 0.1% 아래)
+  // 수비의 던지기도 (THROW_SIM.defFast. 2026-11-17 봇 검증 1,200라운드: 미리 굴리기를 가볍게 할수록 수비가 고르는 동안 서 있는 때가 길어져 설치 때 산 수비가
+  // 3.15 에서 2.98 로, 해체 셋째 셈이 88.8% 에서 83.1% 로 떨어졌다)
+  const defending = THROW_SIM.defFast && pc.round?.attack && pc.round.attack !== me.team;
+  b.nade.perTick = (intent.task === "nade" && pc.round?.planted == null) || defending ? THROW_SIM.perTickNade : THROW_SIM.perTick;
   const n = b.nade;
   if (pc.tick - n.since > 240) {
     // 4초 안에 못 던졌으면 그만 (총으로)
@@ -322,17 +425,129 @@ function throwStep(b, pc, intent, out) {
   if (n.stage === "aim" && w.id !== t.type) n.stage = "draw";
   if (n.stage === "aim") {
     const eye = me.eye ?? [me.x, me.y, me.z + MOVE.eye];
-    const aim = throwAim(eye, t.at, t.type);
+    // 옮겨 가는 중이면 걷는다 (act 가 n.moveTo 로 걷게 한다)
+    if (n.moveTo) {
+      if (dm.hypot(n.moveTo[0] - me.x, n.moveTo[1] - me.y) > 0.4) return "move";
+      n.moveTo = null;
+      n.moved = true;
+    }
+    // 옮겨 온 칸에서는 옮길 칸을 고를 때 굴려 맞힌 겨눔으로 던진다 (그 칸에서 다시 고르니 앞서 못 맞힌 겨눔을 기억에서 꺼내 3m 밖에 떨어졌다)
+    // 다만 닿은 눈 자리 (칸 가운데에서 0.4m 안) 에서 그 겨눔을 한 번 다시 굴려, 겨눈 자리 THROW_SIM.reach 밖이면 여기서 겨눔을 새로 찾는다 (2026-11-18 팀 작전
+    // 300라운드: 칸 가운데에서 1m 안으로 굴린 섬광 217 가운데 45 가 3m 밖에 떨어졌다. 튀는 섬광은 눈 자리 몇 십 cm 에 갈렸다)
+    if (THROW_SIM.on && n.moved && n.moveAim && !n.checked && b.map.boxes) {
+      n.checked = true;
+      const land = simLand(b.map.boxes, eye, bearing(eye, t.at), n.moveAim.p, t.type);
+      const err = dm.hypot(land[0] - t.at[0], land[1] - t.at[1]);
+      if (err <= THROW_SIM.reach) n.moveAim = { ...n.moveAim, err, land };
+      else (n.moveAim = null), (n.sim = null);
+    }
+    const aim = THROW_SIM.on && n.moved && n.moveAim ? { yaw: bearing(eye, t.at), pitch: n.moveAim.p, err: n.moveAim.err, land: n.moveAim.land } : THROW_SIM.on ? throwAimSim(b, n, eye, t.at, t.type) : throwAim(eye, t.at, t.type);
+    // 미리 굴리는 중이면 기다린다 (4초 안에 못 던지면 위에서 그만둔다)
+    if (THROW_SIM.on && aim === null && b.map.boxes && n.sim && n.sim.i < n.sim.cands.length) return true;
+    // 여기서는 겨눈 자리 THROW_SIM.reach 안에 떨어뜨릴 수 없으면 둘레 THROW_SIM.near 안의 걷는 칸에서 굴려 보고, 되는 칸으로 옮겨 던진다. 그런 칸이
+    // 없으면 여기서 던진다 (2026-11-17: 미리 굴려 본 오차가 3m 넘는 던지기만 겨눈 자리에서 3m 밖에 떨어졌다. 사람은 닿는 자리로 한 걸음 옮겨 던진다)
+    if (THROW_SIM.on && THROW_SIM.move && aim && b.map.boxes && aim.err > THROW_SIM.reach && !n.moved) {
+      const skey = `${t.type}|${Math.round(me.x * 10)},${Math.round(me.y * 10)}|${Math.round(t.at[0] * 2)},${Math.round(t.at[1] * 2)}`;
+      let sc = SPOT_CACHE.get(b.map.boxes);
+      if (!sc) SPOT_CACHE.set(b.map.boxes, (sc = new Map()));
+      if (!n.spot && sc.has(skey)) n.spot = { cands: [], i: 0, best: sc.get(skey) };
+      // 둘째 찾기 (THROW_SIM.wide: 첫 찾기에서 닿는 칸이 없으면 둘레와 길 위를 넓혀 한 번 더)
+      const W2 = n.spot2 ? THROW_SIM.wide : null;
+      if (!n.spot) {
+        const spots = spotsNear(b.map, [me.x, me.y], W2 ? W2.near : THROW_SIM.near).filter((q) => dm.hypot(q[0] - me.x, q[1] - me.y) > 0.5).sort((x, y) => dm.hypot(x[0] - me.x, x[1] - me.y) - dm.hypot(y[0] - me.x, y[1] - me.y)).slice(0, THROW_SIM.spots);
+        // 겨눈 자리로 가는 길 위의 칸도 (THROW_SIM.along 마다 ahead 까지). 목 너머로 던지는 섬광은 목 문간 가까이 가야 닿았다 (6m 까지면 겨눈 자리 3m 안이
+        // 79%, 10m 까지면 84%)
+        const ahead = W2 ? W2.ahead : n.perTick > THROW_SIM.perTick ? THROW_SIM.aheadNade : THROW_SIM.ahead;
+        // 설치 뒤 되찾는 수비는 길 위의 칸으로 가지 않는다 (2026-11-17 같이 되찾기 장면 200판: 둘레 칸만 46 / 82 = 56.1%, 길 위의 칸까지 46.8%, 기준
+        // 48.9%. 폭탄 쪽으로 6m 까지 걸어 나가 던지느라 드는 때가 어긋났다)
+        const retaking = pc.round?.planted != null && pc.round?.attack !== me.team;
+        const rt = ahead > 0 && !retaking ? findRoute(b.map, [me.x, me.y], [t.at[0], t.at[1]]) : null;
+        if (rt) {
+          let acc = 0;
+          for (let i = 1; i < rt.length && acc < ahead; i++) {
+            const seg = dm.hypot(rt[i][0] - rt[i - 1][0], rt[i][1] - rt[i - 1][1]);
+            for (let d = THROW_SIM.along - (acc % THROW_SIM.along); d <= seg && acc + d <= ahead; d += THROW_SIM.along) {
+              const q = spotsNear(b.map, [rt[i - 1][0] + ((rt[i][0] - rt[i - 1][0]) * d) / seg, rt[i - 1][1] + ((rt[i][1] - rt[i - 1][1]) * d) / seg], 0.4)[0];
+              // 목을 넘기 전 수류탄은 지점 네모 안의 칸으로 옮기지 않는다 (던지러 걸어 들어가 지점에 처음 든 사람이 던지기 전에 되었다)
+              if (q && !(n.perTick > THROW_SIM.perTick && (b.map.plan.sites ?? []).some((st) => q[0] > st.rect[0] && q[1] > st.rect[1] && q[0] < st.rect[2] && q[1] < st.rect[3]))) spots.push(q);
+            }
+            acc += seg;
+          }
+        }
+        // 옮길 칸도 굴리기 수를 정해 둔다: 길 위의 칸 먼저, 그다음 둘레 칸, THROW_SIM.spotBudget[0] 칸까지, 칸마다 포물선 겨눔에 가까운 것 spotBudget[1] 개와 높이 띄우기
+        const ordered = [...spots.slice(THROW_SIM.spots), ...spots.slice(0, THROW_SIM.spots)].slice(0, W2 ? W2.spots : THROW_SIM.spotBudget[0]);
+        const cands = [];
+        for (const q of ordered) {
+          const pq = throwAim([q[0], q[1], eye[2]], t.at, t.type)?.pitch ?? 0.3;
+          const ps = [];
+          for (let p = THROW_SIM.pitch[0]; p <= THROW_SIM.pitch[1] + 1e-9; p += THROW_SIM.pitch[2]) ps.push(p);
+          ps.sort((x, y) => Math.abs(x - pq) - Math.abs(y - pq));
+          for (const p of [pq, ...ps.slice(0, THROW_SIM.spotBudget[1] - 1), ...THROW_SIM.lob]) cands.push([q, p]);
+        }
+        n.spot = { cands, i: 0, best: null };
+      }
+      const S = n.spot;
+      for (let k = 0; k < (n.perTick ?? THROW_SIM.perTick) && S.i < S.cands.length; k++, S.i++) {
+        const [q, p] = S.cands[S.i];
+        const e2 = [q[0], q[1], eye[2]];
+        const land = simLand(b.map.boxes, e2, bearing(e2, t.at), p, t.type);
+        const err = dm.hypot(land[0] - t.at[0], land[1] - t.at[1]);
+        if (!S.best || err < S.best.err - 1e-9) S.best = { q, err, p, land };
+      }
+      if (S.i < S.cands.length) return true;
+      if (!W2 && (!S.best || S.best.err > THROW_SIM.reach) && THROW_SIM.wide) {
+        n.spot2 = true;
+        n.spot = null;
+        return true;
+      }
+      if (!sc.has(skey)) { if (sc.size > 50000) sc.clear(); sc.set(skey, S.best); }
+      // 옮겨 닿는 칸이 없으면 여기서 가장 가까이 떨어지는 겨눔으로 던진다 (던지지 않으니 목을 넘기 전 섬광과 연막이 100% 에서 52.6% 로, 같이
+      // 되찾기가 60.9% 에서 57.5% 로 떨어졌다)
+      if (S.best && S.best.err <= THROW_SIM.reach && S.best.err < aim.err - 1) {
+        n.moveTo = S.best.q;
+        n.moveAim = S.best;
+        return "move";
+      }
+      n.moved = true;
+    }
     if (!aim) {
       b.thrown = t.key;
       b.nade = null;
       out.slot = 1;
       return false;
     }
+    // 같은 팀 안전 (2026-11-17 감독): 세열은 터질 자리 (미리 굴린 자리, 없으면 겨눈 자리) 의 피해 거리 안에 보이거나 기억하는 같은 팀이 있으면 던지지
+    // 않는다 (사람은 같은 팀이 있는 곳에 세열을 던지지 않는다)
+    if (t.type === "frag" && MATE_SAFE.frag) {
+      const land = aim.land ?? t.at;
+      const r = weaponDef("frag").blast?.radius ?? 6;
+      if ([...pc.seen, ...(pc.memory?.seen ?? [])].some((x) => x.team === me.team && dm.hypot(x.at[0] - land[0], x.at[1] - land[1]) < r)) {
+        b.thrown = t.key;
+        b.nade = null;
+        out.slot = 1;
+        return false;
+      }
+    }
+    // 섬광은 터질 자리 MATE_SAFE.flashNear 안에서 그 자리가 눈에서 트여 보이는 같은 팀이 보이면 던지지 않는다 (사람은 같은 팀이 그쪽을 볼 수
+    // 있으면 섬광을 터뜨리지 않는다. 기준 봇은 같은 팀을 라운드마다 3.2번 섬광으로 가렸다)
+    if (t.type === "flash" && MATE_SAFE.flash) {
+      const land = aim.land ?? t.at;
+      const pt = [land[0], land[1], (t.at[2] ?? 0) + 0.5];
+      if (pc.seen.some((x) => x.team === me.team && dm.hypot(x.at[0] - land[0], x.at[1] - land[1]) < MATE_SAFE.flashNear && !lineBlocked(b.map, [x.at[0], x.at[1], (x.at[2] ?? 0) + MOVE.eye], pt))) {
+        b.thrown = t.key;
+        b.nade = null;
+        out.slot = 1;
+        return false;
+      }
+    }
     b.yaw = wrap(b.yaw + clamp(wrap(aim.yaw - b.yaw), b.p.turnDeg * DEG));
     b.pitch += clamp(aim.pitch - b.pitch, b.p.turnDeg * DEG);
     // 손을 떠나는 틱에 '던졌다' 를 적는다 (마무리 단계가 끊겨도 같은 것을 다시 바라지 않게. 제 세열을 피하느라 끊겨 셋씩 던졌다)
-    if (Math.abs(wrap(aim.yaw - me.yaw)) < 2 * DEG && Math.abs(aim.pitch - me.pitch) < 2 * DEG && w.ready && w.id === t.type) (out.fire = true), (n.stage = "after"), (n.firedAt = pc.tick), (b.thrown = t.key);
+    // 미리 굴린 겨눔은 서서 던질 때의 것이므로 거의 섰을 때 놓는다 (게임은 던지는 사람의 빠르기를 더한다)
+    const slow = !THROW_SIM.on || dm.hypot(me.vx ?? 0, me.vy ?? 0) < THROW_SIM.still;
+    // 놓는 문턱은 THROW_SIM.fireDeg (2026-11-18 팀 작전 300라운드: 2 도 안에서 놓으니 칸에서 1m 안으로 굴린 섬광 145 가운데 48 이 3m 밖에 떨어졌다. 2 도의
+    // 높낮이는 15m 던지기에서 몇 m 다. 봇은 한 틱에 돌 수 있는 만큼 돌아 다음 틱이면 겨눔에 맞는다)
+    if (slow && Math.abs(wrap(aim.yaw - me.yaw)) < THROW_SIM.fireDeg * DEG && Math.abs(aim.pitch - me.pitch) < THROW_SIM.fireDeg * DEG && w.ready && w.id === t.type) (out.fire = true), (n.stage = "after"), (n.firedAt = pc.tick), (b.thrown = t.key), (b.lastThrow = { at: t.at.slice(), type: t.type, tick: pc.tick, from: [me.x, me.y], simErr: aim.err ?? null, src: aim.src ?? (n.moved ? "moved" : n.sim ? "sim" : "cache"), moved: !!n.moved, v: +dm.hypot(me.vx ?? 0, me.vy ?? 0).toFixed(2), task: intent.task ?? null });
     return true;
   }
   if (n.stage === "after") {
@@ -364,15 +579,22 @@ export function act(b, pc, intent) {
   if (w.kind !== "gun" && !b.nade) out.slot = 1;
   // 상대: 보이는 것 가운데 가장 가까운 것
   const enemies = pc.seen.filter((x) => x.team !== me.team);
-  const target = enemies.length ? enemies.reduce((a, c) => (c.dist < a.dist ? c : a)) : null;
+  let target = enemies.length ? enemies.reduce((a, c) => (c.dist < a.dist ? c : a)) : null;
+  // 보이지 않는 자리에 대고 쏘기 (판단의 intent.spray, 2026-11-17): 연기 속에서 해체하는 소리가 나는 폭탄 자리를 상대처럼 겨눠 쏜다 (반응과 쏘기
+  // 버릇은 그대로)
+  // 눈이 먼 동안 (하얀 정도가 감각의 눈먼 금 넘게) 은 뿌리지 않는다
+  if (!target && intent.spray && !((me.white ?? 0) >= 0.5)) target = { id: "spray", at: [intent.spray[0], intent.spray[1], intent.spray[2] - MOVE.chest], aim: intent.spray[2], dist: dm.hypot(intent.spray[0] - me.x, intent.spray[1] - me.y) };
   if (target) {
-    b.lastEnemy = pc.tick;
+    if (target.id !== "spray") b.lastEnemy = pc.tick;
     if (!b.eng || b.eng.id !== target.id) (b.eng = { id: target.id, start: pc.tick, off: offset(b) }), (b.burst = { left: 0, rest: 0 });
   } else b.eng = null;
   // 수류탄 (5-7 셋째 지시): 던지는 중이면 그것만 (보이는 상대가 생기면 그만두고 총으로)
   if (intent.throw && b.thrown !== intent.throw.key && !target) {
     const busy = throwStep(b, pc, intent, out);
-    if (busy) {
+    // 던질 칸으로 옮겨 가는 중: 아래 걷기를 그 칸으로
+    // (걷는 동안은 고른 지점을 미리 겨눈다: 수류탄 할 일의 '미리 겨누지 않기' 를 그대로 두니 미리 겨누기가 52% 에서 44.5% 로 떨어졌다)
+    if (busy === "move") intent = THROW_SIM.preaimMove ? { ...intent, goal: b.nade.moveTo, arrive: 0.3, look: null, noPreaim: false, preaim: intent.preaim ?? b.preaimSite ?? null } : { ...intent, goal: b.nade.moveTo, arrive: 0.3, look: null };
+    else if (busy) {
       out.yaw = b.yaw;
       out.pitch = Math.max(-1.4, Math.min(1.4, b.pitch));
       b.sent = [[out.yaw, out.pitch], ...(b.sent ?? [])].slice(0, VIEW_LAG);
@@ -413,10 +635,16 @@ export function act(b, pc, intent) {
         b.burst.left = Math.max(0, b.burst.left - ammoDrop);
         if (b.burst.left === 0) (b.burst.rest = P.burstRest), (b.eng.k = Math.max(AIM_FIX.min, (b.eng.k ?? 1) * AIM_FIX.share)), (b.eng.off = offset(b, b.eng.k));
       }
+      // 첫 발 전 멈춤 (2026-11-17, 감독: 보통 첫 발 0.283초가 금 0.30 ~ 0.40 끝을 오갔다): 그 교전의 첫 발은 겨눈 점에 settleTicks 틱 동안 맞은
+      // 채로 이어진 뒤에 누른다 (사람은 조준점이 상대에 앉은 것을 보고 누른다). 반응을 늦추면 봇 검증의 해체 셋째 셈이 떨어져, 반응은 그대로 둔다
+      const aligned = dm.hypot(ey, ep) < P.fireWithinDeg * DEG;
+      // 처음 맞은 때부터 센다 (벗어나면 다시 세게 하니 흔들림으로 몇 번씩 다시 세어 봇 판단의 보통 반응이 0.317초에서 0.433초로 늘었다)
+      if (!b.eng.fired && aligned) b.eng.alignedSince ??= pc.tick;
+      const settled = b.eng.fired || (b.eng.alignedSince != null && pc.tick - b.eng.alignedSince >= (P.settleTicks ?? 0));
       if (b.burst.rest > 0) b.burst.rest--;
-      else if (b.burst.left === 0 && dm.hypot(ey, ep) < P.fireWithinDeg * DEG && w.ammo > 0 && w.ready && !w.reloading && w.kind === "gun") b.burst.left = P.burstShots;
+      else if (b.burst.left === 0 && aligned && settled && w.ammo > 0 && w.ready && !w.reloading && w.kind === "gun") (b.burst.left = P.burstShots), (b.eng.fired = true);
       // 같은 팀이 쏘는 줄 가까이(0.6m 안) 상대보다 앞에 보이면 누르지 않고 겨누기만 한다 (5-4, 같은 팀 앞을 가로질러 쏘지 않는다)
-      fire = b.burst.left > 0 && w.ammo > 0 && !w.reloading && !mateInLine(pc, eye, tp);
+      fire = b.burst.left > 0 && w.ammo > 0 && !w.reloading && !mateInLine(pc, eye, tp, target.id === "spray");
     }
   }
   b.lastAmmo = w.ammo;
@@ -440,7 +668,10 @@ export function act(b, pc, intent) {
   }
   let backing = false;
   // push (설치 뒤 해체하러 가는 수비): 싸우는 동안에도 걸음을 멈추지 않는다 (겨누는 시선과 따로 옆걸음, 뒷걸음으로)
-  if ((!fighting || intent.push) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
+  // walkSettle (떨어진 폭탄을 주우러 가는 공격, 2026-11-18): 그 교전의 첫 발 전 멈춤 (settleTicks) 동안은 걸음을 멈추지 않는다. 멈춤은 쏘는 것만 늦추고
+  // 발은 계속 (멈춤을 넣은 뒤 봇 판단의 주운 몫이 84% 에서 49% 로 떨어졌다: 주우러 가던 공격이 상대를 보면 서서 겨누며 멈춤을 기다리다 쓰러졌다)
+  const walkOn = intent.push || (intent.walkSettle && b.eng && !b.eng.fired);
+  if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
   else if (fighting && !intent.use && !intent.keepUse && !intent.stayPut) {
     // 싸우며 엄폐로 (5-7 셋째 지시)
     const cg = coverStepOf(b, pc, target);
@@ -456,7 +687,7 @@ export function act(b, pc, intent) {
     // 발소리나 총소리를 들으면 그쪽을 ALERT 틱 동안 본다. 보이는 같은 팀 쪽에서 난 소리는 그 사람 것으로 보고 돌아보지 않는다
     // 설치나 해체를 하려고 E 를 누르는 동안은 돌아보지 않는다 (해체는 폭탄 쪽 45도 안을 보아야 한다. 맞은 쪽으로 돌아서 폭탄 곁에서
     // 해체를 시작하지 못하고 쓰러졌다, 2026-11-12 5-5)
-    const alert = intent.use || intent.keepUse ? null : alertOf(b, pc, moveYaw !== null && moveYaw !== undefined);
+    const alert = intent.use || intent.keepUse || intent.noAlert ? null : alertOf(b, pc, moveYaw !== null && moveYaw !== undefined);
     // 미리 겨누기 (5-7 셋째 지시): 걷는 동안 가는 쪽 PREAIM.deg 안의 가린 엄폐 자리 가운데 가까운 것 쪽을 본다 (모퉁이를 돌기 전에 조준점을
     // 사람이 설 만한 자리에). 키는 시선에 대해 다시 셈하므로 길은 그대로 간다
     // 판단이 바랄 때만 (설치 전 공격이 지점으로 갈 때. 걷는 봇 모두가 미리 겨누니 설치 뒤 되찾기의 해체 셈이 87% 로 떨어졌다)
