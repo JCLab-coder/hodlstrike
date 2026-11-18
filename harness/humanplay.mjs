@@ -8,6 +8,7 @@
 //   cd harness && npm run humanplay -- --harness-build --label 일부러틀린판      # 하네스 빌드(과녁이 있는 빌드)로: 과녁 줄이 떨어져야 한다
 //   cd harness && npm run humanplay -- --bad                                    # 서버 쪽 일부러 틀린 사본 (자유 방에서 서 있는 봇): 서 있기만 한 봇 줄이 떨어져야 한다
 //   cd harness && npm run humanplay -- --parts free,tiger --rounds 4            # 몇 판만, 폭탄전 라운드 상한
+//   cd harness && npm run humanplay -- --parts direct --slide-e                 # 일부러 틀린 판: 서기 전에 E (같은 팀과 설치 판의 설치를 마친 몫 줄이 떨어져야 한다)
 //
 // 서버는 배포처럼 시험 자리 길 없이 띄운다 (harness/testseat.mjs 를 끼우지 않는다): hello 의 targets 와 spawn 을 받지 않는 서버다.
 
@@ -32,12 +33,15 @@ const SRC = resolve(opt("--root", ROOT));
 const BAD = args.includes("--bad");
 const LABEL = opt("--label", BAD ? "일부러틀린판_서있는봇" : "지금");
 const SEOUL = args.includes("--seoul");
+// --slide-e: 일부러 틀린 판 (2026-11-18 까지의 꼴): 설치 자리에서 걷기를 떼자마자 E 를 누르고, 설치가 끊겨 밀리면 다시 걸어 들어간다. 설치를 마친 몫 줄이 떨어져야 한다
+const SLIDE_E = args.includes("--slide-e");
 const HARNESS_BUILD = args.includes("--harness-build");
 // peek: 머리만 내놓기 판 (5-7 둘째 지시, 감독이 정함: 시험 자리 길로 봇 하나를 정한 자리에 세운다. 이 맥의 서버, 서울 판에서도 이 맥에서)
 // level: 난이도 판 (5-7 셋째 지시: 시험 자리 길로 봇 하나를 15m 앞에 세우고 사람은 옆으로 나와 서 있는다. 난이도마다 LEVEL_TRIALS 판)
 const PARTS = opt("--parts", args.includes("--bad") ? "solo,free" : "solo,free,wolf,tiger,peek,direct,level").split(",");
 // 난이도마다 30판 (2026-11-16: 10판에서는 같은 코드의 보통 15m 첫 세 발이 82.8% 와 93.1% 로 금 너비 (60 ~ 85) 만큼 갈렸다)
 const LEVEL_TRIALS = Number(opt("--level-trials", 30));
+const TEAM_TRIALS = Number(opt("--team-trials", 10));
 const PEEK_TRIALS = Number(opt("--peek-trials", 12));
 const ROUNDS = Number(opt("--rounds", 7));
 const FREE_S = Number(opt("--seconds", 180));
@@ -631,6 +635,9 @@ async function playPart(part, partKey = part) {
     }
     const [, x, y, z, yaw, pitch] = cam;
     const eye = [x, y, z];
+    // 내 빠르기 (화면의 시점 자리, 앞 표본과의 차. 설치 E 는 선 뒤에 누른다)
+    const speed = P_.lastCam && now > P_.lastCam.t ? Math.hypot(x - P_.lastCam.x, y - P_.lastCam.y) / ((now - P_.lastCam.t) / 1000) : 0;
+    P_.lastCam = { x, y, t: now };
     // 내 몸: 앉기 키를 누르고 있으면 앉은 몸 (눈 1.05m, 몸 1.15m), 아니면 선 몸 (1.7m, 1.8m)
     const sitting = keys.has("KeyC");
     const feet = z - (sitting ? 1.05 : 1.7);
@@ -696,7 +703,6 @@ async function playPart(part, partKey = part) {
     const me = s.me;
     const myBomb = r?.bomb;
     const busy = myBomb?.planting?.id === me || myBomb?.defusing?.id === me;
-    const { target } = targetOf(s.team, s.players, others, eye);
     // 혼자 연습과 자유 방에서 머리만 내놓을 상자 자리를 골랐으면 그 자리에 닿을 때까지는 쏘지 않고 간다 (엄폐물로 먼저 뛰어든다, 5-7 둘째 지시)
     const toCover = !bomb && P_.near && !P_.near.none && dist([x, y], P_.near.spot) > 0.3;
     // 적호 판에서 설치되면 앞장서서 폭탄으로 곧장 간다: 6m 안의 상대가 아니면 서서 쏘지 않는다 (같은 팀 봇이 먼저 해체하던 일, 5-7 둘째 지시)
@@ -793,7 +799,11 @@ async function playPart(part, partKey = part) {
           bombGoal = PLANTS.filter((p) => p.site === site)[0]?.at ?? PLANTS[0].at;
         }
         goal = bombGoal;
-        if (dist([x, y], goal) < 0.35) (useE = true), (goal = null);
+        // 설치 자리에 닿으면 (0.35m 안) 그 라운드에는 1m 안이면 걷지 않고 E (2026-11-18: 설치가 끊겨 0.35m 밖으로 밀리면 다시 걸어 들어가 미끄러지며 E 를
+        // 눌러 또 끊기기를 되풀이했다)
+        const rk = `${r.round}:${r.attack}`;
+        if (dist([x, y], goal) < 0.35) P_.atPlant = rk;
+        if (dist([x, y], goal) < 0.35 || (!SLIDE_E && P_.atPlant === rk && dist([x, y], goal) < 1.0)) (useE = true), (goal = null);
       } else if (r.planted != null && myBomb?.at) {
         goal = dist([x, y], myBomb.at) > 4 ? myBomb.at.slice(0, 2) : null;
       } else if (myBomb?.dropped?.at) goal = myBomb.dropped.at.slice(0, 2);
@@ -856,6 +866,12 @@ async function playPart(part, partKey = part) {
           await wait(30);
           continue;
         }
+      }
+      // 걷기를 뗀 뒤 미끄러지는 동안은 누르지 않는다 (2026-11-18: 설치 자리 0.35m 안에서 걷기를 떼자마자 E 를 눌러, 미끄러지며 설치가 시작되었다가
+      // 0.1m (PLANT_MOVE_LIMIT) 를 넘어 끊겼다. 서울 청랑 판에서 설치 시도 75 가운데 마친 것 1. 사람은 서고 나서 누른다)
+      if (!eHeld && speed > 0.2 && !SLIDE_E) {
+        await wait(40);
+        continue;
       }
       // E 는 서서 누르고 있는다. 끊겼으면 (맞음) 떼었다 다시 (4-2)
       if (eHeld && !busy && now - (P_.eAt ?? 0) > 600) (await key("KeyE", false), (eHeld = false), await wait(80));
@@ -1296,12 +1312,16 @@ async function directPart() {
   const well = PLAN.sites.find((q) => q.id === "well").rect;
   const wellC = [(well[0] + well[2]) / 2, (well[1] + well[3]) / 2];
   const hide = (SAFE.market ?? [])[0]?.at ?? null;
-  for (const kind of ["plant", "defuse"]) {
-    for (let n = 0; n < 4; n++) {
+  // team: 같은 팀 봇 넷과 설치 (2026-11-18 감독: 실제 판에서는 사람이 폭탄을 지점까지 드는 일이 7라운드에 0 ~ 1번이라 설치를 마친 몫과 같은 팀
+  // 봇이 곁에 붙은 장을 잴 수 없어 장면으로 세운다). 설치 판과 같되 같은 팀 봇 넷 (실제 봇 머리) 을 더하고 TEAM_TRIALS 번 모두 되풀이한다
+  for (const kind of ["plant", "defuse", "team"]) {
+    for (let n = 0; n < (kind === "team" ? TEAM_TRIALS : 4); n++) {
+      const plantLike = kind === "plant" || kind === "team";
       const T = { kind, n, ok: false, hintSeen: false, progSeen: false, markSeen: false, notes: [] };
       P_.trials.push(T);
-      const spec = kind === "plant" ? [{ team: "tiger", spawn: atSpawn(wellC[0], wellC[1], deg(bearing(wellC, [wellC[0] + 10, wellC[1]]))), stay: true }] : [{ team: "wolf", site: "market" }];
-      const extra = kind === "plant" ? { botSpec: spec } : { botSpec: spec, team: "tiger", ...(hide ? { spawn: atSpawn(hide[0], hide[1], 0) } : {}) };
+      const stayFoe = { team: "tiger", spawn: atSpawn(wellC[0], wellC[1], deg(bearing(wellC, [wellC[0] + 10, wellC[1]]))), stay: true };
+      const spec = kind === "plant" ? [stayFoe] : kind === "team" ? [stayFoe, ...[0, 1, 2, 3].map(() => ({ team: "wolf" }))] : [{ team: "wolf", site: "market" }];
+      const extra = plantLike ? { botSpec: spec } : { botSpec: spec, team: "tiger", ...(hide ? { spawn: atSpawn(hide[0], hide[1], 0) } : {}) };
       const ctx = await browser.newContext({ viewport: VIEWPORT });
       await ctx.addInitScript(pointerLockStandIn);
       await ctx.addInitScript(trace);
@@ -1396,6 +1416,25 @@ async function directPart() {
         if (s.hint && !T.hintSeen) (T.hintSeen = true), P_.events.push({ kind: `${s.hint.includes("설치") ? "설치" : "해체"} 안내`, at: now, trial: `${kind}${n}` });
         if (s.prog !== null && !T.progSeen) (T.progSeen = true), P_.events.push({ kind: `${kind === "plant" ? "설치" : "해체"} 중 진행 막대`, at: now, trial: `${kind}${n}` });
         if (kind === "plant" && r.planted != null && T.prev?.bomb?.planting?.id === s.me && !T.ok) (T.ok = true), P_.plants++;
+        // 같은 팀과 설치 판의 셈: 내 설치를 시작한 번과 마친 번 (라운드가 갈리거나 내가 쓰러져 끝난 시도는 빼고), 설치하는 동안 같은 팀 봇이 1.5m 안에 든 장
+        if (kind === "team") {
+          const mineNow = b.planting?.id === s.me;
+          T.starts ??= 0;
+          T.done ??= 0;
+          T.frames ??= 0;
+          T.crowd ??= 0;
+          if (mineNow && !T.on) (T.on = true), T.starts++;
+          if (!mineNow && T.on) {
+            T.on = false;
+            if (r.planted != null) T.done++;
+            else if (r.result || r.phase !== "fight" || s.hp <= 0) (T.starts--, (T.excused = (T.excused ?? 0) + 1));
+          }
+          if (mineNow && s.cam) {
+            T.frames++;
+            const [, mx, my] = s.cam.split(":").map(Number);
+            if ((s.others ?? []).some((a) => (a[1] ? "tiger" : "wolf") === s.team && a[0] !== s.me && !(a[8] & 1) && Math.hypot(a[2] - mx, a[3] - my) < 1.5)) T.crowd++;
+          }
+        }
         if (kind === "defuse" && r.result?.reason === "defused" && T.prev?.bomb?.defusing?.id === s.me && !T.ok) (T.ok = true), P_.defuses++;
         if (kind === "defuse" && r.planted != null && !T.plantedAt) (T.plantedAt = now), P_.events.push({ kind: "폭탄 표시", at: now + 500, trial: `${kind}${n}` });
         // 해체 안내와 진행 막대 (적호 판의 셈과 같다)
@@ -1449,9 +1488,16 @@ async function directPart() {
         }
         await key("KeyC", false);
         // E: 안내가 뜬 뒤에만 누르고 있는다. 끊겼는데 쥐고 있으면 떼었다 다시
-        const mine = kind === "plant" ? b.planting?.id === s.me : b.defusing?.id === s.me;
+        const mine = plantLike ? b.planting?.id === s.me : b.defusing?.id === s.me;
+        const speed = T.lastCam && now > T.lastCam.t ? Math.hypot(x - T.lastCam.x, y - T.lastCam.y) / ((now - T.lastCam.t) / 1000) : 0;
+        T.lastCam = { x, y, t: now };
         if (s.hint || mine) {
           await key("KeyW", false);
+          // 걷기를 뗀 뒤 미끄러지는 동안은 누르지 않는다 (2026-11-18, 실제 판의 설치와 같은 까닭)
+          if (!keys.has("KeyE") && speed > 0.2 && !SLIDE_E) {
+            await wait(40);
+            continue;
+          }
           if (kind === "defuse" && b.at) {
             const dyaw = wrap(bearing([x, y], b.at) - yaw);
             const dp = Math.atan2((b.at[2] ?? 0) + 0.1 - z, Math.max(0.3, dist([x, y], b.at))) - pitch;
@@ -1468,7 +1514,7 @@ async function directPart() {
         }
         if (keys.has("KeyE")) await key("KeyE", false);
         // 갈 곳: 설치 판은 장터의 설치 자리 (표시가 가리키는 지점), 해체 판은 폭탄
-        const goal = kind === "plant" ? marketPlants[n % marketPlants.length].at : b.at ? b.at.slice(0, 2) : null;
+        const goal = plantLike ? marketPlants[n % marketPlants.length].at : b.at ? b.at.slice(0, 2) : null;
         if (!goal) {
           await wait(80);
           continue;
@@ -1504,9 +1550,10 @@ async function directPart() {
       }
       rmSync(frameDir, { recursive: true, force: true });
       delete T.prev;
+      if (kind === "team") log(`같은 팀과 설치 ${n + 1}: 시작 ${T.starts ?? 0}, 마침 ${T.done ?? 0}, 뺀 시도 ${T.excused ?? 0}, 설치하는 장 ${T.frames ?? 0}, 같은 팀 1.5m 안 ${T.crowd ?? 0}`);
       log(`직접 ${kind === "plant" ? "설치" : "해체"} ${n + 1} (내 팀 ${T.team}): ${T.ok ? "됨" : "못 함"}, 지점 표시 ${T.markSeen ? "봄" : "못 봄"}, E 안내 ${T.hintSeen ? "봄" : "못 봄"}, 진행 막대 ${T.progSeen ? "봄" : "못 봄"}${T.notes.length ? `, ${T.notes.join(", ")}` : ""}`);
       await ctx.close().catch(() => {});
-      if (T.ok) break;
+      if (T.ok && kind !== "team") break;
     }
   }
   return P_;
@@ -1536,6 +1583,13 @@ check("hp_peek", peeks.length ? (100 * peeks.filter((e) => e.shot !== null && e.
 check("hp_given", Math.min(...parts.map((p) => p.given)), parts.map((p) => `${name(p)} ${p.given}`).join(", "));
 check("hp_taken", Math.min(...parts.map((p) => p.taken)), parts.map((p) => `${name(p)} ${p.taken}`).join(", "));
 // 내가 설치, 해체한 번의 금은 직접 설치와 해체 판으로 잰다 (5-7 둘째 지시, 감독이 정함). 실제 판의 수는 참고로
+// 같은 팀과 설치 판 (2026-11-18): 설치를 마친 몫과 같은 팀 봇이 1.5m 안에 든 장의 몫
+if (directP) {
+  const tt = directP.trials.filter((t) => t.kind === "team");
+  const pS = tt.reduce((a, t) => a + (t.starts ?? 0), 0), pD = tt.reduce((a, t) => a + (t.done ?? 0), 0), pF = tt.reduce((a, t) => a + (t.frames ?? 0), 0), pC = tt.reduce((a, t) => a + (t.crowd ?? 0), 0), pE = tt.reduce((a, t) => a + (t.excused ?? 0), 0);
+  check("hp_plant_done", pS ? (100 * pD) / pS : NaN, `${pD} / ${pS} 번, 판 ${tt.length} (라운드가 갈리거나 쓰러져 끝난 시도 ${pE} 은 빼고)`);
+  check("hp_plant_crowd", pF ? (100 * pC) / pF : NaN, `${pC} / ${pF} 장`);
+}
 if (directP || record.parts.wolf) check("hp_plant", directP ? directP.plants : record.parts.wolf.plants, directP ? `직접 설치 판 ${directP.trials.filter((t) => t.kind === "plant").length}번 가운데. 참고: 실제 청랑 판 ${record.parts.wolf?.plants ?? "-"} (${record.parts.wolf?.rounds ?? "-"}라운드)` : `${record.parts.wolf.rounds}라운드`);
 const tigers = parts.filter((p) => p.part === "tiger");
 if (directP || tigers.length) check("hp_defuse", directP ? directP.defuses : tigers.reduce((a, p) => a + p.defuses, 0), (directP ? `직접 해체 판 ${directP.trials.filter((t) => t.kind === "defuse").length}번 가운데. 참고: 실제 적호 판 ${tigers.reduce((a, p) => a + p.defuses, 0)} (` : "") + tigers.map((p) => `${p.rounds}라운드`).join(", ") + (tigers.length > 1 ? ", 적호 판 두 번" : "") + (directP ? ")" : ""));
