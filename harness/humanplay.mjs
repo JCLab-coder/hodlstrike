@@ -703,6 +703,7 @@ async function playPart(part, partKey = part) {
     const me = s.me;
     const myBomb = r?.bomb;
     const busy = myBomb?.planting?.id === me || myBomb?.defusing?.id === me;
+    const { target } = targetOf(s.team, s.players, others, eye);
     // 혼자 연습과 자유 방에서 머리만 내놓을 상자 자리를 골랐으면 그 자리에 닿을 때까지는 쏘지 않고 간다 (엄폐물로 먼저 뛰어든다, 5-7 둘째 지시)
     const toCover = !bomb && P_.near && !P_.near.none && dist([x, y], P_.near.spot) > 0.3;
     // 적호 판에서 설치되면 앞장서서 폭탄으로 곧장 간다: 6m 안의 상대가 아니면 서서 쏘지 않는다 (같은 팀 봇이 먼저 해체하던 일, 5-7 둘째 지시)
