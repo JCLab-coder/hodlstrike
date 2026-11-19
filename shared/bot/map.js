@@ -1226,6 +1226,59 @@ export function lineBlocked(m, a, b) {
   });
 }
 
+/** 위에서 보면 같은 줄인 여러 3D 줄 (froms[from ~ to) 의 x, y 가 모두 같고 tos 의 x, y 가 모두 같다): froms[k] → tos[j] 를 k, j 차례로 보아
+ *  lineBlocked 가 막히지 않았다고 할 첫 줄의 k (없으면 -1). skip 번째 from 은 건너뛴다. 통 걷기를 한 번만 하고 (위에서 본 줄이 같으니
+ *  lineBlocked 가 줄마다 보는 상자가 같다) 상자마다 lineBlocked 와 같은 셈을 한다 (벽 너머 정보 막기, 기획서 5-8) */
+const RAY_MAX = 32;
+const rayA = new Array(RAY_MAX);
+const rayDir = Array.from({ length: RAY_MAX }, () => [0, 0, 0]);
+const rayLen = new Float64Array(RAY_MAX);
+const rayLo = new Float64Array(RAY_MAX);
+const rayHi = new Float64Array(RAY_MAX);
+const rayK = new Int32Array(RAY_MAX);
+const rayOpen = new Uint8Array(RAY_MAX);
+export function firstClearFrom(m, froms, from, to, tos, skip = -1) {
+  let n = 0;
+  for (let k = from; k < to; k++) {
+    if (k === skip) continue;
+    const a = froms[k];
+    for (const b of tos) {
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const dz = b[2] - a[2];
+      const len = dm.hypot(dx, dy, dz);
+      const d = rayDir[n];
+      d[0] = dx / len;
+      d[1] = dy / len;
+      d[2] = dz / len;
+      rayA[n] = a;
+      rayLen[n] = len;
+      rayLo[n] = Math.min(a[2], b[2]);
+      rayHi[n] = Math.max(a[2], b[2]);
+      rayK[n] = k;
+      rayOpen[n] = 1;
+      n += 1;
+    }
+  }
+  if (!n) return -1;
+  let open = n;
+  const gen = ++m.shotGen;
+  // 통을 차례로 걸으며 새 상자마다 아직 열린 줄에 대어 본다. 줄이 모두 막히면 멈춘다 (lineBlocked 가 처음 막힌 곳에서 멈추듯)
+  walkBins(m, froms[from], tos[0], m.shotBins, (c) => {
+    if (m.shotStamp[c] === gen) return true;
+    m.shotStamp[c] = gen;
+    const q = m.shotFast[c];
+    for (let r = 0; r < n; r++) {
+      if (!rayOpen[r] || q.zMax < rayLo[r] || q.zMin > rayHi[r]) continue;
+      const t = slab(q, rayA[r], rayDir[r], rayLen[r]);
+      if (t !== null && t < rayLen[r] - 1e-6) (rayOpen[r] = 0), (open -= 1);
+    }
+    return open > 0;
+  });
+  for (let r = 0; r < n; r++) if (rayOpen[r]) return rayK[r];
+  return -1;
+}
+
 // 탄 막는 상자 n 의 발자국을 (위에서 본) 선분 a-b 가 가로지르는가. 끝이 발자국 안이면 거짓 (rayBox 는 상자 안에서 시작한 줄을 막지 않는다).
 // 발자국을 0.1mm 줄여 모서리를 스치는 줄은 가로지르지 않은 것으로 본다
 const WALL_E = 1e-4;
@@ -1260,6 +1313,9 @@ export function wallBetween(m, a, b, zLo, zHi) {
 
 /** wallBetween 이 돌려준 상자 n 이 다른 선분 a-b 도 가로지르는가 (높이는 이미 덮는다고 본 것) */
 export const wallCrosses = (m, n, a, b) => crossesFoot(m.shotFast[n], a, b);
+
+/** 상자 n 이 높이 zLo ~ zHi 를 모두 덮는가 (wallBetween 의 높이 셈과 같다) */
+export const wallCovers = (m, n, zLo, zHi) => !(m.shotFast[n].zMin > zLo || m.shotFast[n].zMax < zHi);
 
 /** 걷는 칸(끝 칸 말고) 가운데 아무 자리. rng: 0 ~ 1 을 내는 함수 (씨앗을 정한 것) */
 export function randomSpot(m, rng) {

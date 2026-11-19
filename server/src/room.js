@@ -330,9 +330,15 @@ function bodiesOf(room, me) {
 
 // 벽 너머 정보 막기 (기획서 5-8, shared/net/sight.js): 받는 사람의 넓힌 눈. 폭탄전에서 쓰러졌으면 구경 대상의 눈 (화면이 보낸 watch 가
 // 같은 팀이고 쓰러지지 않았으면 그 사람, 아니면 화면과 같은 차례로 가장 작은 번호), 아무도 없으면 쓰러진 자리 위 내려다보는 눈 하나
+// 넓힌 눈의 바탕: { key, make }. key 는 make 가 쓰는 것(반지름, 발 자리, 눈 높이 또는 내려다보는 자리) 모두를 적은 글자라, key 가 같으면
+// make 가 같은 넓힌 눈을 만든다 (아래 othersFor 가 지난 snap 의 판정을 다시 쓰는 기억)
 function sightEyes(room, map, seat) {
   const g = seat.game;
   const R = sightRadius(seat.ping);
+  const wide = (p) => {
+    const e = eyePosition(p);
+    return { key: `w${R}:${p.x}:${p.y}:${p.z}:${e[2]}`, make: () => wideEyes(map, p, e, R) };
+  };
   if (room.match && g.health.dead) {
     let target = null;
     let first = null;
@@ -342,20 +348,30 @@ function sightEyes(room, map, seat) {
       if (!first || s.id < first.id) first = s;
     }
     const t = target ?? first;
-    if (t) return wideEyes(map, t.game.player, eyePosition(t.game.player), R);
-    const o = overheadPose(g.player, room.boxes);
-    return singleEye([o.x, o.y, o.z]);
+    if (t) return wide(t.game.player);
+    const p = g.player;
+    return {
+      key: `o:${p.x}:${p.y}:${p.z}`,
+      make: () => {
+        const o = overheadPose(p, room.boxes);
+        return singleEye([o.x, o.y, o.z]);
+      },
+    };
   }
-  return wideEyes(map, g.player, eyePosition(g.player), R);
+  return wide(g.player);
 }
 
 // seat 에게 보낼 다른 사람 (everyone: [id, 보낼 모양, 자리]). 같은 팀은 모두, 상대는 넓힌 눈에서 보이는 사람만.
-// 봇 자리는 거르지 않는다 (받은 snap 을 읽지 않는다). 하네스가 room.sightAll 을 켜면 봇 자리도 사람처럼 거른다
+// 봇 자리는 거르지 않는다 (받은 snap 을 읽지 않는다). 하네스가 room.sightAll 을 켜면 봇 자리도 사람처럼 거른다.
+// 같은 판정의 기억 (판정은 같다, 서울 판에서 막기 셈이 무거워 2026-11-19 더함): 넓힌 눈의 key 와 상대의 발 자리, 몸 높이가 지난 snap 과
+// 모두 같으면 지난 판정을 쓴다 (준비 시간에는 모두 멈춰 있다). 같은 snap 에 같은 key 의 눈(같은 사람을 구경하는 쓰러진 사람들)은 판정을 나눈다
 function othersFor(room, seat, everyone) {
   if (seat.bot && !room.sightAll) return everyone.filter(([id]) => id !== seat.id).map(([, o]) => o);
   const map = botMapOf(room.plan);
-  const eyes = sightEyes(room, map, seat);
-  const hint = (seat.sightHint ??= new Map());
+  const src = sightEyes(room, map, seat);
+  const shared = room.sightShared?.get(src.key);
+  let view = shared?.view ?? null;
+  const memo = (seat.sightMemo ??= new Map()); // 상대 id → { 지난 판정의 key 와 자리, 판정, 보인 눈 hint, 막은 담 walls }
   const out = [];
   for (const [id, o, s] of everyone) {
     if (s === seat) continue;
@@ -363,8 +379,27 @@ function othersFor(room, seat, everyone) {
       out.push(o);
       continue;
     }
-    const k = seenEye(map, eyes, s.game.player, bodyHeight(s.game.player), hint.get(id) ?? 0);
-    if (k >= 0) hint.set(id, k), out.push(o);
+    const q = s.game.player;
+    const h = bodyHeight(q);
+    let e = memo.get(id);
+    if (!e) memo.set(id, (e = { key: null, x: 0, y: 0, z: 0, h: 0, seen: false, hint: 0, walls: [] }));
+    let seen = shared?.seen.get(id);
+    if (seen === undefined) {
+      if (e.key === src.key && e.x === q.x && e.y === q.y && e.z === q.z && e.h === h) seen = e.seen;
+      else {
+        view ??= src.make();
+        const k = seenEye(map, view, q, h, e.hint, e.walls);
+        if (k >= 0) e.hint = k;
+        seen = k >= 0;
+      }
+    }
+    (e.key = src.key), (e.x = q.x), (e.y = q.y), (e.z = q.z), (e.h = h), (e.seen = seen);
+    if (seen) out.push(o);
+  }
+  if (!shared && room.sightShared) {
+    const m = new Map();
+    for (const [id] of memo) m.set(id, memo.get(id).seen);
+    room.sightShared.set(src.key, { view, seen: m });
   }
   return out;
 }
@@ -520,6 +555,7 @@ export function stepRoom(room) {
     // 날아가거나 바닥에 놓인 수류탄 (5-5, 규약 판 15): [던진 사람, 수류탄 번호, 종류, x, y, z, 놓임 0|1]. 다른 사람의 화면이 그린다
     const nades = [];
     for (const s of room.seats.values()) for (const gr of s.game.grenades) nades.push([s.id, gr.id, gr.type, cm(gr.x), cm(gr.y), cm(gr.z), gr.resting ? 1 : 0]);
+    room.sightShared = new Map(); // 이 snap 에서 같은 넓힌 눈의 판정 나눔 (othersFor)
     for (const seat of room.seats.values()) {
       if (!seat.conn) continue;
       // 벽 너머 정보 막기 (기획서 5-8): 자리만 거른다. 소리와 소식(steps, shots, bursts, nades, hits, spawns)은 그대로
