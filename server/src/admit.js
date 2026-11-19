@@ -19,12 +19,13 @@ import { TEAMS, TEAM_MAX } from "../../shared/net/protocol.js";
 
 export const ADMIT = { base: 0.08, perBot: 0.009, perPerson: 0.013, limit: 0.45, tickWorkMs: 1000 / 60, minBots: 3, windowS: 5 };
 
-// 셈한 짐: 지금 앉은 자리 (기다리는 사람도 곧 앉는다)
+// 셈한 짐: 지금 앉은 자리 (기다리는 사람도 곧 앉는다). 사람은 붙어 있는 자리만 센다: 끊긴 사람의 자리는 다시 붙기를 기다리며
+// 남겨 둘 뿐 셈이 거의 없다 (2026-11-19 운영 첫 배포: 처음에는 모두 세어, 배포 확인이 1초마다 연 방 100여 개의 남은 자리 때문에 새 방이 busy 로 막혔다)
 export function seatLoad(lobby) {
   let bots = 0;
   let people = 0;
   for (const room of lobby.rooms.values()) {
-    for (const s of room.seats.values()) s.bot ? bots++ : people++;
+    for (const s of room.seats.values()) s.bot ? bots++ : s.conn ? people++ : 0;
     people += room.waiting?.length ?? 0;
   }
   return ADMIT.base + bots * ADMIT.perBot + people * ADMIT.perPerson;

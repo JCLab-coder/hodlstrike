@@ -43,6 +43,8 @@ function welcomeAt(url, ms = 8000) {
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.t === "welcome") clearTimeout(t), ws.close(), res(m);
+      // 거절이면 그 까닭을 남긴다 (2026-11-19: 문턱의 busy 를 8초 기다림으로만 보아 까닭을 몰랐다)
+      if (m.t === "error") clearTimeout(t), ws.close(), (welcomeAt.refused = m.code), res(null);
     };
     ws.onerror = () => {};
   });
@@ -199,7 +201,7 @@ if (TEST) {
 const page = await fetch(pageUrl()).then((x) => x.status).catch(() => 0);
 if (page !== 200) fail(`페이지가 200 이 아니다 (${page})`);
 const w = await welcome();
-if (!w) fail("welcome 을 받지 못했다");
+if (!w) fail(`welcome 을 받지 못했다${welcomeAt.refused ? ` (거절: ${welcomeAt.refused})` : ""}`);
 const echoPage = await fetch(pageUrl(8090)).then((x) => x.status).catch(() => 0);
 if (echoPage !== 200) fail(`지연 시험 echo 페이지(8090)가 200 이 아니다 (${echoPage})`);
 step(`끝: 페이지 200, welcome 받음, echo 페이지 200 (규약 ${w.protocol}, 방 ${w.room}). 판 ${rel}`);

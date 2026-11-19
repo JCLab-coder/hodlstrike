@@ -99,6 +99,17 @@ row(
   c1.err?.code === "busy" && t1.err?.code === "busy" && f1.bots === 9,
 );
 
+// ------------------------------------------------------------ 5') 끊긴 사람의 남은 자리는 짐이 아니다 (2026-11-19 운영 첫 배포에서 찾음:
+// 배포 확인이 1초마다 연 방 100여 개의 남은 자리 때문에 새 방이 busy 로 막혔다)
+const left = lobbyOf(!BAD);
+for (let i = 0; i < 5; i++) A.noteLoad(left, 0.1, 3);
+for (let k = 0; k < 120; k++) {
+  const o = open(left, { mode: "bomb" });
+  if (o.conn.seat) R.disconnect(left, o.conn);
+}
+const l1 = open(left, { mode: "bomb", bots: { fill: 5 } });
+row("5') 끊긴 사람만 남은 방 120 뒤의 새 봇 방", l1.room ? `열림 (봇 ${l1.bots}, 셈한 짐 ${A.seatLoad(left).toFixed(3)})` : l1.err?.code, "열림 (봇 9)", l1.bots === 9);
+
 // ------------------------------------------------------------ 6) 문턱을 끈 로비는 예전 그대로
 const off = lobbyOf(false);
 for (let i = 0; i < 5; i++) A.noteLoad(off, 0.9, 40);
