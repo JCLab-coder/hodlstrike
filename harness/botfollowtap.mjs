@@ -2,7 +2,7 @@
 // harness/botfollow.mjs 가 서버를 띄울 때만 끼운다: node --import ./harness/botfollowtap.mjs server/src/main.js --stats <파일>
 // (배포에는 harness/ 가 올라가지 않아 켤 수 없다. 서버는 --stats 일 때만 이 자리를 읽는다.)
 // 봇마다 세 틱에 한 줄: [벽시계 ms, 방 시각, 자리 번호, 팀, x, y, 시선 yaw, 할 일, 가는 곳 (없으면 null), 볼 곳이 있는가, 의도의 켠 칸,
-//  누른 키, 몸의 길이 남았는가, 비켜 기다림, 간격 기다림, 싸움, 던지기 단계, 막힘]. 파일은 HODL_BOTTAP_FILE
+//  누른 키, 몸의 길이 남았는가, 비켜 기다림, 간격 기다림, 싸움, 던지기 단계, 막힘, 던지기의 칸 찾기와 옮기기, E 누름, 상대가 보임]. 파일은 HODL_BOTTAP_FILE
 
 import { appendFileSync, writeFileSync } from "node:fs";
 
@@ -41,7 +41,7 @@ globalThis[Symbol.for("hodlstrike.harness.afterRoomTick")] = (events, lobby) => 
       const it = brain.intent ?? {};
       const c = s.last ?? {};
       const p = s.game.player;
-      buf.push(JSON.stringify([now, room.tick, s.id, s.team, r2(p.x), r2(p.y), r2(p.yaw), brain.task ?? null, it.goal ? it.goal.slice(0, 2).map(r2) : null, it.look != null, Object.keys(it).filter((k) => it[k] === true), [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), !!body.route, body.waited ?? 0, body.gapWait ?? 0, !!body.eng, body.nade?.stage ?? null, body.stuckOnGoal ?? 0]));
+      buf.push(JSON.stringify([now, room.tick, s.id, s.team, r2(p.x), r2(p.y), r2(p.yaw), brain.task ?? null, it.goal ? it.goal.slice(0, 2).map(r2) : null, it.look != null, Object.keys(it).filter((k) => it[k] === true), [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), !!body.route, body.waited ?? 0, body.gapWait ?? 0, !!body.eng, body.nade?.stage ?? null, body.stuckOnGoal ?? 0, body.nade ? { spot: !!body.nade.spot, move: !!body.nade.moveTo, moved: !!body.nade.moved } : null, !!c.use, !!s.bot.pc?.seen?.some((x) => x.team !== s.team)]));
     }
   }
   if (buf.length > 200) appendFileSync(FILE, `${buf.join("\n")}\n`), (buf = []);

@@ -131,10 +131,20 @@ for (const [id, L] of byBot) {
     }
     const w = L.slice(i - WIN, i);
     if (w.at(-1)[1] - w[0][1] > WIN * 3 + 6) continue; // 쓰러졌다 다시 태어남 등으로 끊긴 창
-    if (!w.every((x) => x[12] && !x[15])) continue; // 길이 있고 싸우지 않음
+    // 싸움 동안만 (할 일 wait 는 준비와 라운드 끝. 봇 검증 botteamwork 도 싸움 동안만 센다. 2026-11-20 처음 판은 라운드 끝의 기다림까지 세었다)
+    if (w.some((x) => x[7] === "wait")) continue;
+    if (!w.every((x) => x[12] && !x[15] && !x[19] && !x[20])) continue; // 길이 있고 싸우지 않고 E 를 누르지 않고 상대가 안 보임 (봇 검증과 같다)
     if (!w.every((x) => Math.hypot(x[4] - w[0][4], x[5] - w[0][5]) < 0.3)) continue;
     const mid = w[WIN >> 1];
-    const k = (x) => (x[16] ? "던지기" : x[13] ? "비켜 기다림" : x[14] ? "간격 기다림" : !x[8] && x[9] && x[10].includes("noAlert") ? "섬광 등지기" : !x[8] ? "판단의 기다림" : x[11] !== "0000" ? "막힘 (키를 누름)" : "그 밖");
+    // 갈래 (2026-11-20 저자 지시): 섬광 기다리기, 던질 칸 찾기와 옮기기, 겨누기 (던지기 준비), 길 막힘, 같은 팀 기다림, 다른 것
+    const k = (x) =>
+      x[16] && x[18] && (x[18].spot || x[18].move) ? "던질 칸 찾기와 옮기기"
+      : x[16] ? "겨누기 (던지기 준비)"
+      : x[10].includes("noAlert") ? "섬광 기다리기"
+      : x[13] || x[14] ? "같은 팀 기다림 (비켜, 간격)"
+      : x[17] || (x[8] && x[11] !== "0000") ? "길 막힘 (키를 누름)"
+      : !x[8] ? "다른 것: 판단의 기다림 (가는 곳 없음)"
+      : "다른 것";
     const kinds = {};
     for (const x of w) kinds[k(x)] = (kinds[k(x)] ?? 0) + 1;
     const kind = Object.entries(kinds).sort((a, b) => b[1] - a[1])[0][0];

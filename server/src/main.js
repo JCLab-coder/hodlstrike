@@ -255,11 +255,20 @@ const slowOut = () => {
 const admitWork = [];
 let admitCpu = process.cpuUsage();
 let admitAt = performance.now();
+// 켜진 뒤 처음 ADMIT_WARM 초는 버린다 (2026-11-20 운영 배포: 맵과 충돌 상자를 세우는 첫 초의 CPU 가 잰 짐에 들어, 배포 확인의 방 열기가 busy 로 거절됐다)
+const ADMIT_WARM = 3;
+let admitWarm = ADMIT_WARM;
 const admitTimer = ADMIT
   ? setInterval(() => {
       const c = process.cpuUsage(admitCpu);
       const now = performance.now();
       admitCpu = process.cpuUsage();
+      if (admitWarm > 0) {
+        admitWarm -= 1;
+        admitWork.length = 0;
+        admitAt = now;
+        return;
+      }
       const wt = admitWork.splice(0).sort((a, b) => a - b);
       noteLoad(lobby, (c.user + c.system) / 1000 / Math.max(1, now - admitAt), wt.length ? wt[Math.min(wt.length - 1, Math.floor(wt.length * 0.99))] : 0);
       admitAt = now;

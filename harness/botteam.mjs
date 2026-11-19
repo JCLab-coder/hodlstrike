@@ -154,7 +154,7 @@ const results = BOTS
           const rounds = Math.min(per, ROUNDS - per * w);
           if (rounds <= 0) return null;
           return new Promise((res, rej) => {
-            const wk = new Worker(new URL("./botteamwork.mjs", import.meta.url), { workerData: { root: SRC, rounds, seed: 9500 + w } });
+            const wk = new Worker(new URL("./botteamwork.mjs", import.meta.url), { workerData: { root: SRC, rounds, seed: Number(arg("--seed", 9500)) + w } });
             wk.on("message", res);
             wk.on("error", rej);
             wk.on("exit", (c) => c && rej(new Error(`워커 ${w} 종료 코드 ${c}`)));
