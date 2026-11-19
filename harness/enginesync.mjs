@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 
 import { CLIENT, exitWith, launchLive, liveGpu, makeOutDir, onShutdown, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { build } from "./playlive.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const SEOUL = process.argv.includes("--seoul");
 const GOLD = { checked: 1000, mismatch: 0 };
@@ -25,6 +26,7 @@ const SENS = 0.0022;
 const out = makeOutDir("enginesync");
 const rows = [];
 const remote = SEOUL ? await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href) : null;
+if (remote) await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const mask = (t) => (remote ? remote.mask(String(t)) : String(t));
 const row = (name, value, gold, ok) => rows.push({ name, value: mask(value), gold: String(gold), ok });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));

@@ -26,7 +26,7 @@ import { BOMB, ruleTicks } from "../../shared/rules.js";
 import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, decodeOther, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
-import { createHistory, othersAt, rewindOf } from "../../shared/net/lagcomp.js";
+import { REWIND_LIMIT_TICKS, createHistory, othersAt, rewindOf } from "../../shared/net/lagcomp.js";
 import { seenEye, sightRadius, singleEye, wideEyes } from "../../shared/net/sight.js";
 import { overheadPose } from "../../shared/net/overhead.js";
 import { botMapOf } from "./botmap.js";
@@ -328,6 +328,24 @@ function bodiesOf(room, me) {
   return out;
 }
 
+// 사람의 몸은 그 사람 화면이 그린 대로 막는다 (기획서 5-9 의 (나), 2026-11-19): 그 입력의 vt (화면이 그 입력을 만들 때 그린 장의 방 시각)
+// 에 렉 보정 기록(화면이 받은 것과 같은 mm 값)을 같은 함수(othersAt)로 이은 자리. 화면도 같은 장의 자리로 내 몸을 막으므로(online.js,
+// syncbot.mjs) 몸이 닿아도 두 판이 갈라지지 않는다. 붙어 있고(끊겨 서 있는 사람은 막지 않는다, bodiesOf 와 같다) 그 장에서 쓰러지지 않은 사람.
+// 그 장에 없던 사람(벽 너머로 거른 상대 말고, 기록에 없는 사람)은 막지 않는다. vt 가 없거나 한도를 넘으면 null (지금 자리로 막는다)
+function drawnBodiesOf(room, me, vt) {
+  if (typeof vt !== "number" || !Number.isFinite(vt) || room.tick + 1 - vt > REWIND_LIMIT_TICKS) return null;
+  const then = othersAt(room.history, vt);
+  if (!then) return null;
+  const out = [];
+  for (const [id, o] of then) {
+    if (id === me.id || o.dead) continue;
+    const s = room.seats.get(id);
+    if (!s || !s.conn) continue;
+    out.push({ x: o.x, y: o.y, z: o.z, h: o.h });
+  }
+  return out;
+}
+
 // 벽 너머 정보 막기 (기획서 5-8, shared/net/sight.js): 받는 사람의 넓힌 눈. 폭탄전에서 쓰러졌으면 구경 대상의 눈 (화면이 보낸 watch 가
 // 같은 팀이고 쓰러지지 않았으면 그 사람, 아니면 화면과 같은 차례로 가장 작은 번호), 아무도 없으면 쓰러진 자리 위 내려다보는 눈 하나
 // 넓힌 눈의 바탕: { key, make }. key 는 make 가 쓰는 것(반지름, 발 자리, 눈 높이 또는 내려다보는 자리) 모두를 적은 글자라, key 가 같으면
@@ -507,7 +525,9 @@ export function stepRoom(room) {
     if (next) (seat.vt = next.vt), (seat.vtTick = room.tick);
     const vt = seat.vt == null ? null : seat.vt + (room.tick - seat.vtTick);
     // 몸끼리 막기 (기획서 3-7): 자리를 차례로 돌리며 그 순간 다른 사람의 자리(먼저 돈 사람은 돈 뒤)로 막는다. 쓴 몸을 snap 에 싣는다
-    const bodies = nearBodies(seat.game.player, bodiesOf(room, seat));
+    // 사람 자리는 그 입력의 vt 로 그린 자리 (기획서 5-9 의 (나)), 봇과 vt 가 없는 자리는 지금 자리 (봇은 먼저 움직이는 화면이 없다)
+    const drawn = !seat.bot && next ? drawnBodiesOf(room, seat, next.vt) : null;
+    const bodies = nearBodies(seat.game.player, drawn ?? bodiesOf(room, seat));
     seat.game.bodies = bodies;
     if (bodies.length) seat.near.push([seat.applied.length, bodies]);
     const events = stepGame(seat.game, input);

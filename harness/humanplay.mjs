@@ -24,6 +24,7 @@ import { aimAt, BOXES, PLAN, steer, targetOf } from "./bombplay.mjs";
 import { atSpawn, isOpen } from "./bomblib.mjs";
 import { clearLine } from "../shared/sim/grenade.js";
 import { BOMB } from "../shared/rules.js";
+import { useUnlisted } from "./unlisted.mjs";
 const BOMB_TICKS = BOMB.bombSeconds * 60;
 
 const args = process.argv.slice(2);
@@ -46,6 +47,7 @@ const PEEK_TRIALS = Number(opt("--peek-trials", 12));
 const ROUNDS = Number(opt("--rounds", 7));
 const FREE_S = Number(opt("--seconds", 180));
 const remote = SEOUL ? await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href) : null;
+if (remote) await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const P = await import(pathToFileURL(join(SRC, "shared", "net", "protocol.js")).href);
 const SENS = 0.0022;
 const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`, ...a);

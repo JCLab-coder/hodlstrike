@@ -9,15 +9,19 @@ import { buildColliders } from "../../shared/sim/collision.js";
 import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, SNAP_TICKS, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, hostOf, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
+import { admitRoom, fillFor } from "./admit.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
 const EMPTY_TICKS = ticks(ROOM_EMPTY_SECONDS);
 const CHAT_WINDOW = ticks(1); // 채팅 빠르기를 세는 창 (서버 게임 시계)
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i, l, o, 0, 1)를 뺀 31자. 6자면 8억 가지
 
-export function createLobby({ plan, map, seed = 1 }) {
+// harnessKey: 하네스 열쇠 (2026-11-19 감독 지시, 기획서 5-9). 서울 서버에서 하네스가 연 방이 실제 사람의 열린 방 목록에 보이지 않게,
+// hello 의 unlisted 가 이 열쇠와 같으면 그 방을 목록에서 뺀다. 열쇠는 서버 기계의 저장소 밖 파일에만 있다 (main.js 가 읽는다. 없으면 이 길은 닫힌다)
+// admit: 방을 받을 문턱 (server/src/admit.js, 기획서 5-9). 배포 서버(main.js --admit)만 켠다. 하네스의 이 맥 서버는 끈 채 그대로다
+export function createLobby({ plan, map, seed = 1, harnessKey = null, admit = false }) {
   // 충돌 상자는 평면도에서 한 번만 만들어 모든 방과 자리가 나눠 쓴다 (2026-11-07 자리마다 만들면 틱이 102.8ms 로 밀렸다)
-  return { plan, map, seed, boxes: buildColliders(plan), tick: 0, nextId: 1, rooms: new Map(), byToken: new Map() };
+  return { plan, map, seed, boxes: buildColliders(plan), tick: 0, nextId: 1, rooms: new Map(), byToken: new Map(), harnessKey: typeof harnessKey === "string" && harnessKey.length >= 32 ? harnessKey : null, admit, admitLog: [] };
 }
 
 // 새 연결. send(메시지 객체) 로 그 연결에 보내고, kick() 은 그 연결을 서버 쪽에서 닫는다 (같은 자리로 새 연결이 들어왔을 때)
@@ -104,7 +108,7 @@ export function receive(lobby, conn, text) {
     if (!room.fill || room.botSpec) return refuse(conn, "nobots", "사람끼리만 고른 방이다");
     if (hostOf(room) !== seat.id) return refuse(conn, "nothost", "방장만 바꿀 수 있다");
     if (!TEAMS.includes(msg.team) || !Number.isInteger(msg.fill)) return "ignored";
-    room.fillTo[msg.team] = Math.max(1, Math.min(TEAM_MAX, msg.fill));
+    room.fillTo[msg.team] = Math.max(1, Math.min(room.fillCap?.[msg.team] ?? TEAM_MAX, msg.fill)); // 문턱이 줄인 방은 받은 수까지 (admit.js)
     if (room.mode !== "bomb" || room.match?.phase === "prep") fillRoom(lobby, room, (w) => seatHuman(lobby, room, w));
     room.rosterDirty = true;
     return "ok";
@@ -159,6 +163,15 @@ function hello(lobby, conn, msg) {
     if (lobby.rooms.size >= MAX_ROOMS) return refuse(conn, "busy", "서버에 방이 너무 많다");
     // 판: 폭탄전(bomb) 을 고르지 않으면 자유롭게 노는 방 (기획서 4-1)
     const mode = MODES.includes(msg.mode) ? msg.mode : MODES[0];
+    const pick = msg.bots && typeof msg.bots === "object" ? msg.bots : msg.bots === true ? {} : null;
+    const fill = pick && Number.isInteger(pick.fill) ? Math.max(1, Math.min(TEAM_MAX, pick.fill)) : TEAM_MAX;
+    // 문턱 (admit.js): 서버가 감당할 만큼만. 봇을 줄여 열거나, 열지 않고 열린 방 목록과 함께 돌려보낸다 (이미 하는 방의 틱을 지킨다)
+    const admitted = lobby.admit ? admitRoom(lobby, pick ? fill * 2 - 1 : 0) : null;
+    if (admitted && lobby.admitLog.length < 100) lobby.admitLog.push({ at: lobby.tick, want: pick ? fill * 2 - 1 : 0, got: admitted.bots, ...admitted.why });
+    if (admitted && admitted.bots === null) {
+      conn.send({ t: "error", code: "busy", reason: "서버가 붐빈다. 열린 방에 들어가거나 잠시 뒤에 다시", rooms: openRooms(lobby) });
+      return "ignored";
+    }
     room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
     // snap 틱 엇갈리기 (2026-11-19, 5-8): 방은 방 시각이 SNAP_TICKS 의 배수일 때 snap (막기 셈과 보내기) 을 만든다. 다른 방들과 같은
     // 서버 틱에 몰리지 않게, 새 방은 snap 이 적게 드는 서버 틱 쪽으로 첫 걸음을 미룬다 (hold 틱. 방 안의 규칙과 시각은 그대로)
@@ -168,11 +181,10 @@ function hello(lobby, conn, msg) {
     // 3단계의 자유 방 검사들이 그대로다). 혼자 연습(solo)은 다른 사람이 방 이름으로 들어오지 못한다
     // 봇 고르기 (기획서 5-7 셋째 지시, 규약 판 18): bots 가 { fill, level } 이면 팀마다 사람 + 봇을 fill (1 ~ 5) 까지, 그 난이도로.
     // true 는 옛 길 (팀마다 5, 보통). 싣지 않으면 사람끼리만 (봇이 들어오지 않고 방장이 보내도 받지 않는다)
-    const pick = msg.bots && typeof msg.bots === "object" ? msg.bots : msg.bots === true ? {} : null;
     if (pick) {
       room.fill = true;
-      const fill = Number.isInteger(pick.fill) ? Math.max(1, Math.min(TEAM_MAX, pick.fill)) : TEAM_MAX;
       room.fillTo = Object.fromEntries(TEAMS.map((t) => [t, fill]));
+      if (admitted && admitted.bots < fill * 2 - 1) room.fillCap = room.fillTo = fillFor(admitted.bots);
       room.botLevel = BOT_LEVELS.includes(pick.level) ? pick.level : BOT_LEVEL_DEFAULT;
       room.waiting = [];
       if (mode === "bomb") room.onPrep = (r) => fillRoom(lobby, r, (w) => seatHuman(lobby, r, w));
@@ -182,6 +194,7 @@ function hello(lobby, conn, msg) {
     }
     // 연습 과녁 (기획서 5-7): 하네스의 시험 자리 길이 켜졌을 때 hello 에 targets 를 실은 자유 방에서만. 배포 서버의 방은 모두 과녁 0
     if (mode === "free" && testSeats() && msg.targets === true) room.targets = true;
+    if (lobby.harnessKey && msg.unlisted === lobby.harnessKey) room.unlisted = true;
     lobby.rooms.set(room.name, room);
   } else {
     room = typeof msg.room === "string" && ROOM_NAME.test(msg.room) ? lobby.rooms.get(msg.room) : null;
@@ -346,7 +359,7 @@ export function roomWork(lobby) {
 export function openRooms(lobby) {
   const out = [];
   for (const room of lobby.rooms.values()) {
-    if (room.solo) continue;
+    if (room.solo || room.unlisted) continue;
     const seats = [...room.seats.values()];
     const humans = seats.filter((s) => !s.bot);
     const people = humans.filter((s) => s.conn).length;

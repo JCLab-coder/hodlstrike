@@ -33,6 +33,7 @@ import { Worker } from "node:worker_threads";
 
 import { exitWith, makeOutDir, onShutdown, ROOT, table } from "./lib.mjs";
 import { startRelayWorker } from "./relayworker.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const LONG = process.argv.includes("--long");
 const CLEAN_S = LONG ? 600 : 60;
@@ -52,6 +53,10 @@ const flag = (name, dflt) => {
 };
 const PAUSE_MS = flag("--pause-client-ms", 150);
 const PAUSE_BAD = process.argv.includes("--pause-bad");
+// 몸 막기 (기획서 5-9 의 (나)): --old-bodies 는 고치기 전 화면 (받은 가장 새 snap 의 자리로 막고 vt 를 싣지 않는다),
+// --bad-bodies 는 일부러 틀린 판 (vt 는 싣되 그린 장보다 두 틱 앞의 자리로 막는다: 몸 닿음 맞춤이 다시 나와야 한다)
+const OLD_BODIES = process.argv.includes("--old-bodies");
+const BAD_BODIES = process.argv.includes("--bad-bodies");
 const PAUSED = 9; // 멈추는 가짜 플레이어 (B 노릇이 아닌 하나)
 const SKIP_MS = 3000; // 처음 3초는 재지 않는다 (들어오고 버퍼가 차는 동안)
 const OBSERVERS = 2; // 그린 자리를 적는 가짜 플레이어 수 (B). 나머지도 똑같이 이어 그리고 내 몸을 맞추지만 장마다 적지는 않는다
@@ -92,12 +97,13 @@ const port = REMOTE
       server.on("exit", (c) => rej(new Error(`서버가 꺼졌다 (종료 코드 ${c})`)));
     });
 const remote = REMOTE ? await import(new URL("../server/deploy/remote.mjs", import.meta.url).href) : null;
+if (remote) await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs, 워커는 syncbot 이 저마다 끼운다)
 
 // ------------------------------------------------------------ 가짜 플레이어 (워커 하나에 하나)
 
 function launch(i, url, where, phase, pauseMs) {
   const b = { i, welcome: null, error: null, done: null, frames: [], truth: new Map() };
-  b.w = new Worker(new URL("./syncbot.mjs", import.meta.url), { workerData: { url, where, seed: 0x3600 + i + phase * 100, observer: i < OBSERVERS, name: `s${phase}${i}`, skipMs: SKIP_MS, pauseMs, viewGold: GOLD.viewJumpM, smooth: SMOOTH } });
+  b.w = new Worker(new URL("./syncbot.mjs", import.meta.url), { workerData: { url, where, seed: 0x3600 + i + phase * 100, observer: i < OBSERVERS, name: `s${phase}${i}`, skipMs: SKIP_MS, pauseMs, viewGold: GOLD.viewJumpM, smooth: SMOOTH, oldBodies: OLD_BODIES, badBodies: BAD_BODIES } });
   b.w.on("message", (m) => {
     if (m.t === "welcome") b.welcome = m;
     else if (m.t === "error") b.error = m;
@@ -158,27 +164,50 @@ function measure(bots) {
   return { errs, jump };
 }
 
-const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, stalls: b.done?.stalls, error: b.error?.code }));
+// 서버 판에서 산 사람 둘의 몸이 가장 깊게 겹친 깊이 (참고, 기획서 5-9 의 '치르는 값'): 방 시각마다 서버가 가진 자리(truth)로.
+// 두 몸의 중심 수평 거리가 반지름 둘(0.6m)보다 가까우면 그 모자람, 높이가 1.5m 넘게 다르면 세지 않는다
+function overlap(bots) {
+  const rts = new Set();
+  for (const b of bots) for (const rt of b.truth.keys()) rts.add(rt);
+  let worst = 0;
+  let n = 0;
+  for (const rt of rts) {
+    const ps = bots.map((b) => b.truth.get(rt)).filter((t) => t && !t[3]);
+    let deep = 0;
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) if (Math.abs(ps[i][2] - ps[j][2]) < 1.5) deep = Math.max(deep, 0.6 - Math.hypot(ps[i][0] - ps[j][0], ps[i][1] - ps[j][1]));
+    if (deep > 0.05) n += 1;
+    worst = Math.max(worst, deep);
+  }
+  return { worst, n, rts: rts.size };
+}
+const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, stalls: b.done?.stalls, fixAt: b.done?.fixAt, error: b.error?.code }));
 
 const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
-const record = { long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
+const record = { oldBodies: OLD_BODIES, badBodies: BAD_BODIES, long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
 try {
   for (const f of ["shared/net/protocol.js", "shared/net/interp.js", "shared/net/predict.js"]) if (!existsSync(join(ROOT, f))) throw new Error(`${f} 이 없다`);
   if (REMOTE) {
     // 이 기계와 서울 게임 서버(https 앞단, 443)의 실제 왕복: TCP 연결을 20번 맺은 시간의 가운데값
     const { connect } = await import("node:net");
+    // 재기 서버 (harness/testserver.mjs, 2026-11-19 감독: 운영 서버에서 재기 판을 돌리지 않는다): HS_SITE 가 이 맥의 터널
+    // (http://127.0.0.1:18080) 이면 중계는 터널에 TLS 없이 붙고, 실제 왕복은 그 서버의 22 에 TCP 를 맺어 잰다 (주소는 찍지 않는다)
+    // HS_TEST_DIRECT=1 이면 터널 없이 그 서버의 80 에 바로 (testserver.mjs direct on). 터널은 열의 연결을 TCP 하나로 묶는다
+    const DIRECT = process.env.HS_TEST_DIRECT === "1";
+    const TUNNEL = !DIRECT && /^http:\/\/127\.0\.0\.1:\d+$/.test(remote.SITE);
+    const probe = TUNNEL || DIRECT ? [22, remote.target().host] : [443, remote.DOMAIN];
+    record.testServer = TUNNEL ? "터널" : DIRECT ? "바로" : false;
     const rtts = [];
     for (let k = 0; k < 20; k++) {
       const t0 = performance.now();
       await new Promise((res) => {
-        const so = connect(443, remote.DOMAIN, () => (so.destroy(), res()));
+        const so = connect(probe[0], probe[1], () => (so.destroy(), res()));
         so.on("error", () => res());
       });
       rtts.push(performance.now() - t0);
     }
     const rtt = p(rtts, 0.5);
     // 게임 서버는 https 앞단 뒤에 있다 (기획서 3-12): 중계가 서버 쪽을 TLS 로 잇는다
-    const relay = await startRelayWorker({ host: remote.DOMAIN, port: 443, tls: remote.DOMAIN });
+    const relay = await startRelayWorker(DIRECT ? { host: remote.target().host, port: 80 } : TUNNEL ? { host: "127.0.0.1", port: Number(new URL(remote.SITE).port) } : { host: remote.DOMAIN, port: 443, tls: remote.DOMAIN });
     relay.set({ delay: Math.max(0, (100 - rtt) / 2), jitter: 30 });
     log(`서울: 실제 왕복 ${rtt.toFixed(1)}ms, 중계로 방향마다 ${Math.max(0, (100 - rtt) / 2).toFixed(1)}ms 와 흔들림 30ms 를 더해 ${BAD_S}초`);
     const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, 0);
@@ -195,6 +224,14 @@ try {
     row(`서울, 왕복 100ms 흔들림 30ms ${BAD_S}초: 입력이 25ms 넘게 멈춘 가짜 플레이어`, `${stalled}명 (중계가 정한 때보다 가장 늦게 넘긴 것 ${record.relay.up.lateMaxMs.toFixed(1)}ms, 멈춤 ${record.remote.stallsAtMinute.all}번 가운데 정각 00 ~ 03초에 ${record.remote.stallsAtMinute.top}번)`, "0명 (멈춤 없는 판이어야 잰 것)", joinedBad === BOTS && stalled === 0);
     row(`서울, 멈춤 없는 판: 내 몸 맞춤을 가르지 않고 (한 사람)`, `평균 ${(fixesAll.reduce((a, b) => a + b, 0) / fixesAll.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixesAll)}번 (멈춤 탓 ${sum(bad, (d) => d?.fixStall)}, 몸 닿음 탓 ${sum(bad, (d) => d?.fixContact)})`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && stalled === 0 && Math.max(...fixesAll) <= GOLD.fixBadPerMin * (BAD_S / 60));
     row(`서울: sim 어긋남`, `${simR}번`, `${GOLD.simDiverged}번`, joinedBad === BOTS && simR === GOLD.simDiverged);
+    // 같은 판에서 시점 튐 (기획서 5-9 셋째 줄, 3-6 의 금 그대로)
+    const viewsR = bad.map((b) => b.done?.view ?? { frames: 0, over: Infinity, worst: Infinity });
+    const overR = viewsR.reduce((a, v) => a + v.over, 0);
+    const framesR = viewsR.reduce((a, v) => a + v.frames, 0);
+    row(`서울: 시점 튐 (맞춤에서 한 장 사이 ${GOLD.viewJumpM}m 넘게)`, `${overR}장 (본 장 ${framesR}, 가장 큰 ${viewsR.reduce((a, v) => Math.max(a, v.worst), 0).toFixed(3)}m)`, `${GOLD.viewJumpOver}장`, joinedBad === BOTS && framesR > 1000 && overR === GOLD.viewJumpOver);
+    const ov = overlap(bad);
+    record.remote.overlap = ov;
+    row("서버 판에서 몸이 가장 깊게 겹친 깊이 (참고)", `${(ov.worst * 100).toFixed(1)}cm (5cm 넘게 겹친 방 시각 ${ov.n} / ${ov.rts})`, "참고", true);
     throw { remoteDone: true };
   }
   // ---------------------------------------------------- 지연 없이

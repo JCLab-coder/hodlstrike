@@ -18,8 +18,10 @@ import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { exitWith, launchLive, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
+await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const { PROTOCOL } = await import(pathToFileURL(join(ROOT, "shared", "net", "protocol.js")).href);
 const args = process.argv.slice(2);
 const has = (k) => args.includes(k);
@@ -27,7 +29,7 @@ const ALL = !has("--deploy") && !has("--restart") && !has("--soak");
 const SOAK_MIN = has("--soak") ? Number(args[args.indexOf("--soak") + 1]) : ALL ? 30 : 0;
 const GOLD = { deployS: 300, restartS: 60, restarts: 3, tickMean: [16.4, 17.0], tickMax: 33, cpuPct: 50, rssMB: 300, soakMin: 30, abuseS: 60 };
 const STATS = "/var/lib/hodlstrike/stats.jsonl";
-const SERVICE = "hodlstrike";
+const SERVICE = "hodlstrike@$(cat /var/lib/hodlstrike/port)"; // 지금 판의 포트 (server/deploy/switch.sh, 2026-11-19)
 
 const out = makeOutDir("seoul");
 const rows = [];

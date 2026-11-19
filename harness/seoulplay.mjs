@@ -24,14 +24,16 @@ import { frameStats } from "./frametrace.mjs";
 import { summarize } from "./lanserve.mjs";
 import { PROTOCOL, wireInput } from "../shared/net/protocol.js";
 import { createConnection } from "../shared/net/connection.js";
+import { useUnlisted } from "./unlisted.mjs";
 
 const args = process.argv.slice(2);
 const MINUTES = args.includes("--minutes") ? Number(args[args.indexOf("--minutes") + 1]) : 30;
 const GOLD = { minutes: 30, people: 8, low1: 50, goneS: 30, seen: 2500 };
 const BOX = { dx: 100, top: -60, bottom: 240, diff: 48 };
-const SERVICE = "hodlstrike";
+const SERVICE = "hodlstrike@$(cat /var/lib/hodlstrike/port)"; // 지금 판의 포트 (server/deploy/switch.sh, 2026-11-19)
 const STATS = "/var/lib/hodlstrike/stats.jsonl";
 const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
+await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const out = makeOutDir("seoulplay");
 mkdirSync(join(out, "사진"), { recursive: true });
 const rows = [];

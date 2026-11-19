@@ -34,7 +34,7 @@ const fail = (why) => {
 step("1. 묶기: sync 와 가짜 플레이어, 중계, shared, maps, remote.mjs");
 const work = mkdtempSync(join(tmpdir(), "hodlstrike-syncfar-"));
 const tgz = join(work, "bots.tgz");
-const files = ["sync.mjs", "syncbot.mjs", "syncroot.mjs", "relayworker.mjs", "netbad.mjs", "lib.mjs", "package.json", "package-lock.json"].map((f) => `harness/${f}`);
+const files = ["sync.mjs", "syncbot.mjs", "syncroot.mjs", "relayworker.mjs", "netbad.mjs", "unlisted.mjs", "lib.mjs", "package.json", "package-lock.json"].map((f) => `harness/${f}`);
 const t = spawnSync("tar", ["-czf", tgz, "--exclude", ".DS_Store", "-C", ROOT, ...files, "shared", "maps", "server/deploy/remote.mjs"], { env: { ...process.env, COPYFILE_DISABLE: "1" }, encoding: "utf8" });
 if (t.status !== 0) fail(`묶기: ${t.stderr}`);
 if ((await bot.scp(tgz, "/tmp/hs-bots.tgz", { quiet: true })).code !== 0) fail("올리기");

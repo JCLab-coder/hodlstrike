@@ -26,6 +26,7 @@ import { pathToFileURL } from "node:url";
 
 import { exitWith, launchLive, liveGpu, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
 import { sheet } from "./playlive.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const DOMAIN = "hodlstrike.com";
 const SITE = `https://${DOMAIN}`;
@@ -35,6 +36,7 @@ const GOLD = { seen: 2500, noise: 625, daysLeft: 30, renewBefore: 30 };
 const BOX = { dx: 100, top: -60, bottom: 240, diff: 48 };
 const SENS = 0.0022;
 const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
+await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const mask = (t) => remote.mask(String(t));
 const out = makeOutDir("https");
 const rows = [];

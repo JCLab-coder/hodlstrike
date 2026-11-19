@@ -20,6 +20,7 @@ import { advanceClock, createClock } from "../../shared/clock.js";
 import { TICK_SECONDS } from "../../shared/config.js";
 import { MAX_MESSAGE, MAX_PER_SECOND, ROOM_NAME } from "../../shared/net/protocol.js";
 import { connect, createLobby, disconnect, lobbyStats, receive, roomWork, stepLobby, testSeats } from "./lobby.js";
+import { noteLoad } from "./admit.js";
 import { warmBots } from "./bots.js";
 
 const PORT = Number(process.env.PORT ?? 4510);
@@ -30,7 +31,14 @@ const STATS = arg("--stats");
 const STATIC = arg("--static") ? resolve(arg("--static")) : null;
 
 const plan = JSON.parse(readFileSync(new URL(`../../maps/${MAP}.json`, import.meta.url), "utf8"));
-const lobby = createLobby({ plan, map: MAP, seed: 1 });
+// 하네스 열쇠 (lobby.js 의 createLobby): 서버 기계의 저장소 밖 파일 HODL_HARNESS_KEY_FILE 에서만 읽는다. 찍지 않는다
+let harnessKey = null;
+try {
+  if (process.env.HODL_HARNESS_KEY_FILE) harnessKey = readFileSync(process.env.HODL_HARNESS_KEY_FILE, "utf8").trim();
+} catch {}
+// --admit: 방을 받을 문턱 (server/src/admit.js, 기획서 5-9). 배포 서비스(server/deploy/hodlstrike@.service)가 켠다
+const ADMIT = process.argv.includes("--admit");
+const lobby = createLobby({ plan, map: MAP, seed: 1, harnessKey, admit: ADMIT });
 // 봇의 지도는 서버가 켜질 때 한 번 만든다 (기획서 5-1, 0.7 ~ 1.7초). 처음에는 첫 봇을 앉힐 때 만들어, 방을 연 사람의 hello 안에서 서버
 // 전체가 그만큼 멈췄다 (2026-11-12 5-4, harness/botsolo.mjs 의 첫 1초 틱 사이 380ms). 그리고 버리는 방에서 봇 셈을 데운다 (server/src/bots.js)
 warmBots(plan, lobby.boxes);
@@ -153,19 +161,34 @@ const harnessHook = STATS ? globalThis[Symbol.for("hodlstrike.harness.afterRoomT
 if (harnessHook) console.error("경고: 하네스의 틱 늦추기 길이 켜져 있다 (harness/slowtick.mjs). 시험에서만 쓴다");
 if (testSeats()) console.error("경고: 하네스의 시험 자리 길이 켜져 있다 (harness/testseat.mjs). 들어갈 때 보낸 시작 자리를 받는다. 시험에서만 쓴다");
 let lastTickAt = null;
+// 틱 사이의 CPU (기획서 5-9 의 (가)): 틱 사이가 벌어졌을 때 그 사이 이 프로세스가 일을 더 했는지(코드 탓), 벽시계만 가고 CPU 를 쓰지
+// 못했는지(프로세스 밖: 기계가 멈췄다) 가른다. process.cpuUsage 는 모든 스레드의 합이다 (GC 도우미 스레드도 든다). --stats 일 때만 잰다
+const cpuNow = () => {
+  const c = process.cpuUsage();
+  return (c.user + c.system) / 1000;
+};
+let lastTickCpu = null;
+let prevWorkCpu = 0;
+const SLOW_GAP_MS = 25; // 이보다 벌어진 틱 사이는 모두 벽시계 시각과 함께 적는다 (기계 기록과 같은 시각으로 맞춘다)
+let slowGaps = []; // [틱을 돈 때의 성능 시각, 틱 사이, 그 사이 CPU, 앞 틱의 계산 시간, 앞 틱의 CPU, 깨어남 늦음]
 function onTick() {
   const t = performance.now();
+  const c0 = STATS ? cpuNow() : 0;
   if (lastTickAt !== null) {
     const gap = t - lastTickAt;
+    const gapCpu = STATS && lastTickCpu !== null ? c0 - lastTickCpu : null;
     gaps.n += 1;
     gaps.sum += gap;
-    if (gap > gaps.max) Object.assign(gaps, { max: gap, cause: { prevWork, prevWorkEvents, late: wakeLate } });
+    if (gap > gaps.max) Object.assign(gaps, { max: gap, cause: { prevWork, prevWorkEvents, late: wakeLate, gapCpu, prevWorkCpu, at: performance.timeOrigin + t } });
+    if (STATS && gap > SLOW_GAP_MS && slowGaps.length < 50) slowGaps.push([t, gap, gapCpu, prevWork, prevWorkCpu, wakeLate]);
   }
   lastTickAt = t;
+  lastTickCpu = c0;
   const events = stepLobby(lobby);
   harnessHook?.(events);
   const work = performance.now() - t;
-  if (STATS) workTicks.push(work);
+  if (STATS) (workTicks.push(work), (prevWorkCpu = cpuNow() - c0));
+  if (ADMIT) admitWork.push(work);
   if (work > gaps.work) Object.assign(gaps, { work, workEvents: events });
   prevWork = work;
   prevWorkEvents = events;
@@ -198,14 +221,50 @@ const writeStat = (line) => {
   appendFile(STATS, `${JSON.stringify({ at: Date.now(), ...line })}\n`, () => {});
 };
 // 틱이 밀린 까닭을 가르려고 그 1초 동안의 GC 멈춤(가장 긴 것, 합)과 가장 긴 틱 사이가 언제였는지도 적는다
-const gcs = { n: 0, sum: 0, max: 0 };
+const gcs = { n: 0, sum: 0, max: 0, kinds: {} };
+// GC 종류 (node:perf_hooks 의 NODE_PERFORMANCE_GC_*): minor 젊은 세대, major 전체, incremental 나눠 하는 표시, weakcb 약한 참조
+const GC_KIND = { 1: "minor", 4: "major", 8: "incremental", 16: "weakcb" };
+const gcRing = []; // 지난 3초의 GC [시작 성능 시각, 길이] (25ms 넘은 틱 사이에 든 GC 를 셈한다)
 if (STATS) new PerformanceObserver((list) => {
   for (const e of list.getEntries()) {
     gcs.n += 1;
     gcs.sum += e.duration;
     gcs.max = Math.max(gcs.max, e.duration);
+    gcRing.push([e.startTime, e.duration, e.detail?.kind ?? e.kind]);
+    const k = GC_KIND[e.detail?.kind ?? e.kind] ?? "other";
+    gcs.kinds[k] = (gcs.kinds[k] ?? 0) + 1;
   }
+  while (gcRing.length && gcRing[0][0] < performance.now() - 3000) gcRing.shift();
 }).observe({ entryTypes: ["gc"] });
+// 25ms 넘은 틱 사이들: [벽시계 시각 ms (틱을 돈 때), 틱 사이, 그 사이 CPU, 앞 틱 계산, 앞 틱 CPU, 깨어남 늦음, 그 사이에 든 GC ms]
+const slowOut = () => {
+  const r2 = (v) => (v == null ? null : Math.round(v * 100) / 100);
+  const out = slowGaps.map(([t, gap, gapCpu, pw, pwc, late]) => {
+    let gc = 0;
+    const kinds = [];
+    for (const [s, d, k] of gcRing) {
+      const o = Math.min(t, s + d) - Math.max(t - gap, s);
+      if (o > 0) (gc += o), kinds.push(GC_KIND[k] ?? k);
+    }
+    return [Math.round(performance.timeOrigin + t), r2(gap), r2(gapCpu), r2(pw), r2(pwc), r2(late), r2(gc), kinds.join(",")];
+  });
+  slowGaps = [];
+  return out;
+};
+// 문턱의 잰 짐 (admit.js): 1초마다 이 프로세스의 CPU 몫 (vCPU 하나를 1) 과 그 1초의 틱 일 99번째
+const admitWork = [];
+let admitCpu = process.cpuUsage();
+let admitAt = performance.now();
+const admitTimer = ADMIT
+  ? setInterval(() => {
+      const c = process.cpuUsage(admitCpu);
+      const now = performance.now();
+      admitCpu = process.cpuUsage();
+      const wt = admitWork.splice(0).sort((a, b) => a - b);
+      noteLoad(lobby, (c.user + c.system) / 1000 / Math.max(1, now - admitAt), wt.length ? wt[Math.min(wt.length - 1, Math.floor(wt.length * 0.99))] : 0);
+      admitAt = now;
+    }, 1000)
+  : null;
 // 그 1초 동안 이 프로세스가 쓴 CPU 시간(ms)과 이 맥의 1분 부하 평균: 늦게 깼을 때 프로세스가 바빴는지, 기계가 바빴는지
 let cpuLast = process.cpuUsage();
 const statsTimer = STATS
@@ -215,8 +274,10 @@ const statsTimer = STATS
       const { seats, connected, rooms } = lobbyStats(lobby);
       const wt = workTicks.splice(0).sort((a, b) => a - b);
       const work99 = wt.length ? wt[Math.min(wt.length - 1, Math.floor(wt.length * 0.99))] : 0;
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, work99, roomWork: roomWork(lobby), workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
+      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, work99, roomWork: roomWork(lobby), workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, slow: slowOut(), load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
       lobby.silentLost = 0;
+      // 문턱이 새 방을 줄이거나 돌려보낸 일 (admit.js): 1초 기록에 따로 한 줄씩
+      for (const x of lobby.admitLog.splice(0)) writeStat({ t: "admit", ...x });
       // 폭탄전 라운드가 갈린 것 (기획서 4-1, docs/하네스.md 51). 방 이름과 결과만 적는다
       for (const r of (lobby.roundLog ?? []).splice(0)) writeStat({ t: "round", ...r });
       // 렉 보정의 한도를 넘어 되돌리지 않고 지금 상자로 판정한 발 (기획서 5-6): 방 이름, 자리 번호, 입력 번호, 되돌리려던 틱 수
@@ -224,7 +285,7 @@ const statsTimer = STATS
       rtts = {};
       lost = 0;
       Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null });
-      Object.assign(gcs, { n: 0, sum: 0, max: 0 });
+      Object.assign(gcs, { n: 0, sum: 0, max: 0, kinds: {} });
     }, 1000)
   : null;
 process.on("SIGUSR2", () => {
@@ -237,6 +298,7 @@ process.on("SIGUSR2", () => {
 function stop() {
   clearTimeout(timer);
   clearInterval(statsTimer);
+  clearInterval(admitTimer);
   for (const ws of wss.clients) ws.close(1001, "서버를 끈다");
   wss.close();
   http.close(() => process.exit(0));
@@ -244,3 +306,16 @@ function stop() {
 }
 process.on("SIGTERM", stop);
 process.on("SIGINT", stop);
+// 비우고 끝내기 (2026-11-19, 멈춤 없는 배포. server/deploy/switch.sh): 배포가 새 판을 다른 포트에 띄워 nginx 를 넘긴 뒤 옛 판에 SIGHUP 을
+// 보낸다. 옛 판은 새로 오는 사람을 받지 않고 (nginx 가 보내지 않는다), 붙어 있는 사람이 모두 나가면 끝난다 (길어야 DRAIN_MAX_S).
+// 끝날 때 종료 코드 0 이라 systemd 가 다시 켜지 않는다 (Restart=on-failure)
+const DRAIN_MAX_S = 30 * 60;
+process.on("SIGHUP", () => {
+  if (lobby.draining) return;
+  lobby.draining = true;
+  const until = performance.now() + DRAIN_MAX_S * 1000;
+  console.log(JSON.stringify({ draining: lobbyStats(lobby).connected }));
+  setInterval(() => {
+    if (lobbyStats(lobby).connected === 0 || performance.now() > until) stop();
+  }, 1000);
+});

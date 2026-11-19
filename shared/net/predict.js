@@ -73,7 +73,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
     // 보이는 자리 덧값 [x, y, z] (화면은 내 몸 자리에 이것을 더해 그린다)
     viewOffset: () => offset,
     // 이번 틱의 내 입력 (클라이언트 모양). 내 판에 바로 넣고 그 틱의 일을 돌려준다.
-    // bodies: 내 몸을 막을 다른 사람의 몸 (versus.js 의 nearBodies, 받은 가장 새 snap 의 자리로)
+    // bodies: 내 몸을 막을 다른 사람의 몸 (versus.js 의 nearBodies, 그 입력의 vt 로 이어 그린 자리. 서버도 같은 자리로 막는다, 기획서 5-9)
     local(seq, input, bodies = []) {
       predicted.bodies = bodies;
       const events = stepGame(predicted, input);

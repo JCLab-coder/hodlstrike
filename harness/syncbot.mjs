@@ -10,8 +10,9 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 import { parentPort, workerData } from "node:worker_threads";
 
 import { ROOT_DIR } from "./syncroot.mjs";
+import { patchUnlisted } from "./unlisted.mjs";
 
-const { url, where, seed, observer, name, skipMs, pauseMs = 0, pauseEvery = 5000, viewGold, smooth = true } = workerData;
+const { url, where, seed, observer, name, skipMs, pauseMs = 0, pauseEvery = 5000, viewGold, smooth = true, oldBodies = false, badBodies = false } = workerData;
 const PLAN = JSON.parse(readFileSync(join(ROOT_DIR, "maps", "byeotgol.json"), "utf8"));
 const protocol = await import(join(ROOT_DIR, "shared", "net", "protocol.js"));
 const { createInterp } = await import(join(ROOT_DIR, "shared", "net", "interp.js"));
@@ -69,8 +70,9 @@ const depthAtPause = []; // 멈추기 바로 전 서버에 줄 선 내 입력 �
 // 입력 펌프가 25ms 넘게 멈춘 것이 그 snap 을 받기 STALL_WINDOW_MS 안에 끝났다), 몸 닿음 탓 (맞춤의 까닭이 contact), 맞음 탓 (hurt),
 // 그 밖. 400ms 는 왕복 100ms, 두 방향 흔들림 60ms, 입력 버퍼 두 틱, snap 간격 두 틱에 여유를 둔 것
 const STALL_WINDOW_MS = 400;
-const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, fixStall: 0, fixContact: 0, fixHurt: 0, fixOther: 0, lastStallEnd: -Infinity, held: 0, heldAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
+const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, fixStall: 0, fixContact: 0, fixHurt: 0, fixOther: 0, lastStallEnd: -Infinity, held: 0, heldAt: [], fixAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
 const lag = monitorEventLoopDelay({ resolution: 5 });
+patchUnlisted(); // 서울 판이면 하네스 열쇠를 hello 에 (harness/unlisted.mjs, 열쇠는 환경으로 물려받는다)
 const ws = new WebSocket(url);
 ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name, ...where }));
 ws.onerror = () => {};
@@ -95,6 +97,7 @@ ws.onmessage = (e) => {
     if (r.corrected && st.counting) {
       st.fixes += 1;
       if (nulls) st.fixWithHold += 1;
+      if (st.fixAt.length < 50) st.fixAt.push([Date.now(), msg.rt, nulls, r.cause ?? null]); // 맞춤의 벽시계 (서버 1초 기록의 느린 틱 사이와 맞춘다, 기획서 5-9)
       if (r.cause === "held" && now - st.lastStallEnd <= STALL_WINDOW_MS) st.fixStall += 1;
       else if (r.cause === "contact") st.fixContact += 1;
       else if (r.cause === "hurt") st.fixHurt += 1;
@@ -132,9 +135,14 @@ parentPort.on("message", (m) => {
         ticks += 1;
         if (!st.pred || ws.readyState !== WebSocket.OPEN) continue;
         const input = hands(ticks);
-        st.pred.local(seq, input, nearBodies(st.pred.game.player, st.latest ?? []));
+        // 브라우저와 같이 (기획서 5-9 의 (나)): 지금 그릴 장을 이어 그려 그 방 시각을 vt 로 싣고, 내 몸을 막는 몸도 그 장의 자리로.
+        // oldBodies: 옛 화면 (받은 가장 새 snap 의 자리로 막고 vt 없음, 고치기 전). badBodies: 일부러 틀린 판 (그린 장보다 두 틱 앞의 자리로 막는다)
+        const now = performance.now();
+        const s = oldBodies ? null : st.view.sample(now);
+        const b = oldBodies ? st.latest ?? [] : badBodies ? [...(st.view.sample(now - 2000 / 60)?.others.values() ?? [])] : s ? [...s.others.values()] : [];
+        st.pred.local(seq, input, nearBodies(st.pred.game.player, b));
         viewStep();
-        ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input) }));
+        ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input), ...(s ? { vt: s.at } : {}) }));
         seq += 1;
       }
     }, 4);
@@ -169,7 +177,7 @@ parentPort.on("message", (m) => {
     clearInterval(flushTimer);
     parentPort.postMessage({ t: "frames", list: st.frames.splice(0) });
     const kb = [...st.buckets.entries()].filter(([k]) => k * 1000 >= skipMs).map(([, v]) => v / 1024);
-    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, fixStall: st.fixStall, fixContact: st.fixContact, fixHurt: st.fixHurt, fixOther: st.fixOther, stallCount: st.stallCount ?? 0, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
+    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, fixStall: st.fixStall, fixContact: st.fixContact, fixHurt: st.fixHurt, fixOther: st.fixOther, stallCount: st.stallCount ?? 0, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, fixAt: st.fixAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
     setTimeout(() => {
       ws.close();
       process.exit(0);

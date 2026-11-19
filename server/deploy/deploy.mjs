@@ -4,6 +4,9 @@
 //
 //   node server/deploy/deploy.mjs              # 이 작업 폴더를 올린다
 //   node server/deploy/deploy.mjs --rollback   # 바로 전 판으로 되돌린다
+//   node server/deploy/deploy.mjs --hard       # 일부러 틀린 판 (harness/deploylive.mjs --bad): 지금 포트의 프로세스를 제자리에서 다시 켠다
+// 판 넘기기는 server/deploy/switch.sh (2026-11-19, 기획서 5-9): 새 판을 쉬는 포트에 띄워 답하는 것을 본 뒤 nginx 를 넘기고, 옛 판은
+// 붙어 있던 사람이 모두 나가면 끝난다. 그래서 배포하는 동안에도 페이지가 뜨고 새 사람이 들어오며, 놀던 사람은 끊기지 않는다
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -13,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import { PROTOCOL } from "../../shared/net/protocol.js";
 import { gameUrl, mask, pageUrl, scp, ssh } from "./remote.mjs";
+import { useUnlisted } from "../../harness/unlisted.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const APP = "/opt/hodlstrike";
@@ -28,10 +32,14 @@ const fail = (why) => {
 
 // 서버에 붙어 welcome 을 받아 본다 (하네스 없이 이 스크립트만으로)
 function welcome(ms = 8000) {
+  return welcomeAt(gameUrl(), ms);
+}
+function welcomeAt(url, ms = 8000) {
   return new Promise((res) => {
-    const ws = new WebSocket(gameUrl());
+    const ws = new WebSocket(url);
     const t = setTimeout(() => (ws.close(), res(null)), ms);
-    ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: "배포확인", create: true }));
+    // 하네스 열쇠가 있으면 싣는다: 확인용 방이 실제 사람의 열린 방 목록에 잠깐도 보이지 않게
+    ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: "배포확인", ...(process.env.HS_UNLISTED ? { unlisted: process.env.HS_UNLISTED } : {}), create: true }));
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (m.t === "welcome") clearTimeout(t), ws.close(), res(m);
@@ -40,14 +48,16 @@ function welcome(ms = 8000) {
   });
 }
 
+const HARD = process.argv.includes("--hard") ? "--hard" : "";
+// 재기 서버 (harness/testserver.mjs): 인증서, echo 없이. 바깥 확인은 ssh 터널로
+const TEST = process.argv.includes("--test-server");
 if (process.argv.includes("--rollback")) {
   step("바로 전 판으로 되돌리기");
   const r = await ssh(`set -e
 cd ${APP}/releases
 prev=$(ls -1t | sed -n 2p)
 [ -n "$prev" ] || { echo "되돌릴 판이 없다"; exit 1; }
-ln -sfn ${APP}/releases/$prev ${APP}/current
-sudo systemctl restart hodlstrike
+bash ${APP}/releases/$prev/server/deploy/switch.sh ${APP}/releases/$prev
 echo "되돌림: $prev"`);
   if (r.code !== 0) fail("되돌리지 못했다");
   const w = await welcome();
@@ -95,22 +105,25 @@ tar -xzf /tmp/hodlstrike-${rel}.tgz -C ${APP}/releases/${rel}
 rm -f /tmp/hodlstrike-${rel}.tgz
 cd ${APP}/releases/${rel}/server
 npm ci --omit=dev --no-audit --no-fund --loglevel=error
-sudo install -m 644 ${APP}/releases/${rel}/server/deploy/hodlstrike.service /etc/systemd/system/hodlstrike.service
 # 옛 정적 파일 서비스(8080)는 끈다 (처음 한 번)
 if systemctl is-enabled --quiet hs-test.service 2>/dev/null || systemctl is-active --quiet hs-test.service 2>/dev/null; then
   sudo systemctl disable --now hs-test.service
   echo "옛 정적 파일 서비스(hs-test)를 껐다"
 fi
-ln -sfn ${APP}/releases/${rel} ${APP}/current
-sudo systemctl daemon-reload
-sudo systemctl enable --quiet hodlstrike
-sudo systemctl restart hodlstrike
-for i in $(seq 1 40); do
-  code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ || true)
-  [ "$code" = "200" ] && break
-  sleep 0.5
-done
-[ "$code" = "200" ] || { echo "서버가 20초 안에 8080 에서 답하지 않았다"; sudo journalctl -u hodlstrike -n 20 --no-pager; exit 1; }
+# 하네스 열쇠 (harness/unlisted.mjs): 없으면 한 번 만든다. 저장소 밖, 게임 서버 사용자만 읽는다. 찍지 않는다
+if [ ! -s /var/lib/hodlstrike/harness-key ]; then
+  sudo mkdir -p /var/lib/hodlstrike
+  sudo sh -c 'umask 077; openssl rand -hex 32 > /var/lib/hodlstrike/harness-key'
+  sudo chown ubuntu:ubuntu /var/lib/hodlstrike/harness-key
+  echo "하네스 열쇠를 만들었다"
+fi
+if [ "${TEST ? 1 : 0}" = 1 ]; then
+  sudo mkdir -p /var/lib/hodlstrike && sudo touch /var/lib/hodlstrike/test-server
+  bash ${APP}/releases/${rel}/server/deploy/switch.sh ${APP}/releases/${rel} ${HARD}
+  cd ${APP}/releases && ls -1t | tail -n +$((${KEEP} + 1)) | xargs -r rm -rf
+  echo "판 ${rel} 이 돈다 (재기 서버)"
+  exit 0
+fi
 # 지연 시험 echo (8090, 기획서 3-2): 판과 따로 ${APP}/echo 에 둔다 (게임 판을 되돌려도 echo 는 그대로).
 # 손으로 띄운 옛 echo(hs-echo) 가 돌면 건드리지 않는다. 바뀐 것이 없고 돌고 있으면 다시 켜지 않는다 (누가 재는 중일 수 있다)
 if systemctl is-active --quiet hs-echo.service 2>/dev/null; then
@@ -159,19 +172,9 @@ fi
 # 남은 날이 ${RENEW_DAYS}일이 되면 갱신을 시작한다 (30일 아래로 내려가기 전에)
 conf=/etc/letsencrypt/renewal/${DOMAIN}.conf
 if sudo grep -q '^renew_before_expiry' $conf; then sudo sed -i 's/^renew_before_expiry.*/renew_before_expiry = ${RENEW_DAYS} days/' $conf; else sudo sed -i '1i renew_before_expiry = ${RENEW_DAYS} days' $conf; fi
-if ! cmp -s $new/nginx-hodlstrike.conf /etc/nginx/sites-enabled/hodlstrike; then
-  # 새 설정이 nginx -t 를 지나지 못하면 옛 설정을 되돌리고 멈춘다 (틀린 설정을 남기면 다음에 다시 켤 때 nginx 가 서지 못한다)
-  sudo cp -a /etc/nginx/sites-enabled/hodlstrike /tmp/hs-nginx-old 2>/dev/null || true
-  sudo install -m 644 $new/nginx-hodlstrike.conf /etc/nginx/sites-enabled/hodlstrike
-  if ! sudo nginx -t -q; then
-    if [ -f /tmp/hs-nginx-old ]; then sudo mv /tmp/hs-nginx-old /etc/nginx/sites-enabled/hodlstrike; else sudo rm -f /etc/nginx/sites-enabled/hodlstrike; fi
-    echo "새 nginx 설정이 nginx -t 를 지나지 못해 옛 설정을 되돌렸다"; exit 1
-  fi
-  sudo rm -f /tmp/hs-nginx-old
-  sudo systemctl reload nginx
-  echo "nginx 설정을 바꿨다"
-fi
 sudo systemctl enable --quiet --now nginx certbot.timer
+# 판 넘기기: 새 판을 쉬는 포트에 띄워 답하는 것을 본 뒤 nginx 를 넘긴다 (nginx 설정이 바뀌었으면 함께, 틀리면 되돌린다)
+bash ${APP}/releases/${rel}/server/deploy/switch.sh ${APP}/releases/${rel} ${HARD}
 # 옛 판은 ${KEEP} 개만 남긴다
 cd ${APP}/releases && ls -1t | tail -n +$((${KEEP} + 1)) | xargs -r rm -rf
 echo "판 ${rel} 이 돈다"`);
@@ -179,6 +182,20 @@ if (r.code !== 0) fail("서버에서 풀기와 다시 켜기");
 
 // ---------------------------------------------------- 5. 확인 (이 맥에서 바깥 주소로)
 step("5. 확인: 페이지와 welcome");
+await useUnlisted({ ssh });
+if (TEST) {
+  // 재기 서버: 터널로 서버 안의 nginx(80)에 붙어 본다
+  const { tunnel } = await import("./remote.mjs");
+  const tn = tunnel(18081, 80);
+  await new Promise((r) => setTimeout(r, 2500));
+  const pg = await fetch("http://127.0.0.1:18081/").then((x) => x.status).catch(() => 0);
+  process.env.HS_SITE = "http://127.0.0.1:18081";
+  const w2 = await welcomeAt("ws://127.0.0.1:18081/ws");
+  tn.close();
+  if (pg !== 200 || !w2) fail(`재기 서버 확인: 페이지 ${pg}, welcome ${w2 ? "받음" : "못 받음"}`);
+  step(`끝 (재기 서버): 페이지 200, welcome 받음 (규약 ${w2.protocol}). 판 ${rel}`);
+  process.exit(0);
+}
 const page = await fetch(pageUrl()).then((x) => x.status).catch(() => 0);
 if (page !== 200) fail(`페이지가 200 이 아니다 (${page})`);
 const w = await welcome();

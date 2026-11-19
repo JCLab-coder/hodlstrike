@@ -24,7 +24,8 @@ export function target() {
 // 출력에서 주소를 가린다
 export function mask(text) {
   const { host } = target();
-  return String(text)
+  const key = process.env.HS_UNLISTED;
+  return (key ? String(text).split(key).join("[열쇠 가림]") : String(text))
     .split(host)
     .join("[가림]")
     .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "[가림]")

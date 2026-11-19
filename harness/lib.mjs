@@ -286,9 +286,26 @@ export function ffmpegSync(args, opts = {}) {
 
 export const LOAD_TIMEOUT = 120_000;
 // 연 브라우저를 모아 두고 닫히면 뺀다 (뒷정리)
+// 하네스 열쇠 (harness/unlisted.mjs 의 useUnlisted 가 HS_UNLISTED 에 넣는다): 크롬의 모든 창이 sessionStorage 에 넣고, 화면이 방을 열 때
+// hello 에 싣는다 (client/src/net/online.js). 서울에서 하네스가 연 방이 실제 사람의 열린 방 목록에 보이지 않게
 function track(browser) {
   RUN.browsers.add(browser);
   browser.on("disconnected", () => RUN.browsers.delete(browser));
+  const keyed = async (ctx) => {
+    const key = process.env.HS_UNLISTED;
+    if (key) await ctx.addInitScript((k) => sessionStorage.setItem("hodlstrike.unlisted", k), key);
+    return ctx;
+  };
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (...a) => keyed(await newContext(...a));
+  const newPage = browser.newPage.bind(browser);
+  browser.newPage = async (...a) => {
+    if (!process.env.HS_UNLISTED) return newPage(...a);
+    const ctx = await browser.newContext(...a);
+    const p = await ctx.newPage();
+    p.on("close", () => ctx.close().catch(() => {}));
+    return p;
+  };
   return browser;
 }
 

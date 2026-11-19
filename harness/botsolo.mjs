@@ -19,6 +19,7 @@ import { build, sheet } from "./playlive.mjs";
 import { frameStats } from "./frametrace.mjs";
 import { ruleTable, startServer, TEAM_NAME } from "./hudlib.mjs";
 import { aimAt, steer, targetOf } from "./bombplay.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
@@ -29,6 +30,7 @@ const LIMIT_S = Number(opt("--limit", 40 * 60));
 // (remote.mjs, 주소는 가린다). 서버 시계와 이 맥 시계의 차이를 재어 판의 창을 서버 시계로 옮긴다
 const SEOUL = args.includes("--seoul");
 const remote = SEOUL ? await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href) : null;
+if (remote) await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const STATS_REMOTE = "/var/lib/hodlstrike/stats.jsonl";
 const SENS = 0.0022;
 const DOC = ruleTable();

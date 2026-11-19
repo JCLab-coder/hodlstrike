@@ -116,7 +116,11 @@
     "botpick": "node botpick.mjs",
     "killboard": "node killboard.mjs",
     "wallhide": "node wallhide.mjs",
-    "wallhidelive": "node wallhidelive.mjs"
+    "wallhidelive": "node wallhidelive.mjs",
+    "deploylive": "node deploylive.mjs",
+    "testserver": "node testserver.mjs",
+    "admitscene": "node admitscene.mjs",
+    "loadtable": "node loadtable.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

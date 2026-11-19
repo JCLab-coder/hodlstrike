@@ -22,6 +22,7 @@ import { summarize } from "./lanserve.mjs";
 import { ruleTable, startServer, TEAM_NAME, REASON_TEXT } from "./hudlib.mjs";
 import { Worker } from "node:worker_threads";
 import { SPOTS, aimAt, near, roleOf, scriptCheck, scriptOf, steer, targetOf } from "./bombplay.mjs";
+import { useUnlisted } from "./unlisted.mjs";
 
 const args = process.argv.slice(2);
 const LOCAL = args.includes("--local");
@@ -33,9 +34,10 @@ if (!PLAN_CHECK.ok) {
   console.error(`대본이 금에 못 미친다 (${GOLD.maxRounds}라운드 안에 다섯 조건이 저마다 ${GOLD.eachReason}번 이상, 맞는 팀이 이김): ${JSON.stringify(PLAN_CHECK)}`);
   process.exit(1);
 }
-const SERVICE = "hodlstrike";
+const SERVICE = "hodlstrike@$(cat /var/lib/hodlstrike/port)"; // 지금 판의 포트 (server/deploy/switch.sh, 2026-11-19)
 const STATS_REMOTE = "/var/lib/hodlstrike/stats.jsonl";
 const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
+if (!LOCAL) await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
 const out = makeOutDir(LOCAL ? "seoulbomb-local" : "seoulbomb");
 mkdirSync(join(out, "사진"), { recursive: true });
 const rows = [];

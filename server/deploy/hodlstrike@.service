@@ -1,0 +1,32 @@
+# 호들스트라이크 게임 서버 (기획서 3-11, 5-9, docs/배포.md). 포트(%i) 하나에 프로세스 하나. 8080 과 8081 을 번갈아 쓴다:
+# 배포(server/deploy/switch.sh)가 새 판을 쉬는 포트에 띄워 답하는 것을 본 뒤 nginx 를 그쪽으로 넘기고, 옛 판에는 SIGHUP 을 보내
+# 붙어 있던 사람이 모두 나가면(길어야 30분) 스스로 끝나게 한다 (2026-11-19: 제자리 다시 켜기는 그때마다 502 와 모든 판의 끊김을 냈다).
+# 서버 안(127.0.0.1)에서만 듣고, 바깥에는 nginx 가 https 와 wss 로 낸다 (nginx-hodlstrike.conf, upstream 은 /etc/nginx/hodlstrike-upstream.conf).
+# 죽으면 1초 뒤 다시 켠다 (몇 번이든, SIGKILL 도). 비우고 끝낸 것(종료 코드 0)은 다시 켜지 않는다.
+# 1초마다의 틱 기록은 /var/lib/hodlstrike/stats-%i.jsonl (8MB 를 넘으면 .1 로 밀어 둔다). 지금 판의 것을 stats.jsonl 이 가리킨다.
+# --v8-pool-size=1 (기획서 5-9 의 (가), 2026-11-19): V8 의 도우미 스레드를 하나로. 기본 넷이면 major GC 의 병렬 일 때 넷이 함께 돌아
+# vCPU 둘을 차지하고, 주 스레드(게임 시계)가 20ms 마다 12 ~ 15ms 를 줄 서서 기다려 틱 사이가 33ms 를 넘었다 (서울 세 판 6, 2, 4번 모두).
+# HODL_HARNESS_KEY_FILE: 하네스가 연 방을 열린 방 목록에서 빼는 열쇠 (저장소 밖, 배포가 처음 한 번 만든다. 찍지 않는다)
+[Unit]
+Description=hodlstrike game server (port %i)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/hodlstrike/current
+Environment=PORT=%i
+Environment=HOST=127.0.0.1
+Environment=NODE_ENV=production
+Environment=HODL_HARNESS_KEY_FILE=/var/lib/hodlstrike/harness-key
+ExecStart=/usr/bin/node --v8-pool-size=1 server/src/main.js --admit --static /opt/hodlstrike/current/dist --stats /var/lib/hodlstrike/stats-%i.jsonl
+StateDirectory=hodlstrike
+Restart=on-failure
+RestartSec=1
+KillSignal=SIGTERM
+TimeoutStopSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

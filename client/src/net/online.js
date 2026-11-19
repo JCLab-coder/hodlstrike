@@ -23,6 +23,16 @@ const CHAT_ERRORS = { chattext: "채팅은 1 ~ 120자로 보내 주세요", chat
 const LEVEL_NAME = { easy: "쉬움", normal: "보통", hard: "어려움" };
 const ERRORS = { nobots: "사람끼리만 고른 방입니다", nothost: "방장만 봇을 바꿀 수 있습니다", badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: "그 방이 없습니다 (사람이 없으면 1분 뒤 사라집니다)", full: "방이 꽉 찼습니다 (10명)", teamfull: "그 팀이 꽉 찼습니다 (5명)", busy: "서버에 방이 너무 많습니다", protocol: "게임을 새로 고쳐 주세요 (판이 다릅니다)" };
 const NICK_KEY = "hodlstrike.nick";
+// 하네스가 연 방을 열린 방 목록에서 빼는 열쇠 (서버 lobby.js 의 harnessKey). 하네스의 크롬만 sessionStorage 에 넣는다 (harness/lib.mjs).
+// 사람의 브라우저에는 없으므로 아무것도 싣지 않는다
+const unlisted = () => {
+  try {
+    const k = sessionStorage.getItem("hodlstrike.unlisted");
+    return k ? { unlisted: k } : {};
+  } catch {
+    return {};
+  }
+};
 
 // game, plan: 화면의 내 판과 평면도 (서버에 붙으면 그 판을 서버의 시드와 시작 자리로 새로 시작한다).
 // onWelcome(msg): 서버가 자리를 주었다 (처음, 팀을 바꿈. 다시 붙어 돌아온 것은 resumed). onStep(재질, 자리): 다른 사람의 발소리. onShot(무기, 자리), onBurst(무기, 자리): 다른 사람의 총소리와 수류탄 터짐 (5-3).
@@ -176,7 +186,7 @@ let hitCount = 0;
     st.conn = createConnection({
       url,
       // tick: 화면의 지금 게임 틱 (서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다)
-      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...testSeat, ...(st.room ? { room: st.room } : where) }),
+      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...testSeat, ...unlisted(), ...(st.room ? { room: st.room } : where) }),
       onMessage: (msg) => handle(msg),
       onStatus: (s, ms) => {
         if (s === "retry" && st.welcomed) say(`연결이 끊겼습니다. ${(ms / 1000).toFixed(1)}초 뒤 다시 붙습니다`);
@@ -344,9 +354,10 @@ let hitCount = 0;
     // 이번 틱의 입력: 방에 있으면 내 sim 에 먼저 넣고(그 틱의 일을 돌려준다) 서버에도 보낸다. 방에 없으면 null
     step(tickInput) {
       if (!st.welcomed || !st.pred) return null;
-      const events = st.pred.local(st.seq, tickInput, nearBodies(game.player, st.latest));
       // 이 입력을 만들 때 보고 있던 장: 마지막으로 그린 장의 이어 그린 다른 사람 (렉 보정, 기획서 5-6). 아직 그린 장이 없으면 지금 이어 그린 것
       const s = st.drawn ?? st.view.sample(performance.now());
+      // 내 몸을 막는 다른 사람의 몸도 그 장의 자리로 (기획서 5-9 의 (나)): 서버가 이 입력의 vt 로 같은 자리를 만들어 막는다
+      const events = st.pred.local(st.seq, tickInput, nearBodies(game.player, s ? [...s.others.values()] : []));
       // 내 공격: 그 장의 다른 사람에 대어 맞힘을 먼저 정한다 (화면의 맞힘 표시. 판정은 서버가 같은 장의 자리로 되돌려 해서 돌려준다)
       for (const ev of events) {
         if (ev.type !== "shot" && ev.type !== "swing" && ev.type !== "stab") continue;

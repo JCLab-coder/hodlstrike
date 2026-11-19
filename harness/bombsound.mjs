@@ -29,6 +29,7 @@ import { bandShare, measure, ringing, wav } from "./soundlib.mjs";
 import { clearLine } from "../shared/sim/grenade.js";
 import { findPath } from "../client/src/bot/nav.js";
 import { buildBotMap } from "../shared/bot/map.js";
+import { useUnlisted } from "./unlisted.mjs";
 
 const args = process.argv.slice(2);
 const opt = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
@@ -107,6 +108,7 @@ mkdirSync(join(out, "장면"), { recursive: true });
 let BASE;
 if (SEOUL) {
   const remote = await import(pathToFileURL(join(ROOT, "server", "deploy", "remote.mjs")).href);
+  await useUnlisted(remote); // 하네스가 연 방은 열린 방 목록에서 뺀다 (harness/unlisted.mjs)
   BASE = remote.SITE.replace(/\/$/, "");
 } else {
   const DIST = mkdtempSync(join(tmpdir(), "hodlstrike-bombsound-"));
