@@ -1292,7 +1292,36 @@ function crossesFoot(q, a, b) {
   const lex = q.c * ex + q.s * ey;
   const ley = -q.s * ex + q.c * ey;
   if ((Math.abs(lax) <= q.hx + WALL_E && Math.abs(lay) <= q.hy + WALL_E) || (Math.abs(lex) <= q.hx + WALL_E && Math.abs(ley) <= q.hy + WALL_E)) return false;
-  return segRectDist(lax, lay, lex, ley, q.hx - WALL_E, q.hy - WALL_E) === 0;
+  // 두 끝이 같은 변 바깥이면 가로지르지 않는다 (빠른 거름). 아니면 선분을 네모로 자른다 (segRectDist 가 0 인가와 같은 셈, 거리는 셈하지 않는다)
+  const hx = q.hx - WALL_E;
+  const hy = q.hy - WALL_E;
+  if ((lax > hx && lex > hx) || (lax < -hx && lex < -hx) || (lay > hy && ley > hy) || (lay < -hy && ley < -hy)) return false;
+  return segClips(lax, lay, lex, ley, hx, hy);
+}
+
+// 선분 a-b 가 가운데 0, 반너비 hx, hy 인 네모와 겹치는가 (segRectDist 의 첫 셈, Liang-Barsky)
+function segClips(ax, ay, bx, by, hx, hy) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  let t0 = 0;
+  let t1 = 1;
+  for (let e = 0; e < 4; e++) {
+    const p = e === 0 ? -dx : e === 1 ? dx : e === 2 ? -dy : dy;
+    const q = e === 0 ? ax + hx : e === 1 ? hx - ax : e === 2 ? ay + hy : hy - ay;
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) {
+        if (r > t1) return false;
+        if (r > t0) t0 = r;
+      } else {
+        if (r < t0) return false;
+        if (r < t1) t1 = r;
+      }
+    }
+  }
+  return true;
 }
 
 /** a 에서 b 까지 (위에서 본 줄) 높이 zLo ~ zHi 를 모두 덮는 탄 막는 상자를 가로지르면 그 상자 번호, 없으면 -1. 있으면 끝이 a, b 위에 있고

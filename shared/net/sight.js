@@ -42,7 +42,7 @@ export function wideEyes(m, p, eye, radius) {
   const H = SIGHT.heights;
   const eyes = [eye];
   for (const h of H) eyes.push([p.x, p.y, p.z + h]);
-  const spots = [{ x: p.x, y: p.y, from: 0, to: eyes.length, ok: true }];
+  const spots = [{ x: p.x, y: p.y, at: [p.x, p.y], from: 0, to: eyes.length, ok: true }];
   const lines = [];
   if (radius > 0)
     for (const [c, s] of DIRS) {
@@ -52,7 +52,7 @@ export function wideEyes(m, p, eye, radius) {
         const y = p.y + s * radius * k;
         const from = eyes.length;
         for (const h of H) eyes.push([x, y, p.z + h]);
-        const sp = { x, y, from, to: eyes.length, ok: null, line, i: line.length };
+        const sp = { x, y, at: [x, y], from, to: eyes.length, ok: null, line, i: line.length };
         line.push(sp);
         spots.push(sp);
       }
@@ -73,7 +73,7 @@ export function spotOk(m, view, sp) {
 }
 
 // 내려다보는 눈 하나 (구경, 같은 팀이 모두 쓰러짐)
-export const singleEye = (e) => ({ eyes: [e], spots: [{ x: e[0], y: e[1], from: 0, to: 1 }], zLo: e[2], zHi: e[2] });
+export const singleEye = (e) => ({ eyes: [e], spots: [{ x: e[0], y: e[1], at: [e[0], e[1]], from: 0, to: 1 }], zLo: e[2], zHi: e[2] });
 
 // 넓힌 눈 view 에서 발 q, 몸 높이 h 인 사람이 보이는가: 보인 눈의 번호 (못 보면 -1). hint: 지난번 보인 눈의 번호 (먼저 본다).
 // 지름길 (판정은 같다): 눈 자리마다 먼저 눈들과 몸 세 점의 높이를 모두 덮는 담(wallBetween)을 보고, 그런 담이 가로막으면 그 자리의 눈은
@@ -93,12 +93,15 @@ export function seenEye(m, view, q, h, hint = 0, prior = null) {
   const walls = [];
   if (prior) for (const n of prior) if (wallCovers(m, n, lo, hi)) walls.push(n);
   const used = [];
+  // 가로막은 담은 앞으로 옮긴다 (옆 자리는 같은 담에 가려지기 쉽다)
   const crossed = (at) => {
-    for (const n of walls)
-      if (wallCrosses(m, n, at, to)) {
-        if (!used.includes(n)) used.push(n);
-        return true;
-      }
+    for (let i = 0; i < walls.length; i++) {
+      const n = walls[i];
+      if (!wallCrosses(m, n, at, to)) continue;
+      if (i > 0) (walls[i] = walls[0]), (walls[0] = n);
+      if (!used.includes(n)) used.push(n);
+      return true;
+    }
     return false;
   };
   const find = (at) => {
@@ -108,10 +111,10 @@ export function seenEye(m, view, q, h, hint = 0, prior = null) {
   };
   // 지난번 보인 눈: 그 눈 자리에서 담을 먼저 본다 (담이 있으면 세 줄은 모두 막힌다. 먼 상대까지 지도 칸을 끝까지 걷는 lineBlocked 를 아낀다)
   const sp0 = spots.find((sp) => first >= sp.from && first < sp.to);
-  const at0 = [sp0.x, sp0.y];
+  const at0 = sp0.at;
   if (!crossed(at0) && !find(at0) && spotOk(m, view, sp0) && firstClearFrom(m, eyes, first, first + 1, pts) >= 0) return first;
   for (const sp of spots) {
-    const at = [sp.x, sp.y];
+    const at = sp.at;
     if (crossed(at)) continue;
     // 지나가는가는 담 찾기 앞에 (짧은 줄이다. 담 찾기는 먼 상대까지 걷는다)
     if (!spotOk(m, view, sp)) continue;

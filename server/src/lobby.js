@@ -6,7 +6,7 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, SNAP_TICKS, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, hostOf, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
 
@@ -160,6 +160,9 @@ function hello(lobby, conn, msg) {
     // 판: 폭탄전(bomb) 을 고르지 않으면 자유롭게 노는 방 (기획서 4-1)
     const mode = MODES.includes(msg.mode) ? msg.mode : MODES[0];
     room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
+    // snap 틱 엇갈리기 (2026-11-19, 5-8): 방은 방 시각이 SNAP_TICKS 의 배수일 때 snap (막기 셈과 보내기) 을 만든다. 다른 방들과 같은
+    // 서버 틱에 몰리지 않게, 새 방은 snap 이 적게 드는 서버 틱 쪽으로 첫 걸음을 미룬다 (hold 틱. 방 안의 규칙과 시각은 그대로)
+    room.hold = snapHold(lobby);
     // 봇과 함께 (기획서 5-4): 첫 화면의 '폭탄전 방 만들기' 가 bots 를 싣는다. 하네스의 옛 길(?mode=bomb)은 봇이 없다
     // 자유 방과 혼자 연습 (기획서 5-7): 배포 빌드의 '자유 방 만들기' 와 '혼자 연습' 도 bots 를 싣는다 (하네스 빌드와 가짜 플레이어는 싣지 않아
     // 3단계의 자유 방 검사들이 그대로다). 혼자 연습(solo)은 다른 사람이 방 이름으로 들어오지 못한다
@@ -267,10 +270,24 @@ function unfilled(room) {
   return TEAMS.some((t) => (n[t] ?? 0) !== Math.max(room.fillTo?.[t] ?? TEAM_MAX, [...room.seats.values()].filter((s) => s.team === t && !s.bot).length));
 }
 
+// 새 방의 첫 걸음을 미룰 틱 수: 방마다 snap 이 드는 서버 틱의 나머지 ((lobby.tick + 미룸 - room.tick) % SNAP_TICKS 가 같으면 같은 틱에 snap)
+// 를 세어, 방이 가장 적은 나머지가 되게. 새 방은 다음 stepLobby 에서 처음 걷는다 (방 시각 0)
+function snapHold(lobby) {
+  const used = new Array(SNAP_TICKS).fill(0);
+  for (const r of lobby.rooms.values()) used[(((lobby.tick + (r.hold ?? 0) - r.tick) % SNAP_TICKS) + SNAP_TICKS) % SNAP_TICKS] += 1;
+  let best = 0;
+  for (let k = 1; k < SNAP_TICKS; k++) if (used[(lobby.tick + k) % SNAP_TICKS] < used[(lobby.tick + best) % SNAP_TICKS]) best = k;
+  return best;
+}
+
 // 게임 시계 한 틱: 방마다 한 틱. 사람이 없어진 지 EMPTY_TICKS 가 지난 방은 지운다. 이 틱에 일어난 일의 수를 돌려준다
 export function stepLobby(lobby) {
   let count = 0;
   for (const room of [...lobby.rooms.values()]) {
+    if (room.hold > 0) {
+      room.hold -= 1; // snap 틱 엇갈리기 (snapHold)
+      continue;
+    }
     const before = new Set(room.seats.values());
     const w0 = performance.now();
     count += stepRoom(room);
