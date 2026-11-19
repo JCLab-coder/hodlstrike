@@ -418,6 +418,8 @@ let hitCount = 0;
     stats: () => st.pred?.stats ?? null,
     // 무기 고르기 (기획서 4-6): 서버가 준비일 때만 받는다
     pick: (weapon) => st.conn?.send({ t: "pick", weapon }),
+    // 구경하는 사람 (기획서 5-8): 서버가 snap 의 상대 자리를 그 사람의 눈으로 거른다. 내려다보면 null
+    watch: (id) => st.conn?.send({ t: "watch", id }),
     get me() {
       return st.me;
     },

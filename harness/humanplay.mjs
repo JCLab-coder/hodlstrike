@@ -198,6 +198,8 @@ for (const site of PLAN.sites) {
   SAFE[site.id] = list.sort((a, b) => a.d - b.d);
 }
 const PLANTS = BOTMAP.plants;
+// 찾아다닐 자리 (상대가 보이지 않을 때): 지점마다 설치 자리 하나와 시작 자리, 걸을 수 있는 자리만 (위 '찾아다니기')
+const ROAM = [...PLAN.sites.map((q) => PLANTS.find((p) => p.site === q.id)?.at).filter(Boolean), ...PLAN.spawns.map((q) => q.at)].map((a) => a.slice(0, 2));
 // 봇이 오는 길 위에서 머리만 보이는 상자 뒤 자리 (5-7 둘째 지시): 봇은 들은 총소리 자리로 길 찾기를 따라 온다 (2-6 의 찾아다니기, 같은 findRoute).
 // 상자 뒤 자리마다 봇에서 그 자리까지의 길을 찾아, 그 길 위 1m 마다의 점 가운데 그 자리에서 6 ~ 25m 이고 그 점의 선 눈(1.7m)에서 서 있는 내
 // 머리만 보이는 점이 있으면 후보. 나에게서 가까운 것
@@ -644,6 +646,20 @@ async function playPart(part, partKey = part) {
     const myH = sitting ? 1.15 : 1.8;
     const others = s.others.map((a) => ({ id: a[0], team: a[1] ? "tiger" : "wolf", x: a[2], y: a[3], z: a[4], yaw: a[5], pitch: a[6], h: a[7], dead: !!(a[8] & 1), life: a[10] }));
     const enemies = others.filter((o) => o.team !== s.team && !o.dead && isBot(o.id, s.players));
+    // 찾아다니기 (2026-11-19 5-8 에서 더함): 서버가 벽 너머 상대 자리를 빼게 되어, snap 에 보이는 상대가 없으면 갈 곳이 없어 서 있기만 했다
+    // (처음 값: 혼자 연습과 자유 방에서 내가 봇을 맞힌 발 0, 봇이 나를 맞힌 발 0). 사람처럼 마지막으로 본 자리로 가고, 거기에도 없으면
+    // 지점과 시작 자리를 차례로 돈다
+    if (enemies.length) {
+      const nf = enemies.slice().sort((a, b) => dist([a.x, a.y], [x, y]) - dist([b.x, b.y], [x, y]))[0];
+      P_.lastFoe = { at: [nf.x, nf.y], t: now };
+    }
+    const hunt = () => {
+      if (P_.lastFoe && now - P_.lastFoe.t < 8000 && dist(P_.lastFoe.at, [x, y]) > 1.5) return P_.lastFoe.at;
+      P_.lastFoe = null;
+      P_.roam = P_.roam ?? { i: Math.floor(Math.random() * ROAM.length), t: now };
+      if (dist(ROAM[P_.roam.i], [x, y]) < 2 || now - P_.roam.t > 25_000) P_.roam = { i: (P_.roam.i + 1) % ROAM.length, t: now };
+      return ROAM[P_.roam.i];
+    };
     // 봇의 눈 (5-2 와 같은 셈): 시야 가로 107.5도, 세로 75도, 40m, 탄 판정 선. 내 몸 세 점 (선 몸)
     for (const e of enemies) {
       const ey = [e.x, e.y, e.z + e.h - 0.1];
@@ -790,7 +806,7 @@ async function playPart(part, partKey = part) {
             P_.lureShot = true;
           }
         }
-      } else goal = near ? [near.x, near.y] : null;
+      } else goal = near ? [near.x, near.y] : hunt();
     } else if (part === "wolf") {
       if (r.planted == null && myBomb?.carrier === me) {
         // 고른 지점의 설치 자리 (라운드마다 지점을 바꾼다)
@@ -810,7 +826,7 @@ async function playPart(part, partKey = part) {
       } else if (myBomb?.dropped?.at) goal = myBomb.dropped.at.slice(0, 2);
       else {
         const near = enemies.sort((a, b) => dist([a.x, a.y], [x, y]) - dist([b.x, b.y], [x, y]))[0];
-        goal = near ? [near.x, near.y] : null;
+        goal = near ? [near.x, near.y] : hunt();
       }
     } else {
       P_.hiding = false;

@@ -7,6 +7,7 @@
 //   cd harness && npm run seoulbots -- --local           # 이 맥 (배포처럼 시험 자리 길 없이 띄운 서버)
 //   cd harness && npm run seoulbots                      # 서울 게임 서버 (배포한 판)
 //   --minutes 10, --label 이름, --root <다른 작업 사본> (이 맥 판만)
+//   --people 10: 봇 없이 가짜 사람 열이 든 방 둘 (기획서 5-8 의 서울 틱 일. 모두 사람이라 벽 너머 정보 막기가 거르는 짝이 가장 많다)
 //
 // 서버 주소와 키는 찍지 않는다 (remote.mask, CLAUDE.md 9번).
 
@@ -24,6 +25,7 @@ const SRC = resolve(opt("--root", ROOT));
 const MINUTES = Number(opt("--minutes", 10));
 const LABEL = opt("--label", LOCAL ? "이맥" : "서울");
 const ROOMS = 2;
+const PEOPLE = Number(opt("--people", 1)); // 방마다 가짜 사람 수 (1 이면 봇 아홉이 채운다)
 // 금 (기획서 5-7 둘째 지시의 됐다, 재기 전에): 방 하나의 틱 일 99번째 8ms 이하 (5-5), 서버 틱 사이 33ms 넘은 1초 0
 const GOLD = { roomP99: 8, tickMs: 33, tickOver: 0 };
 const SERVICE = "hodlstrike";
@@ -65,9 +67,11 @@ const svc = async (p) => (LOCAL ? "로컬" : (await remote.ssh(`systemctl show -
 // ------------------------------------------------------------ 가짜 사람 (방마다 하나)
 const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false };
 const people = [];
-function person(i) {
-  const p = { i, ws: new WebSocket(url), welcome: null, room: null, seq: 0, closed: false, roster: null, rounds: 0 };
-  p.ws.onopen = () => p.ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: `틱재기${i}`, create: true, mode: "bomb", bots: true }));
+function person(i, room = null) {
+  const p = { i, ws: new WebSocket(url), welcome: null, room: null, seq: 0, closed: false, roster: null, rounds: 0, lead: !room };
+  // --people 1: 첫 화면의 '폭탄전 방 만들기' 와 같은 hello (봇이 채운다). 그 밖: 첫 사람이 봇 없이 열고 나머지는 방 이름으로 들어간다
+  const hello = room ? { room } : PEOPLE > 1 ? { create: true, mode: "bomb" } : { create: true, mode: "bomb", bots: true };
+  p.ws.onopen = () => p.ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: `틱재기${i}`, ...hello }));
   p.ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.t === "welcome") (p.welcome = m), (p.room = m.room);
@@ -103,14 +107,21 @@ let toAt;
 try {
   record.service = { active: await svc("ActiveState"), restartsBefore: await svc("NRestarts") };
   fromAt = await serverNow();
-  for (let i = 0; i < ROOMS; i++) person(i + 1);
+  for (let i = 0; i < ROOMS; i++) {
+    const lead = person(i * PEOPLE + 1);
+    if (PEOPLE > 1) {
+      const t = performance.now() + 10_000;
+      while (performance.now() < t && !lead.room) await wait(50);
+      for (let k = 1; k < PEOPLE; k++) person(i * PEOPLE + 1 + k, lead.room), await wait(150);
+    }
+  }
   const until = performance.now() + 20_000;
   while (performance.now() < until && !people.every((p) => p.roster)) await wait(100);
-  for (const p of people) log(`방 ${p.i}: ${p.welcome ? "들어감" : "못 들어감"}, 명단 ${p.roster?.length ?? 0} (봇 ${(p.roster ?? []).filter((x) => x.bot).length})`);
+  for (const p of people.filter((x) => x.lead)) log(`방 ${p.i}: ${p.welcome ? "들어감" : "못 들어감"}, 명단 ${p.roster?.length ?? 0} (봇 ${(p.roster ?? []).filter((x) => x.bot).length})`);
   const endAt = performance.now() + MINUTES * 60_000;
   while (performance.now() < endAt) {
     await wait(30_000);
-    log(`${Math.round((MINUTES * 60_000 - (endAt - performance.now())) / 1000)}초, 라운드 ${people.map((p) => p.rounds).join(", ")}, 끊김 ${people.filter((p) => p.closed).length}`);
+    log(`${Math.round((MINUTES * 60_000 - (endAt - performance.now())) / 1000)}초, 라운드 ${people.filter((p) => p.lead).map((p) => p.rounds).join(", ")}, 끊김 ${people.filter((p) => p.closed).length}`);
   }
   toAt = await serverNow();
   record.service.restartsAfter = await svc("NRestarts");
@@ -126,6 +137,7 @@ await wait(2500);
 // ------------------------------------------------------------ 서버 기록 읽기
 const lines = (await readStats()).filter((l) => l.t === "tick" && l.at >= fromAt + 5000 && l.at <= toAt);
 const names = new Set(people.map((p) => p.room).filter(Boolean));
+const leads = people.filter((p) => p.lead);
 const per = {}; // 방 → 1초 줄들
 for (const l of lines) for (const [name, w] of Object.entries(l.roomWork ?? {})) if (names.has(name)) (per[name] ??= []).push({ at: l.at, ...w });
 record.lines = lines.length;
@@ -149,7 +161,7 @@ const allOver8 = roomsList.reduce((s, r) => s + r.over8, 0);
 // 99번째 백분위가 8ms 이하 = 8ms 를 넘은 틱이 1% 이하 (방마다)
 const okRooms = roomsList.length === ROOMS && roomsList.every((r) => r.ticks > 0 && r.over8 <= r.ticks * 0.01);
 row(
-  `방 하나의 틱 일 99번째 백분위 (방 ${ROOMS}, 사람 하나 + 봇 아홉, ${MINUTES}분, 8ms 를 넘은 틱이 1% 이하인가)`,
+  `방 하나의 틱 일 99번째 백분위 (방 ${ROOMS}, ${PEOPLE > 1 ? `가짜 사람 ${PEOPLE}` : "사람 하나 + 봇 아홉"}, ${MINUTES}분, 8ms 를 넘은 틱이 1% 이하인가)`,
   measured ? roomsList.map((r) => `${r.people}+${r.bots}: 8ms 넘은 틱 ${r.over8} / ${r.ticks} (${((r.over8 / Math.max(1, r.ticks)) * 100).toFixed(2)}%), 16.7ms 넘은 ${r.over16}, 1초마다 99번째 가운데값 ${fmt(r.p99Median)}ms 가장 큰 ${fmt(r.p99Max)}ms, 가장 긴 틱 ${fmt(r.worst?.max)}ms`).join("; ") || "방 없음" : "못 잼 (1초 기록에 방마다 틱 일이 없다)",
   `${GOLD.roomP99}ms 이하`,
   measured && okRooms,
@@ -159,11 +171,11 @@ const maxGap = lines.reduce((m, l) => Math.max(m, l.max), 0);
 const work99 = lines.map((l) => l.work99).filter((v) => v != null).sort((a, b) => a - b);
 row(`서버 틱 사이가 ${GOLD.tickMs}ms 를 넘은 1초`, `${over.length} / ${lines.length}초 (가장 늦은 ${maxGap.toFixed(1)}ms, 서버 전체 틱 일 1초마다 99번째 가운데값 ${work99.length ? work99[Math.floor(work99.length / 2)].toFixed(2) : "-"}ms, 가장 긴 틱 일 ${lines.reduce((m, l) => Math.max(m, l.work), 0).toFixed(1)}ms)`, `${GOLD.tickOver}`, lines.length > 30 && over.length === GOLD.tickOver);
 row("서버 다시 켜짐", `${record.service.restartsBefore ?? "-"} → ${record.service.restartsAfter ?? "-"}`, "같다", LOCAL || record.service.restartsBefore === record.service.restartsAfter);
-row("방에 봇이 찼다", people.map((p) => `${p.roster?.length ?? 0} (봇 ${(p.roster ?? []).filter((x) => x.bot).length})`).join(", "), "방마다 10 (봇 9)", people.every((p) => p.roster?.length === 10));
+row(PEOPLE > 1 ? "방에 사람이 찼다" : "방에 봇이 찼다", leads.map((p) => `${p.roster?.length ?? 0} (봇 ${(p.roster ?? []).filter((x) => x.bot).length})`).join(", "), PEOPLE > 1 ? `방마다 ${PEOPLE} (봇 0)` : "방마다 10 (봇 9)", leads.every((p) => p.roster?.length === (PEOPLE > 1 ? PEOPLE : 10)));
 // 가장 긴 틱의 나눔 (참고): 방 진행, 봇 (세상 만들기, 감각, 판단과 몸), 길 찾기와 시선 셈 부른 수
 if (worstRoom?.worst?.worst) {
   const w = worstRoom.worst.worst;
-  row("가장 긴 방 틱의 나눔 (참고)", `${fmt(w.total)}ms = 방 진행 ${fmt(w.room)} (sim ${fmt(w.sim)}, 판정 ${fmt(w.judge)}, 라운드 ${fmt(w.rounds)}, snap ${fmt(w.snap)}) + 봇 ${fmt(w.bots)} (세상 ${fmt(w.world)}, 감각 ${fmt(w.sense)}, 판단과 몸 ${fmt(w.think)}, 길 찾기 ${w.route ?? "-"}번, 시선 ${w.line ?? "-"}번), 상태 ${w.phase}, 틱 ${w.tick}`, "참고", true);
+  row("가장 긴 방 틱의 나눔 (참고)", `${fmt(w.total)}ms = 방 진행 ${fmt(w.room)} (sim ${fmt(w.sim)}, 판정 ${fmt(w.judge)}, 라운드 ${fmt(w.rounds)}, snap ${fmt(w.snap)}${w.sight != null ? ` 가운데 막기 ${fmt(w.sight)}` : ""}) + 봇 ${fmt(w.bots)} (세상 ${fmt(w.world)}, 감각 ${fmt(w.sense)}, 판단과 몸 ${fmt(w.think)}, 길 찾기 ${w.route ?? "-"}번, 시선 ${w.line ?? "-"}번), 상태 ${w.phase}, 틱 ${w.tick}`, "참고", true);
 }
 // 16.7ms 넘은 틱의 나눔 (1초마다 가장 긴 틱 가운데 16.7ms 를 넘은 것들, 참고)
 const big = Object.values(per).flat().filter((x) => x.max > 1000 / 60).map((x) => x.worst);

@@ -106,7 +106,8 @@ export function createBombView({ scene, load, sounds, positionOf, onExplode }) {
         st[key] ??= who.since;
         if (st[key] < roomNow - 30) st[key] = roomNow;
         while (roomNow >= st[key]) {
-          const at = positionOf(who.id);
+          // 받은 자리가 없으면 (벽 너머라 snap 에서 빠진 사람, 기획서 5-8) 서버가 round 에 실은 그 일을 시작한 자리
+          const at = positionOf(who.id) ?? who.at ?? null;
           if (at) play(at);
           st[key] += sec * 60;
         }

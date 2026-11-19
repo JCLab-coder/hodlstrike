@@ -27,6 +27,9 @@ import { tickDigest } from "../../shared/sim/digest.js";
 import { bodyHeight } from "../../shared/sim/player.js";
 import { DROP_SLACK, INPUT_BUFFER, OWED_TICKS, PROTOCOL, SEAT_HOLD_SECONDS, SNAP_TICKS, TEAMS, TEAM_MAX, TEAM_SPAWNS, decodeOther, encodeOther, foldDropped, heldInput, neutralInput } from "../../shared/net/protocol.js";
 import { createHistory, othersAt, rewindOf } from "../../shared/net/lagcomp.js";
+import { seenEye, sightRadius, singleEye, wideEyes } from "../../shared/net/sight.js";
+import { overheadPose } from "../../shared/net/overhead.js";
+import { botMapOf } from "./botmap.js";
 import { shownHitboxes } from "../../shared/sim/versus.js";
 
 const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래된 것부터 버린다
@@ -174,7 +177,7 @@ export function pushInput(seat, seq, input, vt = null) {
 // extra: 더 실을 것 (무기 고르기의 keepView)
 export function welcome(room, seat, resumed, extra = {}) {
   const w = { t: "welcome", protocol: PROTOCOL, id: seat.id, token: seat.token, resumed, room: room.name, mode: room.mode, name: seat.name, team: seat.team, map: room.map, seed: seat.seed, spawn: seat.spawn, tickRate: TICK_RATE, tick: seat.game.tick, ack: seat.appliedSeq, digest: seat.lastDigest, ...seat.rules };
-  if (room.match) w.round = roundMessage(room.match, room.tick, seat.team);
+  if (room.match) w.round = roundFor(room, room.tick, seat.team);
   return { ...w, ...extra };
 }
 
@@ -217,9 +220,22 @@ function stepRoundOf(room, rt) {
   if (m.changed) {
     m.changed = false;
     // 팀마다 따로 (폭탄 주인과 떨어진 자리는 공격팀에게만, 기획서 4-3)
-    const msgs = Object.fromEntries(TEAMS.map((t) => [t, roundMessage(m, rt, t)]));
+    const msgs = Object.fromEntries(TEAMS.map((t) => [t, roundFor(room, rt, t)]));
     for (const seat of room.seats.values()) seat.conn?.send(msgs[seat.team]);
   }
+}
+
+// 사람 화면에 보내는 round 소식: 설치와 해체에 그 일을 시작한 사람의 발 자리(at)를 싣는다 (기획서 5-8). 화면은 설치 중 숫자판 소리와
+// 해체 딸깍을 그 사람의 받은 자리에서 내는데, 벽 너머라 snap 에서 빠진 사람은 자리가 없다. 설치와 해체는 0.1m 넘게 움직이면 끊기므로
+// 시작할 때의 자리가 소리의 자리다. 봇의 감각(senseWorld)은 roundMessage 그대로 (서버의 자리로 듣는다)
+function roundFor(room, rt, team) {
+  const msg = roundMessage(room.match, rt, team);
+  for (const k of ["planting", "defusing"]) {
+    const w = msg.bomb[k];
+    const p = w && room.seats.get(w.id)?.game.player;
+    if (p) w.at = [cm(p.x), cm(p.y), cm(p.z)];
+  }
+  return msg;
 }
 
 // 점수판 소식: [id, 쓰러뜨린 수, 쓰러진 수, 핑(ms, 서버가 잰 게임 안 왕복의 마지막 값, 없으면 null)]
@@ -308,6 +324,47 @@ function bodiesOf(room, me) {
     if (s === me || !s.conn || s.game.health.dead) continue;
     const p = s.game.player;
     out.push({ x: p.x, y: p.y, z: p.z, h: bodyHeight(p) });
+  }
+  return out;
+}
+
+// 벽 너머 정보 막기 (기획서 5-8, shared/net/sight.js): 받는 사람의 넓힌 눈. 폭탄전에서 쓰러졌으면 구경 대상의 눈 (화면이 보낸 watch 가
+// 같은 팀이고 쓰러지지 않았으면 그 사람, 아니면 화면과 같은 차례로 가장 작은 번호), 아무도 없으면 쓰러진 자리 위 내려다보는 눈 하나
+function sightEyes(room, map, seat) {
+  const g = seat.game;
+  const R = sightRadius(seat.ping);
+  if (room.match && g.health.dead) {
+    let target = null;
+    let first = null;
+    for (const s of room.seats.values()) {
+      if (s === seat || s.team !== seat.team || s.game.health.dead) continue;
+      if (s.id === seat.watch) target = s;
+      if (!first || s.id < first.id) first = s;
+    }
+    const t = target ?? first;
+    if (t) return wideEyes(map, t.game.player, eyePosition(t.game.player), R);
+    const o = overheadPose(g.player, room.boxes);
+    return singleEye([o.x, o.y, o.z]);
+  }
+  return wideEyes(map, g.player, eyePosition(g.player), R);
+}
+
+// seat 에게 보낼 다른 사람 (everyone: [id, 보낼 모양, 자리]). 같은 팀은 모두, 상대는 넓힌 눈에서 보이는 사람만.
+// 봇 자리는 거르지 않는다 (받은 snap 을 읽지 않는다). 하네스가 room.sightAll 을 켜면 봇 자리도 사람처럼 거른다
+function othersFor(room, seat, everyone) {
+  if (seat.bot && !room.sightAll) return everyone.filter(([id]) => id !== seat.id).map(([, o]) => o);
+  const map = botMapOf(room.plan);
+  const eyes = sightEyes(room, map, seat);
+  const hint = (seat.sightHint ??= new Map());
+  const out = [];
+  for (const [id, o, s] of everyone) {
+    if (s === seat) continue;
+    if (s.team === seat.team) {
+      out.push(o);
+      continue;
+    }
+    const k = seenEye(map, eyes, s.game.player, bodyHeight(s.game.player), hint.get(id) ?? 0);
+    if (k >= 0) hint.set(id, k), out.push(o);
   }
   return out;
 }
@@ -452,9 +509,10 @@ export function stepRoom(room) {
   if (room.match) stepRoundOf(room, rt);
   const pt3 = performance.now();
   // SNAP_TICKS 틱마다: 내 입력 차례, 지문, 같은 방 다른 사람(붙어 있든 끊겨서 서 있든 자리가 있는 사람 모두. 끊긴 사람은 멈춘 채
-  // 그 자리에 보인다), 그동안 난 다른 사람의 발소리
+  // 그 자리에 보인다. 상대는 넓힌 눈에서 보이는 사람만, 기획서 5-8), 그동안 난 다른 사람의 발소리
+  let sightMs = 0;
   if (rt % SNAP_TICKS === 0) {
-    const everyone = [...room.seats.values()].map((s) => [s.id, shown(s)]);
+    const everyone = [...room.seats.values()].map((s) => [s.id, shown(s), s]);
     // 렉 보정의 기록 (기획서 5-6): 보낸 것과 같은 값 (encodeOther 의 mm 를 decodeOther 로, 화면이 받는 수와 같다)
     const t0 = room.lagTimes ? performance.now() : 0;
     room.history.push(rt, new Map(everyone.map(([id, o]) => [id, decodeOther(o)])));
@@ -464,7 +522,11 @@ export function stepRoom(room) {
     for (const s of room.seats.values()) for (const gr of s.game.grenades) nades.push([s.id, gr.id, gr.type, cm(gr.x), cm(gr.y), cm(gr.z), gr.resting ? 1 : 0]);
     for (const seat of room.seats.values()) {
       if (!seat.conn) continue;
-      const snap = { t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others: everyone.filter(([id]) => id !== seat.id).map(([, o]) => o), steps: room.steps.filter((s) => s[0] !== seat.id) };
+      // 벽 너머 정보 막기 (기획서 5-8): 자리만 거른다. 소리와 소식(steps, shots, bursts, nades, hits, spawns)은 그대로
+      const ts = performance.now();
+      const others = othersFor(room, seat, everyone);
+      sightMs += performance.now() - ts;
+      const snap = { t: "snap", rt, tick: seat.game.tick, applied: seat.applied, digest: seat.lastDigest, others, steps: room.steps.filter((s) => s[0] !== seat.id) };
       const shots = room.shots.filter((s) => s[0] !== seat.id);
       const bursts = room.bursts.filter((s) => s[0] !== seat.id);
       if (shots.length) snap.shots = shots;
@@ -498,7 +560,9 @@ export function stepRoom(room) {
     for (const seat of room.seats.values()) seat.conn?.send(b);
   }
   const pt4 = performance.now();
-  room.roomPart = { sim: pt1 - pt0, judge: pt2 - pt1, rounds: pt3 - pt2, snap: pt4 - pt3, seats: room.seats.size };
+  // sight: snap 안의 벽 너머 정보 막기 (기획서 5-8). 하네스가 room.sightTimes 를 켜면 틱마다 적는다 (harness/wallhide.mjs)
+  room.roomPart = { sim: pt1 - pt0, judge: pt2 - pt1, rounds: pt3 - pt2, snap: pt4 - pt3, sight: sightMs, seats: room.seats.size };
+  room.sightTimes?.push(sightMs);
   if (room.seats.size === 0) room.emptySince ??= room.tick;
   room.tick += 1;
   return count;

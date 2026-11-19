@@ -101,11 +101,13 @@ async function openWindow(url) {
 const shot = (page, name) => page.screenshot({ path: join(out, `${name}.jpg`), type: "jpeg", quality: 85 });
 const logText = (page) => page.evaluate(() => [...(document.querySelectorAll("#chat-log > *") ?? [])].map((n) => n.textContent));
 
-// 같은 방의 가짜 관찰자: 서버가 보내 주는 다른 사람의 자리와 방 사람 목록
+// 같은 방의 가짜 관찰자: 서버가 보내 주는 다른 사람의 자리와 방 사람 목록.
+// (2026-11-19 5-8 에서 바꿈) 관찰자는 B 와 같은 팀(적호)으로 든다. 서버가 벽 너머 상대 자리를 빼게 되어, 팀을 고르지 않은 관찰자는
+// 셋째로 들어 청랑(B 의 상대)이 되고 B 의 자리를 받지 못했다 (처음 값: '못 잼 (관찰자가 B 의 자리를 받지 못했다)' 두 줄). 같은 팀은 늘 받는다.
 function observer(room) {
   const o = { others: new Map(), roster: [] };
   const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: "관찰", room }));
+  ws.onopen = () => ws.send(JSON.stringify({ t: "hello", protocol: PROTOCOL, name: "관찰", room, team: "tiger" }));
   ws.onmessage = (e) => {
     const msg = JSON.parse(e.data);
     if (msg.t === "roster") o.roster = msg.players;

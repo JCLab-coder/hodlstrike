@@ -109,6 +109,12 @@ export function receive(lobby, conn, text) {
     room.rosterDirty = true;
     return "ok";
   }
+  // 구경하는 사람 (기획서 5-8, 규약 판 19): 쓰러져 구경하는 화면이 보는 사람을 바꿀 때. snap 의 상대 자리를 그 사람의 눈으로 거른다
+  // (room.js 의 sightEyes 가 같은 팀이고 쓰러지지 않았는지 본다. 아니면 화면과 같은 차례의 첫 사람)
+  if (msg.t === "watch") {
+    seat.watch = Number.isInteger(msg.id) ? msg.id : null;
+    return "ok";
+  }
   // 무기 고르기 (기획서 4-6): 폭탄전 방의 준비일 때만 받는다. 그 밖에는 읽지 않는다
   if (msg.t === "pick") return pickPrimary(room, seat, msg.weapon) ? "ok" : "ignored";
   if (msg.t === "bye") {

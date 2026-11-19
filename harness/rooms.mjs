@@ -186,14 +186,20 @@ try {
       for (const id of b.othersSeen.keys()) if (!mine.has(id)) foreign += 1;
       for (const ro of b.rosters) for (const p of ro.players ?? []) if (!p.name.startsWith(`r${x.r}p`)) foreign += 1;
       const mates = [...mine].filter((id) => id !== b.welcome?.id);
-      if (mates.length === GOLD.perRoom - 1 && mates.every((id) => b.othersSeen.get(id) > 0)) sawAll += 1;
+      // 같은 팀은 snap 의 자리로, 상대는 snap 의 자리나 방 사람 목록으로 (2026-11-19 기획서 5-8: 서버가 벽 너머 상대의 자리를 빼므로
+      // 상대는 snap 에 없을 수 있다. 처음 셈 '모두 snap 의 자리' 는 막기 뒤 0 / 40 으로 떨어졌다. 섞이지 않았는지는 위 줄이 지킨다)
+      const last = b.rosters.at(-1)?.players ?? [];
+      const teamOf = (id) => last.find((p) => p.id === id)?.team;
+      const mine2 = teamOf(b.welcome?.id);
+      const known = (id) => b.othersSeen.get(id) > 0 || (teamOf(id) != null && teamOf(id) !== mine2);
+      if (mates.length === GOLD.perRoom - 1 && mates.every(known)) sawAll += 1;
     }
   }
   const joined = all.filter((b) => b.welcome).length;
   const distinct = new Set(rooms.map((x) => x.name)).size;
   row(`섞임: ${GOLD.rooms * GOLD.perRoom}명이 방 ${GOLD.rooms}개에 들어옴`, `들어옴 ${joined}, 다른 방 이름 ${distinct}개`, `${GOLD.rooms * GOLD.perRoom}, ${GOLD.rooms}개`, joined === GOLD.rooms * GOLD.perRoom && distinct === GOLD.rooms);
   row(`섞임: ${mixS.toFixed(0)}초 동안 다른 방 사람이 나온 번`, `${foreign} (다른 방으로 들어간 사람 ${wrongRoom})`, "0, 0", foreign === 0 && wrongRoom === 0 && joined > 0);
-  row("섞임: 같은 방 4명을 모두 봄 (틱의 다른 사람 자리)", `${sawAll} / ${joined}`, `${GOLD.rooms * GOLD.perRoom} / ${GOLD.rooms * GOLD.perRoom}`, sawAll === GOLD.rooms * GOLD.perRoom);
+  row("섞임: 같은 방 4명을 모두 앎 (같은 팀은 snap 의 자리, 상대는 snap 의 자리나 방 사람 목록)", `${sawAll} / ${joined}`, `${GOLD.rooms * GOLD.perRoom} / ${GOLD.rooms * GOLD.perRoom}`, sawAll === GOLD.rooms * GOLD.perRoom);
 
   const fullJoined = fullMembers.filter((b) => b.welcome).length;
   row(`꽉 참: ${GOLD.roomMax}명이 찬 방에 11번째`, `찬 사람 ${fullJoined}, 11번째 ${eleventh.welcome ? "들어감" : eleventh.error ? `거절 (${eleventh.error.code})` : "답 없음"}`, `${GOLD.roomMax}, 거절 (full)`, fullJoined === GOLD.roomMax && !eleventh.welcome && eleventh.error?.code === "full");

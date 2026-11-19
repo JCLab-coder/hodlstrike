@@ -1226,6 +1226,41 @@ export function lineBlocked(m, a, b) {
   });
 }
 
+// 탄 막는 상자 n 의 발자국을 (위에서 본) 선분 a-b 가 가로지르는가. 끝이 발자국 안이면 거짓 (rayBox 는 상자 안에서 시작한 줄을 막지 않는다).
+// 발자국을 0.1mm 줄여 모서리를 스치는 줄은 가로지르지 않은 것으로 본다
+const WALL_E = 1e-4;
+function crossesFoot(q, a, b) {
+  const ax = a[0] - q.cx;
+  const ay = a[1] - q.cy;
+  const ex = b[0] - q.cx;
+  const ey = b[1] - q.cy;
+  const lax = q.c * ax + q.s * ay;
+  const lay = -q.s * ax + q.c * ay;
+  const lex = q.c * ex + q.s * ey;
+  const ley = -q.s * ex + q.c * ey;
+  if ((Math.abs(lax) <= q.hx + WALL_E && Math.abs(lay) <= q.hy + WALL_E) || (Math.abs(lex) <= q.hx + WALL_E && Math.abs(ley) <= q.hy + WALL_E)) return false;
+  return segRectDist(lax, lay, lex, ley, q.hx - WALL_E, q.hy - WALL_E) === 0;
+}
+
+/** a 에서 b 까지 (위에서 본 줄) 높이 zLo ~ zHi 를 모두 덮는 탄 막는 상자를 가로지르면 그 상자 번호, 없으면 -1. 있으면 끝이 a, b 위에 있고
+ *  높이가 그 사이인 어느 3D 줄도 lineBlocked 가 막혔다고 한다 (벽 너머 정보 막기의 지름길, 기획서 5-8) */
+export function wallBetween(m, a, b, zLo, zHi) {
+  const gen = ++m.shotGen;
+  let hit = -1;
+  walkBins(m, a, b, m.shotBins, (n) => {
+    if (m.shotStamp[n] === gen) return true;
+    m.shotStamp[n] = gen;
+    const q = m.shotFast[n];
+    if (q.zMin > zLo || q.zMax < zHi || !crossesFoot(q, a, b)) return true;
+    hit = n;
+    return false;
+  });
+  return hit;
+}
+
+/** wallBetween 이 돌려준 상자 n 이 다른 선분 a-b 도 가로지르는가 (높이는 이미 덮는다고 본 것) */
+export const wallCrosses = (m, n, a, b) => crossesFoot(m.shotFast[n], a, b);
+
 /** 걷는 칸(끝 칸 말고) 가운데 아무 자리. rng: 0 ~ 1 을 내는 함수 (씨앗을 정한 것) */
 export function randomSpot(m, rng) {
   for (let k = 0; k < 4000; k++) {

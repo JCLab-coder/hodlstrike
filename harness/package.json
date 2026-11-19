@@ -114,7 +114,9 @@
     "roomlist": "node roomlist.mjs",
     "mapwell": "node mapwell.mjs",
     "botpick": "node botpick.mjs",
-    "killboard": "node killboard.mjs"
+    "killboard": "node killboard.mjs",
+    "wallhide": "node wallhide.mjs",
+    "wallhidelive": "node wallhidelive.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.63.0"

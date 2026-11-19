@@ -8,21 +8,16 @@
 //  - 사람이 모두 나가면 봇도 모두 뺀다 (빈 방을 봇이 돌리지 않는다)
 // 같은 팀 봇끼리 아는 것은 팀 알림판(room.calls) 하나: 사람이 팀 채팅으로 알릴 만큼 (가는 지점, 지키는 지점, 본 상대의 자리).
 
-import { buildBotMap } from "../../shared/bot/map.js";
 import { createSenses, perceive } from "../../shared/bot/senses.js";
 import { createBot, think } from "../../shared/bot/bot.js";
-import { warmStages } from "../../shared/bot/mind.js";
 import { botName } from "../../shared/bot/names.js";
 import { boardOf, createBoards, post } from "../../shared/bot/team.js";
 import { TEAMS, TEAM_MAX, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pushInput, removeSeat, senseWorld, stepRoom } from "./room.js";
+import { botMapOf } from "./botmap.js";
 
-const maps = new WeakMap(); // 평면도 → 봇의 지도 (서버가 켜진 뒤 처음 봇을 앉힐 때 한 번 만든다, 0.7 ~ 1.7초)
-export function botMapOf(plan) {
-  let m = maps.get(plan);
-  if (!m) maps.set(plan, (m = buildBotMap(plan))), warmStages(m);
-  return m;
-}
+// 평면도 → 봇의 지도 (서버가 켜진 뒤 처음 쓸 때 한 번 만든다, 0.7 ~ 1.7초). 벽 너머 정보 막기(5-8)도 같은 지도를 쓴다
+export { botMapOf };
 
 // 방 하나가 한 틱에 새로 셈할 길 수 (2026-11-16, 기억에 있는 길은 세지 않는다). 이 맥에서 새 길 하나가 0.5 ~ 2ms, 서울 small 기계는
 // 그 서너 배라 셋이면 한 틱 봇 판단에 길 찾기가 10ms 를 넘지 않는다 (서버 틱 16.7ms 안)

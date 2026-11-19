@@ -940,12 +940,16 @@ function updateOthers(tickNow) {
   // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/humanplay.mjs, newcomer.mjs): 쓰러진 사람의 군인 그림이 누워 있는가 (기획서 5-7)
   const d = peers.downs();
   if (document.body.dataset.downs !== d) document.body.dataset.downs = d;
+  // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/wallhidelive.mjs): 이 장이 이어 그린 방 시각과 그린 다른 사람 id
+  // (벽 너머 정보 막기, 기획서 5-8. 받은 snap 에 든 것만 그리므로 snap 보다 더 알려 주는 것이 없다)
+  document.body.dataset.peers = `${(online.sampleRt ?? 0).toFixed(3)}:${lastOthers.map((o) => o.id).join(",")}`;
 }
 
 // 죽은 뒤 구경 (기획서 4-5, view/spectate.js): 폭탄전 방에서 내 판이 쓰러져 있고 다시 태어나지 않는 동안, 같은 팀 산 사람의 눈으로.
 // 마우스 왼쪽 버튼 다음, 오른쪽 버튼 앞. 같은 팀이 모두 쓰러지면 쓰러진 자리 위에서 내려다본다. 보는 사람의 군인 그림은 숨긴다
 const spectate = createSpectate();
 let spectating = false;
+let sentWatch; // 서버에 알린 구경 대상 (처음은 알리지 않은 상태)
 const specEl = { box: document.querySelector("#spectate"), who: document.querySelector("#spectate-who"), hint: document.querySelector("#spectate-hint"), all: document.querySelector("#spectate-all") };
 document.addEventListener("mousedown", (e) => {
   if (!spectating || !input.locked || input.typing) return;
@@ -964,6 +968,7 @@ function updateSpectate() {
     if (spectating) {
       if (spectate.target != null) showPeer(spectate.target, true);
       spectate.reset();
+      sentWatch = undefined;
       specEl.box.hidden = true;
       delete document.body.dataset.spectate;
       delete document.body.dataset.spectatePool;
@@ -974,6 +979,8 @@ function updateSpectate() {
   spectating = true;
   const before = spectate.target;
   const v = spectate.frame(lastOthers, online.team, player, game.boxes);
+  // 보는 사람이 바뀌면 서버에 알린다 (기획서 5-8: 서버가 snap 의 상대 자리를 그 사람의 눈으로 거른다)
+  if (v.target !== sentWatch) online.watch((sentWatch = v.target));
   if (before != null && before !== v.target) showPeer(before, true);
   if (v.target != null) showPeer(v.target, false);
   const p = v.pose;

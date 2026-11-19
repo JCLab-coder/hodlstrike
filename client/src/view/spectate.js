@@ -5,12 +5,12 @@
 //  - 시점: 그 사람의 자리, 눈높이 = 몸 높이 - EYE_BELOW_TOP (sim 과 같다: 서 있으면 1.7, 앉으면 1.05), 시선은 그 사람의 yaw 와 pitch
 //  - 같은 팀이 모두 쓰러지면: 내가 쓰러진 자리의 OVERHEAD.up 위에서 바로 내려다본다
 
-import { PLAYER, VIEW } from "../config.js";
-import { nearBoxes } from "../../../shared/sim/collision.js";
+import { PLAYER } from "../config.js";
+import { OVERHEAD, overheadPose } from "../../../shared/net/overhead.js";
+
+export { OVERHEAD, overheadPose }; // 내려다보기 셈은 서버의 벽 너머 정보 막기(5-8)와 함께 쓰려고 shared 로 옮겼다
 
 export const EYE_BELOW_TOP = PLAYER.height - PLAYER.eyeHeight; // 0.1m (앉아도 crouchHeight - crouchEyeHeight 가 같다)
-// 지붕이나 천장이 7m 보다 낮으면 그 0.3m 아래 (몸보다 1m 넘게 위의 것만, 그 자리 둘레 margin 안의 것까지: 살 지붕의 틈으로 보지 않게)
-export const OVERHEAD = { up: 7, belowRoof: 0.3, above: 1.0, margin: 0.6 };
 
 // others: 이어 그린 다른 사람들 [{ id, team, dead, ... }], team: 내 팀
 export function spectatePool(others, team) {
@@ -31,21 +31,6 @@ export function nextTarget(pool, current, dir = 1) {
 // 그 사람의 눈 [x, y, z] 과 시선
 export function spectatePose(o) {
   return { x: o.x, y: o.y, z: o.z + o.h - EYE_BELOW_TOP, yaw: o.yaw, pitch: o.pitch };
-}
-
-// 쓰러진 자리 위에서 내려다보는 시점. boxes 가 있으면 그 자리 위의 가장 낮은 지붕이나 천장 아래로
-export function overheadPose(p, boxes = null) {
-  let top = p.z + OVERHEAD.up;
-  const r = OVERHEAD.margin;
-  for (const b of boxes ? nearBoxes(boxes, p.x, p.y, r + 0.5) : []) {
-    if (b.zMin < p.z + OVERHEAD.above || b.zMin - OVERHEAD.belowRoof >= top) continue;
-    const c = Math.cos(-(b.yaw ?? 0));
-    const s = Math.sin(-(b.yaw ?? 0));
-    const dx = p.x - b.cx;
-    const dy = p.y - b.cy;
-    if (Math.abs(dx * c - dy * s) <= b.hx + r && Math.abs(dx * s + dy * c) <= b.hy + r) top = b.zMin - OVERHEAD.belowRoof;
-  }
-  return { x: p.x, y: p.y, z: top, yaw: p.yaw, pitch: -VIEW.pitchLimit };
 }
 
 // 구경하는 상태. 화면 한 장마다 frame(others, team, me) 로 지금 볼 시점을 돌려준다 ({ target, pose } 또는 overhead)

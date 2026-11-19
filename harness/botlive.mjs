@@ -547,11 +547,17 @@ await scene("reload", "숨어서 장전", () => {
   await lookAt([r.o[0], r.o[1], 1.0], 0.05);
   await wait(2600); // 봇이 땅에 쏘는 동안
   const F = fakes["적"];
-  const go = async (to) => {
+  // 가짜 상대의 자리는 사람 창이 받은 snap 에서 읽는다. (2026-11-19 5-8 에서 바꿈) 서버가 벽 너머 상대 자리를 빼게 되어 숨은 자리의 상대는
+  // 사람 창에 없다. 처음 판은 자리를 모르면 방향을 정하지 않고 걸어 엉뚱한 쪽으로 가, 봇이 쏜 발이 0 이 되었다 (처음 값: '봇이 나온 상대에게
+  // 쏜 발 0'). 자리를 모르면 숨은 자리에서 나올 자리로 곧게 걷고 (walkLine 으로 고른 길), 숨으러 갈 때는 사람 창에서 사라지면 숨은 것으로 본다
+  const go = async (to, from) => {
     const t0 = Date.now();
+    let seen = false;
+    F.ctrl.yaw = bearing(from, to);
     while (Date.now() - t0 < 4000) {
       const o = (await L()).others.find((x) => x[0] === F.id);
-      if (o) F.ctrl.yaw = bearing([o[2], o[3]], to);
+      if (o) (F.ctrl.yaw = bearing([o[2], o[3]], to)), (seen = true);
+      else if (seen && to === r.hid) break;
       F.ctrl.forward = true;
       if (o && dist([o[2], o[3]], to) < 0.3) break;
       await wait(20);
@@ -560,10 +566,10 @@ await scene("reload", "숨어서 장전", () => {
   };
   const shotsOf = async () => (await page.evaluate((id) => window.__live.shots.filter((x) => x.s[0] === id).length, bot));
   const s0 = await shotsOf();
-  await go(r.vis);
+  await go(r.vis, r.hid);
   const t1 = Date.now();
   while (Date.now() - t1 < 3000 && (await shotsOf()) === s0) await wait(20);
-  await go(r.hid);
+  await go(r.hid, r.vis);
   mark("상대가 숨음");
   await wait(5000);
   const fired = (await shotsOf()) - s0;

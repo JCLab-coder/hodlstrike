@@ -42,6 +42,9 @@
 #     배포 빌드 세 창의 spectatelive.mjs 는 편 마무리)
 # 23) 무기 고르기와 기관단총 (harness 의 npm run loadout, 기획서 4-6, 수치표, 서버 판정의 20m 와 5m 피해, 연사, 준비에만 고르기. 1초쯤.
 #     배포 빌드에서 메뉴를 누르는 picklive.mjs 는 편 마무리)
+# 23-2) 벽 너머 정보 막기 (harness 의 node wallhide.mjs --rounds 40 --events 40, 기획서 5-8. 봇 대 봇 40라운드의 snap 에서 막힌 채 보낸
+#     상대 자리, 소식 그대로, 막힌 상대의 발소리, 설치 해체 소리 자리, 구경, 받는 양, 막기 셈 시간, 그리고 왕복 100ms 흔들림 30ms 의
+#     모퉁이 나옴과 내밈 40번씩. docs/봇.md 3.12, docs/하네스.md 56장, 3분쯤. 1,000라운드와 200번, 실제 크롬 wallhidelive.mjs 는 편 마무리)
 # 24) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
 #     150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)와 사진, 한 판, 실제 크롬 프레임은 편을 마무리할 때
 #     harness 의 npm run finish 로 돈다 (docs/하네스.md 17).
@@ -143,6 +146,7 @@ echo "[커밋 전 검사 22/24] 죽은 뒤 구경" >&2
 
 echo "[커밋 전 검사 23/24] 무기 고르기와 기관단총" >&2
 (cd harness && node loadout.mjs) >&2 || fail "무기 고르기 검사가 실패했다 (위 표의 × 줄. 기획서 4-6 의 '됐다', docs/하네스.md 51.6)"
+(cd harness && node wallhide.mjs --rounds 40 --events 40) >&2 || fail "벽 너머 정보 막기 검사가 실패했다 (위 표의 × 줄. 기획서 5-8 의 '됐다', docs/하네스.md 56장)"
 
 echo "[커밋 전 검사 24/24] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
 (cd harness && node verify.mjs --quick) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"
