@@ -9,6 +9,13 @@ import { pathToFileURL } from "node:url";
 
 import { loadSrc } from "./botsenselib.mjs";
 
+// 제자리의 까닭 가르기 (2026-11-19 저자 지시, 기획서 5-9 더함): 그 틱의 몸 상태. 던지는 중 [단계, 쥔 틱, 굴린 후보 / 후보], 비켜 기다림, 간격 기다림, 싸움
+function standWhy(brain, rt) {
+  const b = brain.body;
+  const n = b.nade;
+  return { nade: n ? [n.stage, rt - (n.since ?? rt), n.sim ? `${n.sim.i}/${n.sim.cands.length}` : null, n.moveTo ? "옮김" : null] : null, yield: b.waited ?? 0, gap: b.gapWait ?? 0, eng: !!b.eng, stuckGoal: b.stuckOnGoal ?? 0, goal: brain.intent?.goal ? brain.intent.goal.slice(0, 2).map((v) => +v.toFixed(1)) : null, look: !!brain.intent?.look, flags: Object.keys(brain.intent ?? {}).filter((k) => brain.intent[k] === true), arrived: b.arrivedAt ?? null, routeLeft: b.route ? b.route.length - (b.ri ?? 0) : null };
+}
+
 const { root, rounds, seed, level = "normal" } = workerData;
 const mods = await loadSrc(root);
 const at = (p) => pathToFileURL(join(root, p)).href;
@@ -381,7 +388,7 @@ if (!BOTS) {
           z.pts.push([p.x, p.y]);
           if (z.pts.length > 120) z.pts.shift();
           if (z.hold > 0) z.hold--;
-          else if (z.pts.length === 120 && z.pts.every(([x, y]) => Math.hypot(x - z.pts[0][0], y - z.pts[0][1]) < 0.3)) (stand++, (z.hold = 120), standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
+          else if (z.pts.length === 120 && z.pts.every(([x, y]) => Math.hypot(x - z.pts[0][0], y - z.pts[0][1]) < 0.3)) (stand++, (z.hold = 120), standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, why: standWhy(s.bot.brain, rt), keys: [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
         } else z.pts = [];
         let w = win.get(s.id);
         if (!w) win.set(s.id, (w = { pts: [], keys: [], hold: 0 }));

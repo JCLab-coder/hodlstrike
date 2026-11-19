@@ -21,6 +21,7 @@ export function think(bot, pc) {
   const r = pc.round;
   if (r && r.phase === "prep" && bot.pickedRound !== `${r.round}:${r.since}`) (pick = "rifle"), (bot.pickedRound = `${r.round}:${r.since}`);
   bot.task = intent.task;
+  bot.intent = intent; // 하네스가 읽는 기록 (제자리 까닭 가르기, 2026-11-19). 하는 일에는 쓰지 않는다
   // 팀 알림판에 할 말 (5-4, shared/bot/team.js)
   const say = bot.mind.say.length ? bot.mind.say.splice(0) : null;
   return { input, pick, task: intent.task, say };

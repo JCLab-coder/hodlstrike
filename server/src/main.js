@@ -185,7 +185,7 @@ function onTick() {
   lastTickAt = t;
   lastTickCpu = c0;
   const events = stepLobby(lobby);
-  harnessHook?.(events);
+  harnessHook?.(events, lobby);
   const work = performance.now() - t;
   if (STATS) (workTicks.push(work), (prevWorkCpu = cpuNow() - c0));
   if (ADMIT) admitWork.push(work);

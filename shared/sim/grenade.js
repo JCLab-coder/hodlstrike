@@ -15,10 +15,27 @@ export function createGrenade(id, type, pos, vel, tick, fuseTicks) {
   return { id, type, x: pos[0], y: pos[1], z: pos[2], vx: vel[0], vy: vel[1], vz: vel[2], thrownTick: tick, burstTick: tick + fuseTicks, resting: false };
 }
 
+// 상자마다 한 번만 셈해 두는 것 (2026-11-19, 기획서 5-9 의 '느려진 느낌'): 돌린 각의 cos, sin (dm 의 같은 함수라 값이 같다) 과 평면의 둘레 원 반지름.
+// 봇이 던지기 전에 수류탄을 미리 굴리는 셈(shared/bot/body.js 의 simLand)이 틱마다 상자마다 이것을 다시 셈해 싸움이 열리는 틱들이 무거웠다
+const BOX_PRE = new WeakMap();
+function boxPre(b) {
+  let k = BOX_PRE.get(b);
+  if (!k) BOX_PRE.set(b, (k = { c: dm.cos(b.yaw), s: dm.sin(b.yaw), rad: dm.hypot(b.hx, b.hy), zc: (b.zMin + b.zMax) / 2, hz: (b.zMax - b.zMin) / 2 }));
+  return k;
+}
+const FAR_SLACK = 1e-6; // 건너뛰기는 확실히 안 겹칠 때만 (그때 아래 셈도 null 이다. 반올림을 덮는 여유)
+
 // 공(가운데 p, 반지름 r)이 상자와 겹치면 밀어낼 바깥 방향(단위 벡터)과 깊이. 안 겹치면 null.
 function sphereBox(p, r, b) {
-  const c = dm.cos(b.yaw);
-  const s = dm.sin(b.yaw);
+  const k = boxPre(b);
+  // 높이로 확실히 떨어졌거나, 평면에서 상자의 둘레 원 밖으로 확실히 떨어졌으면 셈하지 않는다
+  if (Math.abs(p[2] - k.zc) - k.hz >= r + FAR_SLACK) return null;
+  const fx = p[0] - b.cx;
+  const fy = p[1] - b.cy;
+  const reach = k.rad + r + FAR_SLACK;
+  if (fx * fx + fy * fy > reach * reach) return null;
+  const c = k.c;
+  const s = k.s;
   const lx = c * (p[0] - b.cx) + s * (p[1] - b.cy);
   const ly = -s * (p[0] - b.cx) + c * (p[1] - b.cy);
   const lz = p[2] - (b.zMin + b.zMax) / 2;
