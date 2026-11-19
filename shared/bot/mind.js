@@ -68,7 +68,8 @@ export const MIND = {
   pickupGiveUp: 300, // 떨어진 지 이 틱이 지나면 연막도 엄호도 없이 줍는다
   pickupBloom: 90, // 연막을 던진 뒤 이 틱 기다렸다 줍는다
   pickupSmokeLife: 900, // 연막이 이 틱 안이면 가린 것으로 본다
-  flashWait: true,
+  entryStagger: 25, // 섬광이 터진 뒤 모이는 자리에서 차례마다 이 틱 늦게 넘는다 (2026-11-20)
+  flashWait: true, // 모이는 자리에서 섬광이 터질 때까지 넘지 않는다. 2026-11-20: 등지지 않고 목을 본 채 (한때 false 로 꺼 미리 겨누기 44%, 엇갈려 보기 42%)
   fragDropNear: 7, // 떨어진 폭탄 이 안으로는 세열을 던지지 않는다 (0 이면 끔)
   flashOne: true, // 섬광은 목마다 하나
   flashOneFresh: 600, // 같은 팀이 이 틱 안에 그 목으로 알렸으면
@@ -76,6 +77,10 @@ export const MIND = {
   flashCall: true, // 섬광 알리기
   flashTurnFresh: 300, // 이 틱 안의 '섬광' 알림에 (꺼내 바꾸고 겨누어 던지기까지 4초까지 걸리고 터지기까지 1.4초)
   flashPop: 90, // '섬광 던짐' 뒤 이 틱이면 터진 것으로 본다 (터지는 데 1.4초)
+  flashHoldAim: true, // 등지지 않고 목을 겨누고 기다림 (2026-11-20)
+  flashTeamStand: true, // 같은 팀 섬광 알림에 서서 등지기 (2026-11-20 저자 지시로 끔, 처음 켬)
+  flashGlance: 20, // 같은 팀 섬광이 터지기 이 틱 전부터 고개만 돌린다 (2026-11-20)
+  flashFuse: 84, // 섬광이 손을 떠나 터지기까지 (shared/weapons.js, 1.4초)
   flashReface: 30, // 터진 뒤 이 틱 동안 서서 들어갈 쪽으로 돌아선다
   flashTurnNear: 25, // 이 안이면 고개를 돌린다 (섬광이 닿는 거리)
   pickupPush: 6, // 떨어진 폭탄 이 안이면 싸우면서도 걸음을 멈추지 않고 다가간다 (2026-11-18: 사람은 곁의 폭탄을 쏘면서 줍으러 간다)
@@ -494,6 +499,12 @@ function options(m, pc) {
       const fcw = (pc.team ?? []).filter((c) => c.kind === "flashCall" && c.from !== me.id && pc.tick - c.tick <= MIND.flashTurnFresh).at(-1);
       const thw = fcw && (pc.team ?? []).filter((c) => c.kind === "flashThrown" && c.from === fcw.from && c.tick >= fcw.tick).at(-1);
       if (fcw && (!thw || pc.tick - thw.tick < MIND.flashPop)) go = false;
+      // 터진 뒤 하나씩 (2026-11-20: 같은 팀 섬광에 서서 등지기를 없애자 모두 터지는 때에 함께 넘어 한데 몰려, 엇갈려 보기가 52% 에서 43% 로. 사람은 목을
+      // 겨눈 채 붙어 섰다가 하나씩 들어간다): 모이는 자리 곁의 같은 팀 가운데 내 자리 번호의 차례마다 entryStagger 틱 늦게
+      else if (fcw && thw && MIND.entryStagger) {
+        const rank = pc.seen.filter((x) => x.team === me.team && x.id < me.id && dist(x.at, m.stage) < MIND.stageSpread + 2).length;
+        if (pc.tick - thw.tick - MIND.flashPop < rank * MIND.entryStagger) go = false;
+      }
     }
     if (go) {
       m.staged = true;
@@ -593,6 +604,12 @@ function options(m, pc) {
     if (nadeType && !m.nadeDone.has(nadeKey) && !enemies.length && b.carrier !== me.id) {
       const at = inside(m, m.choke, MIND.nadeIn[nadeType]);
       o.nade = { score: 93, intent: { goal: null, throw: { type: nadeType, at: [at[0], at[1], 0.2], key: nadeKey }, noPreaim: true } };
+    }
+    // 섬광이 같은 팀에게 위험해 그만둔 목에는 연막을 (2026-11-20 저자 지시. 몸이 내다보고 바꾼다, body.js 의 MATE_SAFE.see)
+    const smokeKey2 = nadeKey && m.smokeInstead === nadeKey ? `${nadeKey}>smoke` : null;
+    if (smokeKey2 && !m.nadeDone.has(smokeKey2) && !enemies.length && b.carrier !== me.id) {
+      const at = inside(m, m.choke, MIND.nadeIn.smoke);
+      o.nade = { score: 93, intent: { goal: null, throw: { type: "smoke", at: [at[0], at[1], 0.2], key: smokeKey2, smokeOf: nadeKey }, noPreaim: true } };
     }
     if (planted && b.at) {
       // 알림판이 있으면 (5-4) 설치한 지점 안의 엄폐 자리를 차례로 (지점 안에서 지킨다), 없으면 폭탄 14m 안의 엄폐 자리를 자리 번호로
@@ -1164,10 +1181,24 @@ export function decide(m, pc) {
     const popAge = thrown ? pc.tick - thrown.tick - MIND.flashPop : pc.tick - fc?.tick - MIND.flashTurnFresh;
     // 걷는 동안 몸은 가는 쪽을 보므로 (body.js 의 시선) 서서 등진다 (걸으며 등지게 하니 눈먼 같은 팀이 라운드마다 1.35 에서 1.68 로 늘었다).
     // 터진 뒤 flashReface 틱은 서서 터진 자리 (들어갈 지점) 쪽으로 돌아서고 미리 겨눈다
-    if (fc && !o[m.task]?.intent?.throw) {
-      if (popAge < 0) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(fc.at, here3), noAlert: true, noPreaim: true };
-      else if (popAge < MIND.flashReface) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, fc.at), noAlert: true };
+    if (fc && !o[m.task]?.intent?.throw && MIND.flashTeamStand) {
+      // 목을 겨누고 기다림 (2026-11-20 저자 지시: 등지지 않는다. 사람은 들어가기 전에 목을 겨누고 붙어 선다. 터질 자리가 보이면 터지기 바로 전에만 고개를
+      // 돌린다, 아래 flashGlance): 서는 것은 같은 팀을 앞뒤로 벌려 엇갈려 보기 (50.9%, 서지 않으면 43%) 와 섬광 피하기 (눈먼 일 0.003) 를 만든다
+      if (popAge < 0 && MIND.flashHoldAim) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, fc.at), noAlert: true, holdAim: true };
+      else if (popAge < 0) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(fc.at, here3), noAlert: true, noPreaim: true };
+      else if (popAge < MIND.flashReface) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, fc.at), noAlert: true, holdAim: MIND.flashHoldAim };
     }
+  }
+  // 고개만 돌리기 (2026-11-20 저자 지시): 같은 팀이 던진 섬광 ('섬광 던짐') 이 터지기 flashGlance 틱 전부터 터진 뒤 3틱까지, 터질 자리가 눈에서 트여
+  // 보이면 걸음은 그대로 두고 고개만 반대쪽으로 (서서 등지기 대신)
+  if (MIND.flashGlance && pc.team && !pc.seen.some((x) => x.team !== pc.me.team)) {
+    const here4 = [pc.me.x, pc.me.y];
+    const tw = pc.team.filter((c) => c.kind === "flashThrown" && c.from !== pc.me.id && pc.tick - c.tick <= MIND.flashFuse + 3 && dist(c.at, here4) < MIND.flashTurnNear).at(-1);
+    // 날아가는 섬광이 보이면 그 실제 자리를 (겨눈 자리에서 튀어 다른 데서 터지는 것이 있다), 아니면 겨눈 자리를
+    const seenFlash = tw && (pc.nades ?? []).filter((q) => q.type === "flash").sort((p, q) => dist(p.at, tw.at) - dist(q.at, tw.at))[0];
+    const popAt = seenFlash ? seenFlash.at : tw?.at;
+    if (tw && pc.tick - tw.tick >= MIND.flashFuse - MIND.flashGlance && (seenFlash || !lineBlocked(m.map, [pc.me.x, pc.me.y, (pc.me.z ?? 0) + 1.7], [popAt[0], popAt[1], (popAt[2] ?? 0) + 0.5])))
+      return { task: m.task, ...o[m.task].intent, lookAway: bearing(popAt, here4), noAlert: true };
   }
   return { task: m.task, ...o[m.task].intent };
 }

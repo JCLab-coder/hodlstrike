@@ -9,7 +9,7 @@
 
 import { clearanceAt, findRoute, routeAllowed, lineBlocked, spotsNear, walkable } from "./map.js";
 import { GRENADE, VIEW } from "../config.js";
-import { createGrenade, stepGrenade } from "../sim/grenade.js";
+import { createGrenade, flashStrength, stepGrenade } from "../sim/grenade.js";
 import { weaponDef } from "../weapons.js";
 import * as dm from "../sim/dmath.js";
 
@@ -28,7 +28,7 @@ const PREAIM = { hold: true, meters: 30, deg: 45, degSoon: 100, every: 6, z: 1.1
 // 싸우며 엄폐로 (5-7 셋째 지시): every 틱마다, 상대 눈에서 내 몸 아래 두 점 (0.5, 1.1) 이 다 트였으면 둘레 radii 의 열여섯 쪽 자리 가운데
 // 아래 한 점이 가리고 내 눈에서 상대 가슴이 트인 가까운 자리로 Shift 로 걸으며 쏜다 (사람이 상자 옆으로 한 걸음 비키는 것)
 const COVERSTEP = { every: 30, radii: [1.2, 2.3, 3.5], dirs: 16 };
-const MOVE = { holdLookWaiting: true, crouchPush: 15, dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
+const MOVE = { preaimFast: true, calmDeg: 4.5, lookDwell: 36, gapSlow: true, gapSlowMin: 2, glanceDeg: 20, holdLookWaiting: true, crouchPush: 15, dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -141,6 +141,9 @@ function walkTo(b, pc, goal, arrive) {
   const beside = !mate && b.gapOn && pc.seen.some((x) => x.team === me.team && x.id < me.id && x.dist < GAP.side && x.dist > 0.3);
   const ahead = beside || (!mate && b.gapOn && pc.seen.some((x) => x.team === me.team && x.dist < GAP.meters && x.dist > 0.3 && Math.abs(wrap(bearing(here, x.at) - moveYaw)) < GAP.deg * DEG));
   if (ahead && (b.gapWait ?? 0) < GAP.ticks) {
+    // 앞 사람이 MOVE.gapSlowMin 보다 멀면 서지 않고 Shift 로 늦춰 걷는다 (2026-11-20 저자 지시: 간격 언저리에서 몇 틱마다 서고 걷기를 되풀이해 시선이 떨렸다)
+    const nearAhead = Math.min(...pc.seen.filter((x) => x.team === me.team && x.dist > 0.3 && x.dist < GAP.meters).map((x) => x.dist), Infinity);
+    if (MOVE.gapSlow && nearAhead > MOVE.gapSlowMin) return { keys, moveYaw, arrived: false, slow: true };
     b.gapWait = (b.gapWait ?? 0) + 1;
     b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
     return { keys, moveYaw: null, arrived: false, waiting: true };
@@ -302,7 +305,7 @@ function preaimOf(b, pc, moveYaw) {
 // 던지기를 게임의 충돌 상자로 미리 굴려 본다 (2026-11-17 감독: 벽을 셈하지 않은 포물선이라 봇이 던진 수류탄 가운데 겨눈 자리 3m 안에서 터진 것이
 // 17.5% (505 / 2881) 였다. 좁은 골목에서 연막이 담에 맞아 4 ~ 11m 모자란 데 피었다). 게임의 throwGrenade 와 같은 손 자리, 빠르기로 수류탄을 만들어
 // 터질 틱까지 stepGrenade 로 굴리고, 터진 자리가 겨눈 자리에 가장 가까운 겨눔을 고른다. 한 틱에 THROW_SIM.perTick 개씩 (무거운 틱을 만들지 않게)
-const MATE_SAFE = { frag: false, flash: false, flashNear: 20 };
+const MATE_SAFE = { frag: false, flash: false, flashNear: 20, see: true, seeStrength: 0.5, memory: 180, smokeInstead: true }; // see: 2026-11-20 사람 시야로 내다보기
 const THROW_SIM = { wide: { near: 5, ahead: 20, spots: 12 }, fireDeg: 0.3, on: true, move: true, preaimMove: true, perTick: 1, perTickNade: 4, defFast: true, still: 99, budget: 20, spotBudget: [8, 6], lob: [0.8, 1.0], pitch: [-0.5, 1.2, 0.05], yawDeg: [0, -6, 6, -12, 12], good: 1.5, reach: 3, near: 2.5, spots: 6, along: 2, ahead: 10, aheadNade: 10 };
 const SIM_CACHE = new WeakMap();
 function simLand(boxes, eye, yaw, pitch, type) {
@@ -544,6 +547,39 @@ function throwStep(b, pc, intent, out) {
     }
     // 섬광은 터질 자리 MATE_SAFE.flashNear 안에서 그 자리가 눈에서 트여 보이는 같은 팀이 보이면 던지지 않는다 (사람은 같은 팀이 그쪽을 볼 수
     // 있으면 섬광을 터뜨리지 않는다. 기준 봇은 같은 팀을 라운드마다 3.2번 섬광으로 가렸다)
+    // 같은 팀이 터질 때 볼 섬광이면 던지지 않는다 (2026-11-20 저자 지시: 같은 팀이 섬광 알림에 서서 등지지 않고 하던 일을 하니, 짐은 던지는 사람이 진다).
+    // 보이는 같은 팀마다 기억한 자리로 빠르기를 어림해 터지는 틱 (fuseTicks 뒤) 의 눈 자리를 내다보고, 걷는 쪽 (서 있으면 터질 자리 쪽, 가장 나쁜 경우) 을
+    // 본다고 보고 게임의 섬광 세기 셈 (shared/sim/grenade.js 의 flashStrength) 이 seeStrength 를 넘으면 그만둔다
+    if (t.type === "flash" && MATE_SAFE.see && !n.hold && b.map.boxes) {
+      const def = weaponDef(t.type);
+      const fuse = def.throw.fuseTicks / 60;
+      const land = aim.land ?? t.at;
+      const pop = [land[0], land[1], (t.at[2] ?? 0) + 0.3];
+      // 지금 보이는 같은 팀과, 최근 MATE_SAFE.memory 틱 안에 본 같은 팀 (모퉁이 너머에서 싸우던 같은 팀을 몰라 그 앞에 섬광을 던졌다)
+      const mates = [...pc.seen.filter((x) => x.team === me.team && x.id !== me.id)];
+      for (const [id, q] of b.mates ?? []) if (id !== me.id && pc.tick - q.tick <= MATE_SAFE.memory && !mates.some((x) => x.id === id)) mates.push({ id, team: me.team, at: q.at, mem: true });
+      const risky = mates.some((x) => {
+        if (x.team !== me.team || x.id === me.id) return false;
+        const tr = x.mem ? null : b.mates?.get(x.id);
+        const v = tr && pc.tick - tr.tick > 0 && pc.tick - tr.tick < 30 ? [(x.at[0] - tr.at[0]) / ((pc.tick - tr.tick) / 60), (x.at[1] - tr.at[1]) / ((pc.tick - tr.tick) / 60)] : [0, 0];
+        const sp = dm.hypot(v[0], v[1]);
+        const k = sp > 6 ? 6 / sp : 1;
+        const eye = [x.at[0] + v[0] * k * fuse, x.at[1] + v[1] * k * fuse, (x.at[2] ?? 0) + MOVE.eye];
+        const toPop = [pop[0] - eye[0], pop[1] - eye[1], pop[2] - eye[2]];
+        const tl = dm.hypot(...toPop) || 1;
+        const view = sp > 0.5 ? [v[0] / sp, v[1] / sp, 0] : toPop.map((q) => q / tl);
+        return flashStrength(b.map.boxes, eye, view, pop, def.flash) >= MATE_SAFE.seeStrength;
+      });
+      if (risky) {
+        // 섬광 대신 연막 (2026-11-20 저자 지시, 사람도 그렇게 바꾼다): 판단에 넘긴다 (bot.js 가 이 섬광을 끝난 것으로 치고 같은 목에 연막을 바란다)
+        if (MATE_SAFE.smokeInstead && !t.smokeOf) b.swapSmoke = t.key;
+        else b.thrown = t.key;
+        b.nade = null;
+        b.mateSafeAborts = (b.mateSafeAborts ?? 0) + 1;
+        out.slot = 1;
+        return false;
+      }
+    }
     if (t.type === "flash" && MATE_SAFE.flash) {
       const land = aim.land ?? t.at;
       const pt = [land[0], land[1], (t.at[2] ?? 0) + 0.5];
@@ -587,6 +623,11 @@ export function act(b, pc, intent) {
     return { yaw: b.yaw ?? me?.yaw ?? 0, pitch: 0 };
   }
   if (b.yaw === null) (b.yaw = me.yaw), (b.pitch = me.pitch);
+  // 보이는 같은 팀의 자리를 10틱마다 기억한다 (섬광을 던질 때 빠르기를 어림한다, MATE_SAFE.see)
+  if (MATE_SAFE.see && pc.tick % 10 === 0) {
+    b.mates ??= new Map();
+    for (const x of pc.seen) if (x.team === me.team) b.mates.set(x.id, { at: x.at.slice(), tick: pc.tick });
+  }
   const P = b.p;
   const w = me.weapon ?? { kind: "gun", ammo: 1, mag: 1, reloading: false, ready: true };
   const out = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: !!intent.crouch, fire: false, use: false, reload: false, slot: null };
@@ -686,7 +727,9 @@ export function act(b, pc, intent) {
   // 발은 계속 (멈춤을 넣은 뒤 봇 판단의 주운 몫이 84% 에서 49% 로 떨어졌다: 주우러 가던 공격이 상대를 보면 서서 겨누며 멈춤을 기다리다 쓰러졌다)
   const walkOn = intent.push || (intent.walkSettle && b.eng && !b.eng.fired);
   let waiting = false;
-  if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing, waiting = false } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
+  let slowWalk = false;
+  if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing, waiting = false, slow: slowWalk = false } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
+  if (slowWalk && !fighting) out.walk = true;
   else if (fighting && !intent.use && !intent.keepUse && !intent.stayPut) {
     // 싸우며 엄폐로 (5-7 셋째 지시)
     const cg = coverStepOf(b, pc, target);
@@ -711,9 +754,23 @@ export function act(b, pc, intent) {
     // 걷는 간격과 비켜 기다림 (몇 틱씩 서는 것) 동안은 시선을 그대로 둔다 (2026-11-20 저자가 서울에서 '봇이 움직일 때 막 헛돈다': 앞 사람이 간격 언저리를
     // 들락날락하면 두세 틱마다 서고 걸어, 시선이 '볼 곳' 과 '가는 쪽' (또는 미리 겨누기) 사이를 오가며 떨었다. 봇 대 봇 '걸으며 30틱에 시선이 180도 넘게 돈 일'
     // 라운드마다 11.1 의 대부분)
-    const want = alert !== null ? alert : waiting && MOVE.holdLookWaiting ? null : pre !== null ? pre : moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
+    const want = intent.lookAway != null ? intent.lookAway : alert !== null ? alert : waiting && MOVE.holdLookWaiting ? null : pre !== null ? pre : moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
     b.wantSrc = alert !== null ? "a" : waiting && MOVE.holdLookWaiting ? "w" : pre !== null ? "p" : moveYaw !== null && moveYaw !== undefined ? "m" : intent.look != null ? "l" : "-"; // 하네스 기록 (시선을 정한 것, 2026-11-20)
-    if (want !== null && want !== undefined) b.yaw = wrap(b.yaw + clamp(wrap(want - b.yaw), MOVE.lookDeg * DEG));
+    // 같은 팀 섬광에서 고개를 돌릴 때는 홱 (MOVE.glanceDeg, 2026-11-20: 한 틱 8도로는 등지기까지 20틱 넘게 걸려 터질 때 섬광 쪽 30도 안을 보았다)
+    // 위협 (보이는 상대는 위의 싸움, 여기서는 맞음과 소리에 돌아보기, 같은 팀 섬광 피하기) 이 없으면 (2026-11-20 저자 지시, 사람의 둘러보기):
+    //  머무름: 시선을 정한 것 (가는 쪽, 볼 곳, 미리 겨누기) 이 바뀌어도 앞의 것을 MOVE.lookDwell 틱 지킨다 (그것의 지금 쪽으로. 없으면 시선을 그대로)
+    //  회전 상한: 한 틱 MOVE.calmDeg (초당 270도)
+    const threat = alert !== null || intent.lookAway != null;
+    let wantNow = want;
+    const srcNow = b.wantSrc;
+    // 미리 겨누기로 넘어가는 것은 바로, 상한 없이 (사람도 모퉁이를 미리 겨눌 때는 빨리 돈다. 머무름과 상한에 넣으니 미리 겨누기 줄이 53% 에서 44% 로)
+    const aimPre = srcNow === "p" && MOVE.preaimFast;
+    if (!threat && !aimPre && MOVE.lookDwell && b.lookSrc && srcNow !== b.lookSrc && pc.tick - b.lookSrcAt < MOVE.lookDwell) {
+      const prev = b.lookSrc === "p" ? pre : b.lookSrc === "m" ? moveYaw : b.lookSrc === "l" ? intent.look : null;
+      wantNow = prev ?? null;
+    } else if (srcNow !== b.lookSrc) (b.lookSrc = srcNow), (b.lookSrcAt = pc.tick);
+    const rate = intent.lookAway != null ? MOVE.glanceDeg : threat || (aimPre && wantNow === pre) ? MOVE.lookDeg : Math.min(MOVE.lookDeg, MOVE.calmDeg ?? MOVE.lookDeg);
+    if (wantNow !== null && wantNow !== undefined) b.yaw = wrap(b.yaw + clamp(wrap(wantNow - b.yaw), rate * DEG));
     b.pitch += clamp((intent.lookPitch ?? 0) - b.pitch, 3 * DEG);
   }
   if (!backing) keysFor(keys, moveYaw, b.yaw);

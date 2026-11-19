@@ -15,6 +15,8 @@ export function think(bot, pc) {
   if (!pc?.me) return { input: {}, pick: null, task: null };
   const intent = decide(bot.mind, pc);
   const input = act(bot.body, pc, intent);
+  // 섬광 대신 연막 (body.js 의 MATE_SAFE.smokeInstead, 2026-11-20): 그 섬광은 끝난 것으로 치고 판단이 같은 목에 연막을 바란다
+  if (bot.body.swapSmoke) (bot.mind.nadeDone.add(bot.body.swapSmoke), (bot.mind.smokeInstead = bot.body.swapSmoke), (bot.body.swapSmoke = null));
   // 던진 수류탄 (5-7 셋째 지시): 몸이 다 던졌으면 판단이 같은 것을 다시 바라지 않게
   if (bot.body.thrown) bot.mind.nadeDone.add(bot.body.thrown), (bot.body.thrown = null), (bot.mind.thrownAt = pc.tick);
   let pick = null;
