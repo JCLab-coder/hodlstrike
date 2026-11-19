@@ -91,6 +91,9 @@ if (!BOTS) {
   let stuck = 0;
   let stand = 0;
   const standAt = [];
+  let spins = 0;
+  const spinAt = [];
+  const spinWin = new Map();
   let ticks = 0;
   let botMsMax = 0;
   const botMs = [];
@@ -247,7 +250,19 @@ if (!BOTS) {
         if (v === l.s || v.team !== l.s.team || v.game.health.dead) continue;
         if (def.flash) {
           const aim = G.aimAngles(v.game);
-          if (GR.flashStrength(room.boxes, G.eyePosition(v.game.player), G.aimDirection(aim.yaw, aim.pitch), pt, def.flash) >= 0.5) T3.mate.flash++;
+          if (GR.flashStrength(room.boxes, G.eyePosition(v.game.player), G.aimDirection(aim.yaw, aim.pitch), pt, def.flash) >= 0.5) {
+            T3.mate.flash++;
+            // 눈먼 같은 팀의 그때 (2026-11-20, 봇 헛돎과 섬광 기다리기를 가르려고): 할 일, 의도의 켠 칸, 가는 곳, 알림과 '등져라' 에서 지난 틱, 섬광 쪽과 시선 각, 거리
+            if ((T3.diag.mateFlash ??= []).length < 300) {
+              const bb = v.bot?.brain;
+              const it = bb?.intent ?? {};
+              const team = v.bot?.pc?.team ?? [];
+              const ago = (k) => { const c = team.filter((x) => x.kind === k && x.from === l.s.id).at(-1); return c ? v.bot.pc.tick - c.tick : null; };
+              const p = v.game.player;
+              const toPop = Math.atan2(-(pt[0] - p.x), pt[1] - p.y);
+              T3.diag.mateFlash.push({ task: bb?.task ?? null, flags: Object.keys(it).filter((k) => it[k] === true), goal: !!it.goal, call: ago("flashCall"), turn: ago("flashTurn"), thrown: ago("flashThrown"), face: +((Math.abs(Math.atan2(Math.sin(aim.yaw - toPop), Math.cos(aim.yaw - toPop))) * 180) / Math.PI).toFixed(0), d: +Math.hypot(pt[0] - p.x, pt[1] - p.y).toFixed(1), thrower: l.s.bot?.brain?.task ?? null });
+            }
+          }
         }
         if (def.blast && GR.blastOn(room.boxes, G.bodyPoints(v.game.player), pt, def.blast)) T3.mate.frag++;
       }
@@ -370,6 +385,26 @@ if (!BOTS) {
       }
       if (b.defusing) cur.defuseStarted = true;
       third(all, m, rt, b);
+      // 걸으며 도는 것 (2026-11-20 저자 '움직일 때 막 헛돈다', harness/botfollow.mjs 와 같은 셈): 30틱 동안 1m 넘게 움직이며 시선이 모두 180도 넘게 돈 일
+      for (const s of all) {
+        if (!s.bot || s.game.health.dead) {
+          spinWin.delete(s.id);
+          continue;
+        }
+        let z = spinWin.get(s.id);
+        if (!z) spinWin.set(s.id, (z = { pts: [], hold: 0 }));
+        z.pts.push([s.game.player.x, s.game.player.y, s.game.player.yaw, s.bot.brain.body.eng ? "E" : s.bot.brain.body.wantSrc ?? "?"]);
+        if (z.pts.length > 31) z.pts.shift();
+        if (z.hold > 0) {
+          z.hold--;
+          continue;
+        }
+        if (z.pts.length === 31) {
+          let turn = 0;
+          for (let j = 1; j < 31; j++) turn += Math.abs(Math.atan2(Math.sin(z.pts[j][2] - z.pts[j - 1][2]), Math.cos(z.pts[j][2] - z.pts[j - 1][2])));
+          if (turn > Math.PI && Math.hypot(z.pts[30][0] - z.pts[0][0], z.pts[30][1] - z.pts[0][1]) > 1) (spins++, (z.hold = 30), spinAt.length < 300 && spinAt.push({ task: s.bot.brain.task, flags: Object.keys(s.bot.brain.intent ?? {}).filter((k) => s.bot.brain.intent[k] === true), pre: !!s.bot.brain.intent?.preaim, src: z.pts.map((q) => q[3]).join(""), yaw: z.pts.filter((q, k) => k % 3 === 0).map((q) => Math.round((q[2] * 180) / Math.PI)) }));
+        }
+      }
       // 끼임과 제자리 (botmindwork.mjs 와 같은 셈)
       for (const s of all) {
         if (!s.bot || s.game.health.dead) {
@@ -411,5 +446,5 @@ if (!BOTS) {
   }
   botMs.sort((a, b) => a - b);
   botMsMax = botMs.at(-1);
-  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
+  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standAt, spins, spinAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
 }

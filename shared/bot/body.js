@@ -24,11 +24,11 @@ const STAND = { ticks: 120, keep: 60, memory: 120, crouchEye: 1.05, hurtDists: [
 const GAP = { meters: 3.2, deg: 40, ticks: 40, side: 2.5 };
 // degSoon: 곧 보일 모퉁이는 가는 쪽에서 이 각까지 (2026-11-17 설치 전 섬광 장면: 70 이면 옆에서 트이는 모퉁이를 겨누지 않아 미리 겨누기 56.9%, 100 이면
 // 72.2%. 사람은 걸으며 옆 모퉁이도 살핀다)
-const PREAIM = { meters: 30, deg: 45, degSoon: 100, every: 6, z: 1.1, ahead: 1.5, site: 25, wide: false };
+const PREAIM = { hold: true, meters: 30, deg: 45, degSoon: 100, every: 6, z: 1.1, ahead: 1.5, site: 25, wide: false };
 // 싸우며 엄폐로 (5-7 셋째 지시): every 틱마다, 상대 눈에서 내 몸 아래 두 점 (0.5, 1.1) 이 다 트였으면 둘레 radii 의 열여섯 쪽 자리 가운데
 // 아래 한 점이 가리고 내 눈에서 상대 가슴이 트인 가까운 자리로 Shift 로 걸으며 쏜다 (사람이 상자 옆으로 한 걸음 비키는 것)
 const COVERSTEP = { every: 30, radii: [1.2, 2.3, 3.5], dirs: 16 };
-const MOVE = { crouchPush: 15, dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
+const MOVE = { holdLookWaiting: true, crouchPush: 15, dashMeters: 5, arrive: 0.45, stuckTicks: 90, reroute: 1.0, lookDeg: 8, eye: 1.7, chest: 1.1, parkMeters: 2.5, parkFar: 6, parkClear: 0.7, yieldMeters: 1.2, yieldTicks: 45, bumpTicks: 20, strafeTicks: 15 }; // parkClear: 빈 거리가 이보다 좁으면 멈춰 서지 않는다. yield: 앞의 같은 팀을 기다리는 거리와 틱 // parkMeters: 목표에서 이 안에서 막히면 다 온 것. parkFar: 같은 목표에서 두 번 막히면 이 안이면 (닿아야 하는 일 말고)
 
 const DEG = Math.PI / 180;
 const wrap = (a) => dm.atan2(dm.sin(a), dm.cos(a));
@@ -131,7 +131,7 @@ function walkTo(b, pc, goal, arrive) {
   if (mate && (b.waited ?? 0) < MOVE.yieldTicks) {
     b.waited = (b.waited ?? 0) + 1;
     b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
-    return { keys, moveYaw: null, arrived: false };
+    return { keys, moveYaw: null, arrived: false, waiting: true };
   }
   if (!mate) b.waited = 0;
   // 걷는 간격 (5-7 셋째 지시): 앞 GAP.deg 안 GAP.meters 안의 같은 팀 (뒤에 오는 사람이 기다린다). 막혀 서 있는 같은 팀 뒤에서 오래 서지 않게
@@ -143,7 +143,7 @@ function walkTo(b, pc, goal, arrive) {
   if (ahead && (b.gapWait ?? 0) < GAP.ticks) {
     b.gapWait = (b.gapWait ?? 0) + 1;
     b.anchor = { ri: b.ri, d: toNext, tick: pc.tick };
-    return { keys, moveYaw: null, arrived: false };
+    return { keys, moveYaw: null, arrived: false, waiting: true };
   }
   if (!ahead) b.gapWait = 0;
   // 부딪침: 0.33초 동안 0.05m 도 못 나아가면 (보이지 않는 옆이나 뒤의 몸, 모서리) 0.25초 옆걸음으로 비킨 뒤 다시 간다 (좌우를 번갈아).
@@ -254,6 +254,19 @@ function preaimOf(b, pc, moveYaw) {
     // 곧 보일 모퉁이 (1.5m 앞의 눈에서 보이는 자리) 를 먼저, 그다음 가린 자리 가운데 가까운 것 (사람은 돌아설 모퉁이 너머 자리를 겨눈다)
     const ahead = [eye[0] - dm.sin(moveYaw) * PREAIM.ahead, eye[1] + dm.cos(moveYaw) * PREAIM.ahead, eye[2]];
     let best = null;
+    // 쥔 자리는 아직 맞으면 그대로 (2026-11-20 저자가 서울에서 '봇이 움직일 때 막 헛돈다': 6틱마다 가장 가까운 자리를 새로 골라 좌우 모퉁이를 오가며
+    // 시선이 한쪽으로 쓸었다 되돌아왔다. 봇 대 봇 '걸으며 30틱에 시선이 180도 넘게 돈 일' 라운드마다 11.1, 그 가운데 70% 가 미리 겨누기 중)
+    const held = PREAIM.hold && b.preCover;
+    if (held) {
+      const c = b.preCover;
+      const d = dm.hypot(c.at[0] - me.x, c.at[1] - me.y);
+      const a = bearing([me.x, me.y], c.at);
+      if (d <= PREAIM.meters && d >= 2 && Math.abs(wrap(a - moveYaw)) <= PREAIM.degSoon * DEG && lineBlocked(b.map, eye, [c.at[0], c.at[1], PREAIM.z])) {
+        b.preFor = a;
+        return b.preFor;
+      }
+      b.preCover = null;
+    }
     // 가는 길의 엄폐 자리 모두 (2026-11-17, 감독: 미리 겨누기가 45 ~ 49% 로 금 밖): 처음에는 고른 지점 가운데에서 PREAIM.site 안에 든 뒤 그 지점의
     // 엄폐 자리만 겨누어, 다른 목으로 도는 공격 (역할 other) 이 지나는 길의 엄폐 자리가 트일 때 다른 쪽을 보았다. 사람은 길의 모퉁이마다 겨눈다
     // (설치 뒤 (PREAIM.wide 가 거짓일 때) 는 옛 꼴: 고른 지점 가운데 PREAIM.site 안에 든 뒤 그 지점의 엄폐 자리만. 걷는 봇 모두가 길의 엄폐 자리를 겨누니 봇 검증의
@@ -276,9 +289,10 @@ function preaimOf(b, pc, moveYaw) {
       // 곧 보일 모퉁이는 degSoon 까지, 그 밖은 deg 까지
       if (rank === 1 && off > PREAIM.deg * DEG) continue;
       if (best && (rank > best.rank || (rank === best.rank && d >= best.d))) continue;
-      best = { d, a, rank };
+      best = { d, a, rank, c };
     }
     b.preFor = best ? best.a : null;
+    b.preCover = best ? best.c : null;
   }
   return b.preFor;
 }
@@ -671,7 +685,8 @@ export function act(b, pc, intent) {
   // walkSettle (떨어진 폭탄을 주우러 가는 공격, 2026-11-18): 그 교전의 첫 발 전 멈춤 (settleTicks) 동안은 걸음을 멈추지 않는다. 멈춤은 쏘는 것만 늦추고
   // 발은 계속 (멈춤을 넣은 뒤 봇 판단의 주운 몫이 84% 에서 49% 로 떨어졌다: 주우러 가던 공격이 상대를 보면 서서 겨누며 멈춤을 기다리다 쓰러졌다)
   const walkOn = intent.push || (intent.walkSettle && b.eng && !b.eng.fired);
-  if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
+  let waiting = false;
+  if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing, waiting = false } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
   else if (fighting && !intent.use && !intent.keepUse && !intent.stayPut) {
     // 싸우며 엄폐로 (5-7 셋째 지시)
     const cg = coverStepOf(b, pc, target);
@@ -693,7 +708,11 @@ export function act(b, pc, intent) {
     // 판단이 바랄 때만 (설치 전 공격이 지점으로 갈 때. 걷는 봇 모두가 미리 겨누니 설치 뒤 되찾기의 해체 셈이 87% 로 떨어졌다)
     b.preaimSite = intent.preaim ?? null;
     const pre = moveYaw !== null && moveYaw !== undefined && alert === null && intent.preaim && !intent.noPreaim ? preaimOf(b, pc, moveYaw) : null;
-    const want = alert !== null ? alert : pre !== null ? pre : moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
+    // 걷는 간격과 비켜 기다림 (몇 틱씩 서는 것) 동안은 시선을 그대로 둔다 (2026-11-20 저자가 서울에서 '봇이 움직일 때 막 헛돈다': 앞 사람이 간격 언저리를
+    // 들락날락하면 두세 틱마다 서고 걸어, 시선이 '볼 곳' 과 '가는 쪽' (또는 미리 겨누기) 사이를 오가며 떨었다. 봇 대 봇 '걸으며 30틱에 시선이 180도 넘게 돈 일'
+    // 라운드마다 11.1 의 대부분)
+    const want = alert !== null ? alert : waiting && MOVE.holdLookWaiting ? null : pre !== null ? pre : moveYaw !== null && moveYaw !== undefined ? moveYaw : intent.look;
+    b.wantSrc = alert !== null ? "a" : waiting && MOVE.holdLookWaiting ? "w" : pre !== null ? "p" : moveYaw !== null && moveYaw !== undefined ? "m" : intent.look != null ? "l" : "-"; // 하네스 기록 (시선을 정한 것, 2026-11-20)
     if (want !== null && want !== undefined) b.yaw = wrap(b.yaw + clamp(wrap(want - b.yaw), MOVE.lookDeg * DEG));
     b.pitch += clamp((intent.lookPitch ?? 0) - b.pitch, 3 * DEG);
   }

@@ -154,7 +154,43 @@ for (const [id, L] of byBot) {
     hold = WIN;
   }
 }
+// 걸으면서 도는 것 (2026-11-20 저자 지시: '움직일 때 헛돈다' 가 제자리 셈과 같은 것인지): 싸움 동안 봇마다 세 틱 줄을 이어 본다.
+//  돎: 0.5초 (10줄) 동안 1m 넘게 움직이면서 시선이 모두 180도 넘게 돈 창 (겹치지 않게 센다)
+//  엇갈림: 움직이는 줄 (세 틱에 0.1m 넘게) 가운데 걷는 쪽과 몸이 보는 쪽이 90도 넘게 엇갈린 몫
+const spin = { windows: 0, byTask: {}, moving: 0, cross: 0 };
+const ang = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+for (const [id, L] of byBot) {
+  let hold = 0;
+  for (let i = 1; i < L.length; i++) {
+    const a = L[i - 1];
+    const b = L[i];
+    if (b[7] === "wait" || b[1] - a[1] > 6) continue;
+    const dx = b[4] - a[4];
+    const dy = b[5] - a[5];
+    if (Math.hypot(dx, dy) > 0.1) {
+      spin.moving++;
+      const heading = Math.atan2(-dx, dy);
+      if (Math.abs(ang(heading - b[6])) > Math.PI / 2) spin.cross++;
+    }
+    if (hold > 0) {
+      hold--;
+      continue;
+    }
+    if (i >= 10) {
+      const w = L.slice(i - 10, i + 1);
+      if (w.some((x) => x[7] === "wait") || w.at(-1)[1] - w[0][1] > 36) continue;
+      let turn = 0;
+      for (let j = 1; j < w.length; j++) turn += Math.abs(ang(w[j][6] - w[j - 1][6]));
+      if (Math.hypot(w.at(-1)[4] - w[0][4], w.at(-1)[5] - w[0][5]) > 1 && turn > Math.PI) {
+        spin.windows++;
+        spin.byTask[w[5][7]] = (spin.byTask[w[5][7]] ?? 0) + 1;
+        hold = 10;
+      }
+    }
+  }
+}
 const rounds = tr.rounds.filter((r) => r.result).length || 1;
+log(`걸으면서 0.5초에 180도 넘게 돈 창 ${spin.windows} (라운드마다 ${(spin.windows / rounds).toFixed(2)}, 할 일 ${JSON.stringify(spin.byTask)}), 움직이는 줄 가운데 걷는 쪽과 몸이 90도 넘게 엇갈린 몫 ${((100 * spin.cross) / Math.max(1, spin.moving)).toFixed(1)}% (${spin.cross} / ${spin.moving})`);
 const byKind = {};
 for (const s of stands) byKind[s.kind] = (byKind[s.kind] ?? 0) + 1;
 log(`봇 제자리 ${stands.length} (라운드 ${rounds}, 라운드마다 ${(stands.length / rounds).toFixed(2)}): ${JSON.stringify(byKind)}`);
@@ -182,6 +218,6 @@ await browser.close();
 const rows = Object.entries(byKind).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, String(v), (v / rounds).toFixed(2), String(Math.round(stands.filter((s) => s.kind === k).reduce((a, s) => a + s.turnDeg, 0) / v))]);
 console.log(table(["까닭", "제자리", "라운드마다", "제자리 동안 시선이 돈 평균 (도)"], rows));
 console.log(`구경하던 봇의 제자리 ${seen.length} 가운데 그림판 ${sheets.length}: ${sheets.join(", ")}`);
-writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: LABEL, rounds, stands, byKind, seen: seen.length, sheets, spec: tr.spec, errors, frames: frames.length }, null, 1));
+writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: LABEL, rounds, stands, byKind, spin, seen: seen.length, sheets, spec: tr.spec, errors, frames: frames.length }, null, 1));
 console.log(`기록: ${relative(ROOT, OUT)}/`);
 exitWith(errors.length ? 1 : 0);
