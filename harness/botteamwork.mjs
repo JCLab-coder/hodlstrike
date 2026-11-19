@@ -90,6 +90,8 @@ if (!BOTS) {
   const idle = new Map();
   let stuck = 0;
   let stand = 0;
+  let standRaw = 0;
+  let standSpin = 0;
   const standAt = [];
   let spins = 0;
   const spinAt = [];
@@ -420,10 +422,19 @@ if (!BOTS) {
         let z = idle.get(s.id);
         if (!z) idle.set(s.id, (z = { pts: [], hold: 0 }));
         if (going) {
-          z.pts.push([p.x, p.y]);
+          z.pts.push([p.x, p.y, p.yaw, s.bot.brain.intent?.holdAim ? 1 : 0, body.eng ? 1 : 0]);
           if (z.pts.length > 120) z.pts.shift();
           if (z.hold > 0) z.hold--;
-          else if (z.pts.length === 120 && z.pts.every(([x, y]) => Math.hypot(x - z.pts[0][0], y - z.pts[0][1]) < 0.3)) (stand++, (z.hold = 120), standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, why: standWhy(s.bot.brain, rt), keys: [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
+          else if (z.pts.length === 120 && z.pts.every(([x, y]) => Math.hypot(x - z.pts[0][0], y - z.pts[0][1]) < 0.3)) {
+            // 처음 셈 (standRaw), 서서 크게 돈 것 (standSpin), 금 셈 (stand: 내내 목 겨눔이거나 내내 쏘는 중이면 뺀다, 2026-11-20)
+            standRaw++;
+            let turn = 0;
+            for (let j = 1; j < 120; j++) turn += Math.abs(Math.atan2(Math.sin(z.pts[j][2] - z.pts[j - 1][2]), Math.cos(z.pts[j][2] - z.pts[j - 1][2])));
+            if (turn > Math.PI / 2) standSpin++;
+            z.hold = 120;
+            if (z.pts.every((q) => q[3]) || z.pts.every((q) => q[4])) continue;
+            (stand++, standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, why: standWhy(s.bot.brain, rt), keys: [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
+          }
         } else z.pts = [];
         let w = win.get(s.id);
         if (!w) win.set(s.id, (w = { pts: [], keys: [], hold: 0 }));
@@ -446,5 +457,5 @@ if (!BOTS) {
   }
   botMs.sort((a, b) => a - b);
   botMsMax = botMs.at(-1);
-  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standAt, spins, spinAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
+  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standRaw, standSpin, standAt, spins, spinAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
 }

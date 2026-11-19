@@ -26,7 +26,7 @@ const QUICK = flag("--quick");
 const ROUNDS = Number(arg("--rounds", QUICK ? 40 : 1000));
 const EVENTS = Number(arg("--events", 100));
 const THIRD = ["team_site3", "team_roles", "team_two_chokes", "team_gap_med", "team_gap_close", "team_wipe", "team_cross", "team_cover", "team_prefire", "team_flank", "team_nade_cross", "team_nade_hidden", "team_nade_over", "team_nade_land", "team_flash_mate", "team_frag_mate", "team_retake"];
-const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", "team_stand", ...THIRD] : []);
+const LATE = new Set(QUICK ? ["team_site", "team_split", "team_split_clean", "team_rotate", "team_ff", "team_stand", "team_stand_spin", "team_walk_spin", ...THIRD] : []);
 const WORKERS = Math.max(1, Math.min(ROUNDS, Number(arg("--workers", Math.max(2, Math.min(8, cpus().length - 2))))));
 
 const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
@@ -37,7 +37,7 @@ for (const [name, key, min, max] of tm[1].split("\n").filter((l) => l.trim().sta
   const num = (s) => (s === "-" ? null : Number(s.replace(/[>, ]/g, "")));
   GOLD[key.replace(/`/g, "")] = { name, min: num(min), max: num(max) };
 }
-const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", ...THIRD, "team_split", "team_split_clean", "team_rotate", "team_ff", "team_stand", "names", "names_unlisted"];
+const KEYS = ["fill_over", "fill_fight", "fill_swap", "team_site", ...THIRD, "team_split", "team_split_clean", "team_rotate", "team_ff", "team_stand", "team_stand_spin", "team_walk_spin", "names", "names_unlisted"];
 for (const k of KEYS) if (!GOLD[k]) throw new Error(`봇 팀 목표 표에 '${k}' 줄이 없다`);
 const rows = [];
 let failed = 0;
@@ -258,7 +258,11 @@ check("names_unlisted", unlisted ? unlisted.length : NaN, "", unlisted?.length ?
 // 제자리 (2026-11-20 저자 지시로 참고 줄에서 금 줄로, docs/봇.md 의 team_stand. 처음 값: 참고 줄, 커밋된 판 5.484)
 check("team_stand", Rall.length ? stand / Rall.length : NaN, "", `${stand} / ${Rall.length}라운드`);
 const spins = results.reduce((a, r) => a + (r.spins ?? 0), 0);
-rows.push(["-", "(참고) 걸으며 30틱에 시선이 180도 넘게 돈 일 (라운드마다, 2026-11-20 저자 '움직일 때 막 헛돈다')", Rall.length ? `${(spins / Rall.length).toFixed(3)} (${spins} / ${Rall.length}라운드)` : "못 잼", "참고"]);
+const standRaw = results.reduce((a, r) => a + (r.standRaw ?? 0), 0);
+const standSpin = results.reduce((a, r) => a + (r.standSpin ?? 0), 0);
+check("team_stand_spin", Rall.length ? standSpin / Rall.length : NaN, "", `${standSpin} / ${Rall.length}라운드`);
+check("team_walk_spin", Rall.length ? spins / Rall.length : NaN, "", `${spins} / ${Rall.length}라운드`);
+rows.push(["-", "(참고) 처음 셈의 2초 제자리 (목 겨눔과 쏘는 중도 셈, 2026-11-20 금 셈을 가르기 전)", Rall.length ? `${(standRaw / Rall.length).toFixed(3)} (${standRaw} / ${Rall.length}라운드)` : "못 잼", "참고 (처음 값: 커밋된 판 5.484)"]);
 rows.push(["-", "(참고) 끼임 (라운드마다)", Rall.length ? `${(stuck / Rall.length).toFixed(3)} (${stuck} / ${Rall.length}라운드)` : "못 잼", "참고"]);
 console.log("\n" + table(["", "잰 것", "잰 값", "금"], rows));
 writeFileSync(join(OUT, "결과.json"), JSON.stringify({ ...record, diag3: results.map((r) => r.T3?.diag ?? null), rows, failed, fill, wallSeconds: wall, reasons, attackWins, shots, stuck, stand, spinAt: results.flatMap((r) => r.spinAt ?? []).slice(0, 300), standAt: results.flatMap((r) => r.standAt ?? []).slice(0, 300), splitBad: splitR.filter((r) => !Object.values(r.split2.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split2), split1Bad: split1.filter((r) => !Object.values(r.split.sites).every((n) => n >= 1)).slice(0, 40).map((r) => r.split), rotBad: rotR.filter((r) => r.rotate.moved !== r.rotate.n).slice(0, 40).map((r) => ({ reason: r.reason, ...r.rotate })), siteBad: planted.filter((r) => (r.inSite[r.plantSite] ?? 0) < 4).slice(0, 60).map((r) => ({ reason: r.reason, site: r.plantSite, inSite: r.inSite })), perf: results.map((r) => ({ p99: r.tickP99, max: r.tickMax })) }, null, 1));
