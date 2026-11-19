@@ -52,6 +52,37 @@ const FRAME_PROBE = `(() => {
   requestAnimationFrame(f);
   window.__takeFrames = () => { const a = window.__frames; window.__frames = []; return a; };
 })();`;
+// 연결마다의 기록 (2026-11-19 5-8 에서 더함: '크롬이 웹소켓을 다시 연 수' 가 처음으로 2 가 된 판의 근거를 남기려고). 연 때, 주소 꼴
+// (호스트는 가린다), 처음 보낸 메시지의 종류, 닫힌 때와 코드와 까닭과 깨끗이 닫혔는가. 창이 닫히기 전에 하네스가 읽는다
+function sockTrace() {
+  const list = (window.__socks = []);
+  const Orig = window.WebSocket;
+  window.WebSocket = class extends Orig {
+    constructor(url, ...rest) {
+      super(url, ...rest);
+      const u = new URL(String(url), location.href);
+      const rec = { opened: Date.now(), url: `${u.protocol}//<호스트>${u.pathname}`, first: null, sent: 0, got: 0, closed: null, code: null, reason: null, clean: null, by: null };
+      list.push(rec);
+      const send = this.send.bind(this);
+      this.send = (d) => {
+        rec.sent += 1;
+        if (rec.first === null) {
+          try {
+            rec.first = JSON.parse(d).t ?? "?";
+          } catch {
+            rec.first = "글자 아님";
+          }
+        }
+        return send(d);
+      };
+      const close = this.close.bind(this);
+      this.close = (...a) => ((rec.by = rec.by ?? "페이지가 닫음"), close(...a));
+      this.addEventListener("message", () => (rec.got += 1));
+      this.addEventListener("close", (e) => Object.assign(rec, { closed: Date.now(), code: e.code, reason: e.reason, clean: e.wasClean, by: rec.by ?? "서버나 망" }));
+    }
+  };
+}
+
 function trace() {
   const tr = (window.__sb = { r: null, players: [], others: [], me: null, team: null, ends: [], result: null, rounds: [] });
   const Orig = window.WebSocket;
@@ -256,6 +287,7 @@ async function open(url, name) {
   const ctx = await browser.newContext({ viewport: VIEWPORT });
   await ctx.addInitScript(pointerLockStandIn);
   await ctx.addInitScript(FRAME_PROBE);
+  await ctx.addInitScript(sockTrace);
   await ctx.addInitScript(trace);
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
@@ -335,6 +367,7 @@ try {
   const shooter = setInterval(async () => {
     const r = await A.evaluate(() => window.__sb.r).catch(() => null);
     if (!r) return;
+    if (r.phase === "fight") record.firstFight ??= Date.now(); // 첫 싸움을 본 때 (첫 화면 연결 줄)
     const key = `${r.round}_${r.phase}`;
     if (shots.includes(key) || !["fight", "end", "over"].includes(r.phase)) return;
     shots.push(key);
@@ -361,6 +394,10 @@ try {
   const restarts1 = await svc("NRestarts");
   const pid1 = await svc("MainPID");
   // 닫는다: 크롬은 사람처럼, 가짜는 bye
+  record.sockets = [];
+  for (const [i, p] of pages.entries()) for (const r of await p.evaluate(() => window.__socks ?? []).catch(() => [])) record.sockets.push({ page: "AB"[i] ?? i, ...r });
+  for (const r of record.sockets)
+    log(`연결 ${r.page}: 연 때 ${new Date(r.opened).toISOString()}, ${r.url}, 처음 보낸 것 ${r.first}, 보냄 ${r.sent} 받음 ${r.got}, 닫힘 ${r.closed ? new Date(r.closed).toISOString() : "열림"} 코드 ${r.code} 까닭 ${JSON.stringify(r.reason)} 깨끗이 ${r.clean} (${r.by ?? "-"})`);
   for (const p of pages) (p.__closing = true), await p.close({ runBeforeUnload: true });
   await wait(4000);
   const all = await readStats();
@@ -378,7 +415,19 @@ try {
   const over = rounds.find((l) => l.score?.wolf >= DOC.winRounds || l.score?.tiger >= DOC.winRounds);
   row("판 하나를 끝까지 (서버 기록의 라운드, 판 끝, 새 판의 준비)", `${rounds.length}라운드, 판 끝 ${over ? `${TEAM_NAME[over.winner]} ${over.score.wolf}:${over.score.tiger}` : "없음"}, 새 판 ${stop.done && !record.overError ? "봄" : "못 봄"}, ${record.playedMin.toFixed(1)}분`, "판 끝과 새 판", !!over && !record.overError);
   row("서버가 멈추지 않는다", `다시 켜짐 ${LOCAL ? "-" : Number(restarts1) - Number(restarts0)}번, 같은 프로세스 ${pid0 === pid1 ? "예" : "아니오"}, 1초 기록 ${lines.length}줄 (빠진 곳 ${gaps})`, "0번, 예, 빠진 곳 0", restarts0 === restarts1 && pid0 === pid1 && gaps === 0 && lines.length >= record.playedMin * 60 - 5);
-  row("끊김: 서버 기록, 크롬이 웹소켓을 다시 연 수, 가짜 플레이어가 다시 붙은 수", `${s.lost}번, ${sockets.opened - 2}번, ${bots.reduce((a, b) => a + b.retries, 0)}번`, "0, 0, 0", s.lost === 0 && sockets.opened === 2 && sockets.closedEarly === 0 && bots.every((b) => b.retries === 0));
+  // 크롬의 연결은 게임 연결 (hello 를 보낸 것) 만 센다. 첫 화면의 방 목록 연결 (기획서 5-7 둘째 지시, rooms 하나를 주고받고 방에 들어갈 때
+  // 페이지가 닫는다) 은 끊김이 아니다 (2026-11-19 5-8 에서 바꿈: 목록 연결이 생긴 뒤 처음 서울로 돈 판에서 이 줄이 '2번' 으로 떨어졌다.
+  // 연결마다 남긴 기록으로 둘이 창마다 하나씩의 목록 연결 (0.35초, 코드 1005, 페이지가 닫음) 이었음을 본 뒤 바꿨다. botsolo, lanplay 와 같은 셈).
+  // 대신 싸움 중에 열려 있던 첫 화면 연결을 따로 센다 (아래 줄, 금 0)
+  const socks = record.sockets ?? [];
+  const game = socks.filter((r) => r.first === "hello");
+  const gameEarly = game.filter((r) => r.closed !== null).length;
+  const front = socks.filter((r) => r.first !== "hello");
+  const fightFrom = record.firstFight ?? Infinity;
+  const fightTo = record.overAt ?? Date.now();
+  const frontInFight = front.filter((r) => r.opened <= fightTo && (r.closed ?? Infinity) >= fightFrom);
+  row("끊김: 서버 기록, 크롬이 게임 연결을 다시 연 수 (hello 를 보낸 연결), 가짜 플레이어가 다시 붙은 수", `${s.lost}번, ${game.length - 2}번 (판 중에 닫힌 게임 연결 ${gameEarly}), ${bots.reduce((a, b) => a + b.retries, 0)}번`, "0, 0, 0", s.lost === 0 && game.length === 2 && gameEarly === 0 && bots.every((b) => b.retries === 0));
+  row("(더함) 크롬의 첫 화면 연결 (방 목록 등 hello 를 보내지 않은 연결) 가운데 싸움 중 (첫 싸움에서 판 끝까지) 에 열려 있던 것", `${frontInFight.length} (첫 화면 연결 ${front.length}: ${front.map((r) => `${r.page} ${r.first} ${r.closed ? ((r.closed - r.opened) / 1000).toFixed(2) + "초, 코드 " + r.code : "열림"}`).join(", ")})`, "0", Number.isFinite(fightFrom) && frontInFight.length === 0);
   row("끝까지 붙어 있는 사람", `${alive}명`, `${GOLD.people}명`, alive === GOLD.people);
   const kinds = {};
   for (const l of rounds) kinds[l.reason] = (kinds[l.reason] ?? 0) + 1;
