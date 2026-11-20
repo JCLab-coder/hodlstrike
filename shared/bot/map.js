@@ -479,8 +479,13 @@ function heapPush(h, f, k) {
   while (c > 0) {
     const p = (c - 1) >> 1;
     if (h[2 * p] <= h[2 * c]) break;
-    [h[2 * p], h[2 * c]] = [h[2 * c], h[2 * p]];
-    [h[2 * p + 1], h[2 * c + 1]] = [h[2 * c + 1], h[2 * p + 1]];
+    // 바꾸기는 임시 변수로 (2026-11-20: 배열로 바꾸던 처음 꼴은 바꿀 때마다 배열을 만들었다. 같은 바꾸기라 결과가 같다)
+    const f = h[2 * p];
+    h[2 * p] = h[2 * c];
+    h[2 * c] = f;
+    const q = h[2 * p + 1];
+    h[2 * p + 1] = h[2 * c + 1];
+    h[2 * c + 1] = q;
     c = p;
   }
 }
@@ -501,8 +506,12 @@ function heapPop(h) {
       if (l < n && h[2 * l] < h[2 * s]) s = l;
       if (r < n && h[2 * r] < h[2 * s]) s = r;
       if (s === c) break;
-      [h[2 * s], h[2 * c]] = [h[2 * c], h[2 * s]];
-      [h[2 * s + 1], h[2 * c + 1]] = [h[2 * c + 1], h[2 * s + 1]];
+      const f = h[2 * s];
+      h[2 * s] = h[2 * c];
+      h[2 * c] = f;
+      const q = h[2 * s + 1];
+      h[2 * s + 1] = h[2 * c + 1];
+      h[2 * c + 1] = q;
       c = s;
     }
   }
@@ -871,20 +880,27 @@ function localCells(m, s, t, pad) {
     const dj = Math.abs(Math.floor(k / nx) - tj);
     return Math.max(di, dj) + (Math.SQRT2 - 1) * Math.min(di, dj);
   };
-  const g = new Map([[s, 0]]);
-  const came = new Map();
-  const shut = new Set();
+  // 둘레 상자 안의 칸마다 형식 배열로 (2026-11-20, 기획서 5-9 서울 봇 방 틱: Map 과 Set 이던 처음 꼴이 엇갈려 설 자리 후보 여섯의 길을 펴는 틱에
+  // 이 맥에서 9.7ms 였다. 꺼내는 차례, 견줌, 셈은 그대로라 결과가 같다)
+  const W = i1 - i0 + 1;
+  const loc = (k) => (Math.floor(k / nx) - j0) * W + (k % nx) - i0;
+  const size = W * (j1 - j0 + 1);
+  const g = new Float64Array(size).fill(Infinity);
+  const came = new Int32Array(size);
+  const shut = new Uint8Array(size);
+  g[loc(s)] = 0;
   const heap = [];
   heapPush(heap, h(s), s);
   while (heap.length) {
     const k = heapPop(heap);
-    if (shut.has(k)) continue;
+    const lk = loc(k);
+    if (shut[lk]) continue;
     if (k === t) {
       const out = [t];
-      for (let c = t; c !== s; ) out.push((c = came.get(c)));
+      for (let c = t; c !== s; ) out.push((c = came[loc(c)]));
       return out.reverse();
     }
-    shut.add(k);
+    shut[lk] = 1;
     const i = k % nx;
     const j = Math.floor(k / nx);
     for (let di = -1; di <= 1; di++)
@@ -893,8 +909,9 @@ function localCells(m, s, t, pad) {
         if (!ok(i + di, j + dj)) continue;
         if (di && dj && !(ok(i + di, j) && ok(i, j + dj))) continue;
         const q = (j + dj) * nx + i + di;
-        const ng = g.get(k) + (di && dj ? Math.SQRT2 : 1);
-        if (ng < (g.get(q) ?? Infinity)) (g.set(q, ng), came.set(q, k), heapPush(heap, ng + h(q), q));
+        const lq = loc(q);
+        const ng = g[lk] + (di && dj ? Math.SQRT2 : 1);
+        if (ng < g[lq]) (g[lq] = ng), (came[lq] = k), heapPush(heap, ng + h(q), q);
       }
   }
   return null;

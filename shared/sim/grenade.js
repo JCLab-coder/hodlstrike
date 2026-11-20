@@ -27,13 +27,18 @@ const FAR_SLACK = 1e-6; // 건너뛰기는 확실히 안 겹칠 때만 (그때 �
 
 // 공(가운데 p, 반지름 r)이 상자와 겹치면 밀어낼 바깥 방향(단위 벡터)과 깊이. 안 겹치면 null.
 function sphereBox(p, r, b) {
-  const k = boxPre(b);
+  return sphereBoxAt(p[0], p[1], p[2], r, b, boxPre(b));
+}
+// 같은 셈을 자리 세 값과 미리 셈한 k 로 (2026-11-20, 기획서 5-9 서울 봇 방 틱: stepBall 이 조각 틱마다 상자마다 k 를 찾고 자리 배열을 만드는 몫이
+// 미리 굴리기의 절반 가까이였다. 셈의 차례는 그대로라 결과가 비트까지 같다)
+function sphereBoxAt(px, py, pz, r, b, k) {
   // 높이로 확실히 떨어졌거나, 평면에서 상자의 둘레 원 밖으로 확실히 떨어졌으면 셈하지 않는다
-  if (Math.abs(p[2] - k.zc) - k.hz >= r + FAR_SLACK) return null;
-  const fx = p[0] - b.cx;
-  const fy = p[1] - b.cy;
+  if (Math.abs(pz - k.zc) - k.hz >= r + FAR_SLACK) return null;
+  const fx = px - b.cx;
+  const fy = py - b.cy;
   const reach = k.rad + r + FAR_SLACK;
   if (fx * fx + fy * fy > reach * reach) return null;
+  const p = [px, py, pz];
   const c = k.c;
   const s = k.s;
   const lx = c * (p[0] - b.cx) + s * (p[1] - b.cy);
@@ -94,13 +99,15 @@ export function stepBall(gr, boxes, P) {
   const r = P.radius;
   // 이번 틱에 갈 만큼 둘레의 상자만 고른다
   const near = nearBoxes(boxes, gr.x, gr.y, speed * TICK_SECONDS + r + 0.5);
+  const pre = near.map(boxPre);
   for (let i = 0; i < n; i++) {
     gr.x += gr.vx * dt;
     gr.y += gr.vy * dt;
     gr.z += gr.vz * dt - 0.5 * P.gravity * dt * dt;
     gr.vz -= P.gravity * dt;
-    for (const b of near) {
-      const hit = sphereBox([gr.x, gr.y, gr.z], r, b);
+    for (let bi = 0; bi < near.length; bi++) {
+      const b = near[bi];
+      const hit = sphereBoxAt(gr.x, gr.y, gr.z, r, b, pre[bi]);
       if (!hit) continue;
       const v = bounce(gr, hit.n, hit.depth, P);
       if (v > 0) bounces.push({ speed: v, floor: hit.n[2] > 0.7 });
