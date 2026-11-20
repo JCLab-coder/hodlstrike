@@ -218,6 +218,33 @@ await browser.close();
 const rows = Object.entries(byKind).sort((a, b) => b[1] - a[1]).map(([k, v]) => [k, String(v), (v / rounds).toFixed(2), String(Math.round(stands.filter((s) => s.kind === k).reduce((a, s) => a + s.turnDeg, 0) / v))]);
 console.log(table(["까닭", "제자리", "라운드마다", "제자리 동안 시선이 돈 평균 (도)"], rows));
 console.log(`구경하던 봇의 제자리 ${seen.length} 가운데 그림판 ${sheets.length}: ${sheets.join(", ")}`);
-writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: LABEL, rounds, stands, byKind, spin, seen: seen.length, sheets, spec: tr.spec, errors, frames: frames.length }, null, 1));
+// 금 (docs/봇.md 3.13 '봇 따라가기 목표', 2026-11-20 재기 전에 정함)
+const md = readFileSync(join(ROOT, "docs", "봇.md"), "utf8");
+const gm = md.match(/<!-- 봇 따라가기 목표 시작 -->([\s\S]*?)<!-- 봇 따라가기 목표 끝 -->/);
+if (!gm) throw new Error("docs/봇.md 에 '봇 따라가기 목표' 표가 없다");
+const GOLD = {};
+for (const [name, key, min, max] of gm[1].split("\n").filter((l) => l.trim().startsWith("|")).slice(2).map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()))) {
+  const num = (v) => (v === "-" ? null : Number(v));
+  GOLD[key.replace(/`/g, "")] = { name, min: num(min), max: num(max) };
+}
+// 구경한 라운드: 싸움이 열린 때부터 그 라운드가 갈린 때까지 구경 대상이 봇 (자리 번호) 이었던 때가 있는 라운드
+const fights = [];
+for (const r of tr.rounds) {
+  if (r.phase === "fight" && !r.result && !fights.some((f) => f.round === r.round)) fights.push({ round: r.round, from: r.at, to: Infinity });
+  if (r.result) for (const f of fights) if (f.round === r.round && f.to === Infinity) f.to = r.at;
+}
+const specRounds = fights.filter((f) => tr.spec.some(([at, v], i) => v && v !== "overhead" && at < f.to && (tr.spec[i + 1]?.[0] ?? Infinity) > f.from)).length;
+const vals = { follow_cross: (100 * spin.cross) / Math.max(1, spin.moving), follow_spec_rounds: specRounds, follow_walk_spin: spin.windows / rounds, follow_stand: stands.length / rounds };
+const notes = { follow_cross: `${spin.cross} / ${spin.moving}`, follow_spec_rounds: `라운드 ${fights.length} 가운데`, follow_walk_spin: `${spin.windows} / ${rounds}라운드`, follow_stand: `${stands.length} / ${rounds}라운드` };
+let failed = 0;
+const goldRows = Object.entries(GOLD).map(([k, g]) => {
+  const v = vals[k];
+  const ok = Number.isFinite(v) && (g.min === null || v >= g.min) && (g.max === null || v <= g.max);
+  const ref = g.min === null && g.max === null;
+  if (!ok && !ref) failed++;
+  return [ref ? "-" : ok ? "○" : "×", g.name, `${Number.isFinite(v) ? +v.toFixed(3) : "못 잼"} (${notes[k]})`, ref ? "참고" : g.min !== null ? `${g.min} 이상` : `${g.max} 이하`];
+});
+console.log(table(["", "잰 것", "잰 값", "금"], goldRows));
+writeFileSync(join(OUT, "결과.json"), JSON.stringify({ label: LABEL, rounds, stands, byKind, spin, seen: seen.length, sheets, spec: tr.spec, errors, frames: frames.length, gold: goldRows, specRounds }, null, 1));
 console.log(`기록: ${relative(ROOT, OUT)}/`);
-exitWith(errors.length ? 1 : 0);
+exitWith(errors.length || failed ? 1 : 0, errors.length ? `페이지 오류 ${errors.length}` : failed ? `금 밖 ${failed}줄 (위 표의 × 줄, docs/봇.md 3.13)` : undefined);

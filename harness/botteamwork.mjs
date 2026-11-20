@@ -90,7 +90,7 @@ if (!BOTS) {
   const GR = await import(at("shared/sim/grenade.js"));
   const W = await import(at("shared/weapons.js"));
   const matePend = new Map();
-  const T3 = { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, land: { n: 0, ok: 0 }, mate: { flash: 0, frag: 0 }, over: 0, wipe: 0, diag: { wipe: [], cross: [], cover: {}, flank: {} } };
+  const T3 = { gaps: [], cover: { n: 0, hid: 0 }, prefire: { n: 0, ok: 0 }, flank: { n: 0, ok: 0 }, cross: { n: 0, ok: 0 }, frag: { n: 0, hidden: 0 }, land: { n: 0, ok: 0 }, mate: { flash: 0, frag: 0 }, over: 0, wipe: 0, diag: { wipe: [], cross: [], cover: {}, flank: {}, flankWhy: {} } };
   const tally = (o, k) => (o[k] = (o[k] ?? 0) + 1);
   const R0 = [];
   let cur = null;
@@ -239,6 +239,7 @@ if (!BOTS) {
         f.done = true;
         continue;
       }
+      if (!y.bot.pc.seen.some((q) => q.id === eid)) f.why = y.bot.brain.mind.flankWhy; // 처음 보기 전 틱의 판단 까닭 (기록용)
       if (y.bot.pc.seen.some((q) => q.id === eid)) {
         f.done = true;
         T3.flank.n++;
@@ -246,6 +247,7 @@ if (!BOTS) {
         const okF = Math.abs(wrapA(brg(ep, [y.game.player.x, y.game.player.y]) - brg(ep, [x.game.player.x, x.game.player.y]))) >= 45 * DEG;
         if (okF) T3.flank.ok++;
         tally(T3.diag.flank, `${y.team === m.attack ? "공격" : "수비"}:${y.bot.brain.mind.task}:${y.bot.brain.mind.flankAt && y.bot.brain.mind.task === "chase" ? "돌기" : "-"}:${okF ? "ok" : "x"}`);
+        tally(T3.diag.flankWhy, `${y.team === m.attack ? "공격" : "수비"}:${y.bot.brain.mind.task}:${f.why ?? "?"}:${okF ? "ok" : "x"}`);
       }
     }
     // 던진 수류탄이 겨눈 자리에 떨어진 몫 (2026-11-17): 새로 든 수류탄을 던진 봇 몸이 손을 떠날 때 적은 겨눈 자리와 짝짓고, 목록에서 사라진 틱

@@ -98,6 +98,7 @@ export const MIND = {
   downReroute: true, // 곁의 같은 팀이 쓰러지면 다른 목으로 돈다 (설치 전 공격)
   trailGap: 6, // 줄지어 걷지 않기: 앞선 같은 팀과 이만큼
   trailMax: 90, // 한 번에 이 틱까지만 선다
+  holdAimCorner: 60, // 목을 겨누고 기다릴 때 터질 자리까지 선이 막혔으면 그리로 가는 길의 마지막 보이는 점 (상대가 나올 열린 모퉁이) 을 겨눈다 (터질 자리 쪽에서 이 도 안일 때만) (2026-11-20 감독 지시: 실제 크롬 따라가기에서 터질 자리 쪽 벽에 붙어 벽면을 5초 가까이 보았다)
   trailSlow: true, // 서지 않고 Shift 로 늦춰 걷는다 (2026-11-20 감독 지시: 간격 때문에 2초 서는 것이 저자가 본 멈칫거림. 서던 판의 team_stand 셋째 꼴 1.159)
   otherClear: 8, // 다른 목을 맡은 공격의 길이 주력 목 가운데에서 이만큼 넘게 떨어져야 그 목으로 간다
   flankHoldFresh: 300, // 같은 팀의 '쓰러짐' 을 기억하는 틱
@@ -454,6 +455,27 @@ function flankStep(m) {
   }
   if (sc.i >= sc.cands.length) m.flankScan = null;
   return null;
+}
+
+// 열린 모퉁이 (MIND.holdAimCorner): here 의 선 눈에서 at 까지 선이 트였으면 at, 막혔으면 at 으로 가는 길을 0.5m 마다 따라가며 처음 막히기 직전의
+// 마지막 보이는 점. 길이 없으면 at
+function openCorner(m, here, at) {
+  const eye = [here[0], here[1], MIND.standEye];
+  const seen = (p) => !lineBlocked(m.map, eye, [p[0], p[1], MIND.standEye]);
+  if (seen(at)) return at;
+  const route = findRoute(m.map, here, at);
+  if (!route) return at;
+  let last = null;
+  for (let i = 1; i < route.length; i++) {
+    const [a, b] = [route[i - 1], route[i]];
+    const n = Math.max(1, Math.ceil(dist(a, b) / 0.5));
+    for (let k = 1; k <= n; k++) {
+      const p = [a[0] + ((b[0] - a[0]) * k) / n, a[1] + ((b[1] - a[1]) * k) / n];
+      if (!seen(p)) return last ?? at;
+      last = p;
+    }
+  }
+  return last ?? at;
 }
 
 // at 둘레 1.5m 안의 가장 가까운 걷는 칸 (0.5m 칸으로 어림해 잠깐 쥔다)
@@ -875,6 +897,7 @@ function options(m, pc) {
     const heardShot = [...pc.heard, ...pc.memory.heard].some((h) => h.kind === "shot");
     // 설치 뒤 공격은 돌아 들어가지 않고 자리를 지킨다 (5-7 셋째 지시, 해체 셈)
     const flank = !(attack && planted) && !enemies.length && contact && heardShot && keep(contact.at) ? flankSpot(m, here, contact) : null;
+    m.flankWhy = attack && planted ? "설치뒤" : enemies.length ? "보임" : !contact ? "알림없음" : !heardShot ? "소리없음" : !keep(contact.at) ? "자리밖" : !flank ? "칸없음" : seenAt ? "쫓기" : "돌기"; // 기록용 (하네스의 돌아 들어가기 갈래)
     if (seenAt) o.chase = { score: base + 5, intent: { goal: seenAt, arrive: 1.0 } };
     else if (flank) o.chase = { score: base + 3, intent: { goal: flank, arrive: 1.0 } };
     else if (heard && !(pc.team && !attack && !planted)) {
@@ -1186,9 +1209,16 @@ export function decide(m, pc) {
     if (fc && !o[m.task]?.intent?.throw && MIND.flashTeamStand) {
       // 목을 겨누고 기다림 (2026-11-20 저자 지시: 등지지 않는다. 사람은 들어가기 전에 목을 겨누고 붙어 선다. 터질 자리가 보이면 터지기 바로 전에만 고개를
       // 돌린다, 아래 flashGlance): 서는 것은 같은 팀을 앞뒤로 벌려 엇갈려 보기 (50.9%, 서지 않으면 43%) 와 섬광 피하기 (눈먼 일 0.003) 를 만든다
-      if (popAge < 0 && MIND.flashHoldAim) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, fc.at), noAlert: true, holdAim: true };
+      // 겨눌 곳: 터질 자리, 막혔으면 열린 모퉁이 (알림마다 한 번 센다. 기다리는 동안 몸은 서 있다)
+      const aimKey = `${fc.from}:${fc.tick}`;
+      if (m.holdAimKey !== aimKey) (m.holdAimKey = aimKey), (m.holdAimAt = MIND.holdAimCorner ? openCorner(m, here3, fc.at) : fc.at);
+      // 열린 모퉁이가 터질 자리 쪽에서 holdAimCorner 도 넘게 벗어나면 쓰지 않는다 (크게 돌아서지 않게. 이 제한을 따로 재지는 않았다). 봇 대 봇 씨앗 셋에서
+      // 서서 크게 도는 일 0.10 ~ 0.13 → 0.30 (금 0.76): 모퉁이가 트여 날아오는 섬광이 보이니 '고개만 돌리기' (MIND.flashGlance) 가 켜진다
+      if (MIND.holdAimCorner && Math.abs(dm.atan2(dm.sin(bearing(here3, m.holdAimAt) - bearing(here3, fc.at)), dm.cos(bearing(here3, m.holdAimAt) - bearing(here3, fc.at)))) > MIND.holdAimCorner * (Math.PI / 180)) m.holdAimAt = fc.at;
+      const aimAt = dist(m.holdAimAt, here3) > 0.5 ? m.holdAimAt : fc.at;
+      if (popAge < 0 && MIND.flashHoldAim) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, aimAt), noAlert: true, holdAim: true };
       else if (popAge < 0) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(fc.at, here3), noAlert: true, noPreaim: true };
-      else if (popAge < MIND.flashReface) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, fc.at), noAlert: true, holdAim: MIND.flashHoldAim };
+      else if (popAge < MIND.flashReface) o[m.task].intent = { ...o[m.task].intent, goal: null, look: bearing(here3, MIND.flashHoldAim ? aimAt : fc.at), noAlert: true, holdAim: MIND.flashHoldAim };
     }
   }
   // 고개만 돌리기 (2026-11-20 저자 지시): 같은 팀이 던진 섬광 ('섬광 던짐') 이 터지기 flashGlance 틱 전부터 터진 뒤 3틱까지, 터질 자리가 눈에서 트여
