@@ -61,11 +61,15 @@ function probeWs(kind) {
     };
     const timer = setTimeout(() => done(false), kind === "rooms" ? 2000 : 3000);
     ws.onopen = () => ws.send(JSON.stringify(kind === "rooms" ? { t: "rooms" } : { t: "hello", protocol: protocol.PROTOCOL, name: "배포찌르기", create: true }));
+    let retried = false;
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data);
       if (kind === "rooms" && m.t === "rooms") done(true);
       if (kind === "welcome" && m.t === "welcome") done(true);
-      if (m.t === "error") done(false);
+      // 규약 판을 올리는 배포 (2026-11-20, 규약 20): 배포 전 서버는 옛 판으로만 받는다. 그 서버가 알려 준 판으로 한 번 더 인사한다 (그 판의 화면처럼)
+      const v = m.t === "error" && m.code === "protocol" && !retried ? Number(String(m.reason).match(/서버 (\d+)/)?.[1]) : NaN;
+      if (Number.isFinite(v)) (retried = true), ws.send(JSON.stringify({ t: "hello", protocol: v, name: "배포찌르기", create: true }));
+      else if (m.t === "error") done(false);
     };
     ws.onerror = () => done(false);
   });
@@ -76,9 +80,13 @@ const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: 
 const players = [];
 function player(i, room) {
   const p = { i, ws: new WebSocket(URL_WS), welcome: null, closed: null, lastSnap: 0, stalls: 0, longest: 0, seq: 0 };
-  p.ws.onopen = () => p.ws.send(JSON.stringify({ t: "hello", protocol: protocol.PROTOCOL, name: `머문이${i}`, ...(room ? { room } : { create: true }) }));
+  const hello = (v) => p.ws.send(JSON.stringify({ t: "hello", protocol: v, name: `머문이${i}`, ...(room ? { room } : { create: true }) }));
+  p.ws.onopen = () => hello(protocol.PROTOCOL);
   p.ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
+    // 배포 전부터 놀던 사람은 배포 전 서버의 판으로 (규약을 올리는 배포에서 거절되면 서버가 알려 준 판으로 다시 인사한다)
+    const v = m.t === "error" && m.code === "protocol" && !p.retried ? Number(String(m.reason).match(/서버 (\d+)/)?.[1]) : NaN;
+    if (Number.isFinite(v)) (p.retried = true), hello(v);
     if (m.t === "welcome") p.welcome = m;
     else if (m.t === "snap") {
       const now = performance.now();
