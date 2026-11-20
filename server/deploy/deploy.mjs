@@ -9,7 +9,7 @@
 // 붙어 있던 사람이 모두 나가면 끝난다. 그래서 배포하는 동안에도 페이지가 뜨고 새 사람이 들어오며, 놀던 사람은 끊기지 않는다
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -99,7 +99,23 @@ rmSync(work, { recursive: true, force: true });
 
 // ---------------------------------------------------- 4. 풀기, 의존성, 서비스, 다시 켜기 (서버)
 step("4. 서버에서 풀고 의존성을 깔고 서비스를 다시 켠다");
+// 서비스가 쓰는 Node (2026-11-20, 기획서 5-9): 서비스 파일이 ${APP}/node/<판>/bin/node 를 부르면, 서버에 그 판이 없을 때 nodejs.org 의 공식
+// linux-x64 판을 받아 SHASUMS256 으로 확인하고 그 자리에 푼다 (전역 설치 없이. 운영체제 꾸러미의 Node 18 은 그대로 두어 옛 판으로 되돌릴 수 있다)
+const nodeVer = readFileSync(join(ROOT, "server", "deploy", "hodlstrike@.service"), "utf8").match(/\/opt\/hodlstrike\/node\/(v\d+\.\d+\.\d+)\/bin\/node/)?.[1] ?? null;
+const nodeSetup = nodeVer
+  ? `V=${nodeVer}; D=${APP}/node/$V
+if [ ! -x $D/bin/node ]; then
+  f=node-$V-linux-x64.tar.xz
+  cd /tmp && curl -sfLO https://nodejs.org/dist/$V/$f && curl -sfL https://nodejs.org/dist/$V/SHASUMS256.txt -o node-SHASUMS-$V.txt
+  grep " $f\$" node-SHASUMS-$V.txt | sha256sum -c - >/dev/null
+  sudo mkdir -p ${APP}/node && sudo tar -xJf $f -C ${APP}/node && sudo mv ${APP}/node/node-$V-linux-x64 $D
+  rm -f $f node-SHASUMS-$V.txt
+  echo "Node $V 를 ${APP}/node 에 풀었다"
+fi
+$D/bin/node --version`
+  : "";
 const r = await ssh(`set -e
+${nodeSetup}
 sudo mkdir -p ${APP}/releases
 sudo chown ubuntu:ubuntu ${APP} ${APP}/releases
 mkdir -p ${APP}/releases/${rel}

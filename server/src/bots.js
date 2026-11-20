@@ -15,6 +15,8 @@ import { boardOf, createBoards, post } from "../../shared/bot/team.js";
 import { TEAMS, TEAM_MAX, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pushInput, removeSeat, senseWorld, stepRoom } from "./room.js";
 import { botMapOf } from "./botmap.js";
+import { createGrenade, stepGrenade } from "../../shared/sim/grenade.js";
+import * as dm from "../../shared/sim/dmath.js";
 
 // 평면도 → 봇의 지도 (서버가 켜진 뒤 처음 쓸 때 한 번 만든다, 0.7 ~ 1.7초). 벽 너머 정보 막기(5-8)도 같은 지도를 쓴다
 export { botMapOf };
@@ -154,5 +156,23 @@ export function warmBots(plan, boxes, ticks = 4000) {
   const room = createRoom({ name: "warm", plan, map: "warm", seed: 1, boxes, mode: "bomb" });
   for (let k = 0; k < 10; k++) addBot(room, { id: k + 1, team: TEAMS[k % 2] });
   for (let t = 0; t < ticks; t++) (stepRoom(room), stepBots(room));
+  warmThrows(plan, boxes, WARM_THROWS);
   return room.tick;
+}
+
+// 수류탄 굴리기 데우기 (2026-11-20, 기획서 5-9 서울 봇 방 틱): 봇이 던지기 전에 수류탄을 미리 굴리는 셈 (shared/bot/body.js 의 simLand) 이 서울 (Node 18)
+// 에서 섬광 준비 틱에 30ms 남짓 튀었다. 버리는 수류탄을 맵 위 정한 자리에서 정한 쪽으로 굴려 그 셈을 미리 데운다. 봇의 기억 (길, 굴린 결과) 은
+// 건드리지 않아 봇이 하는 일은 같다
+const WARM_THROWS = 3000;
+function warmThrows(plan, boxes, n) {
+  let x = 0x5eed;
+  const rnd = () => (x = (Math.imul(x, 1103515245) + 12345) >>> 0) / 4294967296;
+  const [w, h] = plan.size ?? [96, 96];
+  for (let i = 0; i < n; i++) {
+    const a = rnd() * Math.PI * 2;
+    const e = -0.3 + rnd() * 1.2;
+    const sp = 6 + rnd() * 10;
+    const gr = createGrenade(0, "flash", [rnd() * w, rnd() * h, 0.5 + rnd() * 1.5], [dm.cos(a) * dm.cos(e) * sp, dm.sin(a) * dm.cos(e) * sp, dm.sin(e) * sp], 0, 96);
+    for (let k = 0; k < 96; k++) stepGrenade(gr, boxes);
+  }
 }

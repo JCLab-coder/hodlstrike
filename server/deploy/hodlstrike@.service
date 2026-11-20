@@ -6,6 +6,9 @@
 # 1초마다의 틱 기록은 /var/lib/hodlstrike/stats-%i.jsonl (8MB 를 넘으면 .1 로 밀어 둔다). 지금 판의 것을 stats.jsonl 이 가리킨다.
 # --v8-pool-size=1 (기획서 5-9 의 (가), 2026-11-19): V8 의 도우미 스레드를 하나로. 기본 넷이면 major GC 의 병렬 일 때 넷이 함께 돌아
 # vCPU 둘을 차지하고, 주 스레드(게임 시계)가 20ms 마다 12 ~ 15ms 를 줄 서서 기다려 틱 사이가 33ms 를 넘었다 (서울 세 판 6, 2, 4번 모두).
+# Node (2026-11-20, 기획서 5-9): 공식 nodejs.org 의 Active LTS v26.13.1 (deploy.mjs 가 /opt/hodlstrike/node 에 받아 SHASUMS256 으로 확인하고 푼다).
+# 운영체제 꾸러미의 Node 18.19 (/usr/bin/node) 는 2025-04-30 에 지원이 끝났고, 서울 봇 방에서 봇 판단이 한 틱 25 ~ 35ms 로 튀었다. 옛 판으로 되돌리면 그 판의 이
+# 파일이 다시 깔려 /usr/bin/node 로 돈다
 # HODL_HARNESS_KEY_FILE: 하네스가 연 방을 열린 방 목록에서 빼는 열쇠 (저장소 밖, 배포가 처음 한 번 만든다. 찍지 않는다)
 [Unit]
 Description=hodlstrike game server (port %i)
@@ -20,7 +23,7 @@ Environment=PORT=%i
 Environment=HOST=127.0.0.1
 Environment=NODE_ENV=production
 Environment=HODL_HARNESS_KEY_FILE=/var/lib/hodlstrike/harness-key
-ExecStart=/usr/bin/node --v8-pool-size=1 server/src/main.js --admit --static /opt/hodlstrike/current/dist --stats /var/lib/hodlstrike/stats-%i.jsonl
+ExecStart=/opt/hodlstrike/node/v26.13.1/bin/node --v8-pool-size=1 server/src/main.js --admit --static /opt/hodlstrike/current/dist --stats /var/lib/hodlstrike/stats-%i.jsonl
 StateDirectory=hodlstrike
 Restart=on-failure
 RestartSec=1
