@@ -101,7 +101,12 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
       const external = []; // 다른 사람에게 맞아 확인된 판에서 일어난 일 (playerHit, playerDown). 화면이 소리로 낸다
       const attacks = []; // 확인된 판(서버와 같은 차례)이 낸 공격 [입력 번호(들고 간 틱은 null), 일] (서버의 judged 와 같은 번호, 하네스가 판정을 견준다)
       let d = null;
-      applied.forEach((seq, k) => {
+      // 쉰 틱 (rest: 서버가 그 틱에 내 판을 돌리지 않았다) 과 두 번 쓴 틱 (extra: [그 틱, 둘째 입력 번호]), 기획서 5-9 (나) 둘째 판
+      const rest = new Set(snap.rest ?? []);
+      const extra = new Map(snap.extra ?? []);
+      let stepped = false;
+      // 입력 번호 하나를 확인된 판에 돌린다 (seq 가 null 이면 서버가 들고 간 틱)
+      const stepOne = (seq) => {
         let input;
         let pend = null;
         if (seq == null) {
@@ -129,13 +134,20 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
             }
           }
         }
-        // 서버가 이 틱에 내 몸을 막는 데 쓴 다른 사람의 몸 (없으면 빈 것)
-        confirmed.bodies = near.get(k) ?? [];
-        if (confirmed.bodies.length) contact = true;
         const evs = stepGame(confirmed, input);
         for (const ev of evs) if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab") attacks.push([seq ?? null, ev]);
         d = tickDigest(confirmed, evs);
+        stepped = true;
         if (pend && pend.digest !== d) dirty = true;
+      };
+      applied.forEach((seq, k) => {
+        if (!rest.has(k)) {
+          // 서버가 이 틱에 내 몸을 막는 데 쓴 다른 사람의 몸 (없으면 빈 것. 두 번 쓴 틱은 둘 다 이 몸)
+          confirmed.bodies = near.get(k) ?? [];
+          if (confirmed.bodies.length) contact = true;
+          stepOne(seq);
+          if (extra.has(k)) stepOne(extra.get(k));
+        }
         // 이 틱을 돈 뒤 다른 사람에게 맞은 것 (서버의 방과 같은 자리, 기획서 3-7). 내 판은 그것을 몰랐으니 다시 세운다
         // 다른 사람의 섬광에 눈이 먼 것 (기획서 4-3, hurts 와 같은 길)
         for (const [at, strength] of snap.blinds ?? []) {
@@ -151,7 +163,7 @@ export function createPredictor({ plan, welcome, game = null, smooth = true }) {
         const p = confirmed.player;
         truth.push([snap.rt - (n - 1 - k), { x: p.x, y: p.y, z: p.z, dead: confirmed.health.dead }]);
       });
-      if (n && snap.digest) {
+      if (n && stepped && snap.digest) {
         stats.digestChecked += 1;
         if (d !== snap.digest) stats.serverMismatch += 1;
       }

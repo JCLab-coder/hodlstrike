@@ -36,7 +36,7 @@ const LOOK = [74, 17, 1.3];
 
 // 기획서 3-1 의 금
 const SEEDS = [1, 2, 3, 4, 5, 6];
-const TICKS = 3600; // 한 판 1분
+const TICKS = 4800; // 한 판 80초 (2026-11-20 3600 에서: 쉬고 따라잡기 (기획서 5-9 (나) 둘째 판) 뒤 빠진 틱에 서버가 쉬어, 대본이 보는 확인된 판이 늦어 자리에 늦게 닿고 덮은 일이 줄었다. 처음 값 3600틱 점프 누름 24 (옛 길 32), 금 30 그대로)
 const LIVE_TICKS = 600; // 실제 웹소켓 10초
 const DROP = 0.08; // 클라이언트 틱이 빠지는 몫 (브라우저 시계가 밀려 버린 틱)
 const DELAY = 3; // 입력이 서버에 닿는 데 0 ~ 이만큼 틱 (차례는 지킨다)
@@ -141,14 +141,23 @@ function createReplay({ sim, protocol, digest, welcome, client }) {
   const count = Object.fromEntries(Object.keys(GOLD.cover).map((k) => [k, 0]));
   const res = { ticks: 0, snaps: 0, held: 0, mismatch: 0, first: null, count };
   let prev = null;
+  let lastDigest = null; // 쉰 틱만 든 snap 이면 앞 지문 그대로
   return {
     game,
     res,
     // msg: 서버의 snap { applied, tick, digest } (두 틱마다, 3-6). 그 틱들을 차례대로 돌린 뒤 마지막 지문이 같은지 돌려준다.
     // 지문은 그때까지의 모든 상태를 담으므로 두 틱마다 견주어도 앞 틱의 어긋남이 빠지지 않는다
     step(msg) {
-      let mine = null;
-      for (const seq of msg.applied ?? []) mine = this.one(seq);
+      let mine = lastDigest;
+      // 쉰 틱 (rest) 은 돌리지 않고, 두 번 쓴 틱 (extra) 은 그 틱에 둘째를 이어 돌린다 (기획서 5-9 (나) 둘째 판, shared/net/predict.js 와 같은 셈)
+      const rest = new Set(msg.rest ?? []);
+      const extra = new Map(msg.extra ?? []);
+      (msg.applied ?? []).forEach((seq, k) => {
+        if (rest.has(k)) return void ((res.ticks += 1), (res.rest = (res.rest ?? 0) + 1)); // 쉰 틱도 확인한 방 틱으로 센다
+        mine = this.one(seq);
+        if (extra.has(k)) (mine = this.one(extra.get(k))), (res.ticks -= 1), (res.extra = (res.extra ?? 0) + 1); // 둘째는 같은 방 틱
+      });
+      lastDigest = mine;
       if (!(msg.applied ?? []).length) return true;
       res.snaps += 1;
       const same = msg.tick === game.tick && msg.digest === mine;
@@ -342,8 +351,9 @@ if (PART === "all" || PART === "virtual") {
     const bad = runs.find((r) => r.first);
     const mismatch = sum("mismatch");
     row(name, `${mismatch} / ${sum("ticks")}${bad ? ` (시드 ${bad.seed}, 처음 ${bad.first.tick}틱, 다른 칸 ${bad.diff?.join(", ") || "상태는 같고 일이 다름"})` : ""}`, GOLD.mismatch, mismatch === GOLD.mismatch && sum("ticks") === SEEDS.length * TICKS);
-    const held = sum("held") / sum("ticks");
-    row("가상 시계: 지난 입력을 들고 간 틱", `${(held * 100).toFixed(1)}%`, `${GOLD.heldShare * 100}% 이상`, held >= GOLD.heldShare);
+    // 쉬고 따라잡기 (기획서 5-9 (나) 둘째 판, 2026-11-20): 빠진 클라이언트 틱에 서버는 들고 가지 않고 쉰다. 고르지 않은 입력의 길을 덮는다는 뜻은 같다
+    const held = (sum("held") + runs.reduce((n, r) => n + (r.rest ?? 0), 0)) / sum("ticks");
+    row("가상 시계: 지난 입력을 들고 갔거나 쉰 틱", `${(held * 100).toFixed(1)}% (들고 감 ${sum("held")}, 쉼 ${runs.reduce((n, r) => n + (r.rest ?? 0), 0)})`, `${GOLD.heldShare * 100}% 이상`, held >= GOLD.heldShare);
     for (const k of Object.keys(GOLD.cover)) {
       const n = runs.reduce((a, r) => a + r.count[k], 0);
       row(`덮은 일: ${COVER_NAME[k]}`, n, `${GOLD.cover[k]} 이상`, n >= GOLD.cover[k]);

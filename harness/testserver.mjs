@@ -3,7 +3,7 @@
 // 바깥 방화벽은 22 만 운영 서버와 같은 범위에 (80, 443 은 닫는다). 하네스는 ssh 터널로 그 서버 안의 nginx(80)에 붙는다.
 // 주소와 범위는 찍지 않고 파일로만 넘긴다 (CLAUDE.md 9번): 주소는 HS_MEASURE_ADDR_FILE (기본 /tmp/hs-재기서버주소.txt, 권한 600).
 //
-//   node testserver.mjs up        # 만들고, Node 를 깔고, 이 작업 폴더를 --test-server 로 배포한다
+//   node testserver.mjs up        # 만들고 (정지해 두었으면 켜고), Node 를 깔고, 이 작업 폴더를 --test-server 로 배포한다
 //   node testserver.mjs tunnel    # 이 맥의 18080 → 재기 서버의 80 (끌 때까지). 하네스는 HS_ADDR_FILE=<주소 파일> HS_SITE=http://127.0.0.1:18080
 //   node testserver.mjs direct on|off  # 80 을 22 와 같은 범위에만 열고 닫는다 (터널 없이 잴 때, sync.mjs 의 HS_TEST_DIRECT=1)
 //   node testserver.mjs stop      # 정지한다 (재기가 끝나면. 지울지는 저자가 정한다)
@@ -38,7 +38,12 @@ if (cmd === "up") {
   if (!have.includes(NAME)) {
     aws(["create-instances", "--instance-names", NAME, "--availability-zone", az, "--blueprint-id", blueprint, "--bundle-id", bundle, "--key-pair-name", key, "--tags", "key=purpose,value=measure", "--query", "operations[].status"]);
     say(`만듦: ${bundle}, ${blueprint}, ${az}, 키 쌍 ${key}`);
-  } else say("이미 있다");
+  } else {
+    // 정지해 둔 서버는 켠다 (2026-11-20: 재기가 끝나면 stop 으로 정지해 두므로. 켜면 공개 주소가 바뀌어 아래에서 주소 파일을 다시 쓴다)
+    const st0 = aws(["get-instance-state", "--instance-name", NAME, "--query", "state.name"]);
+    if (st0 === "stopped") aws(["start-instance", "--instance-name", NAME, "--query", "operations[0].status"]), say("정지해 둔 것을 켬");
+    else say(`이미 있다 (${st0})`);
+  }
   for (let i = 0; i < 60; i++) {
     const st = aws(["get-instance-state", "--instance-name", NAME, "--query", "state.name"]);
     if (st === "running") break;

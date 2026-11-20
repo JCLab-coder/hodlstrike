@@ -53,6 +53,10 @@ const flag = (name, dflt) => {
 };
 const PAUSE_MS = flag("--pause-client-ms", 150);
 const PAUSE_BAD = process.argv.includes("--pause-bad");
+// --start-net-stall-ms N (장면 판, 2026-11-20 기획서 5-9 의 (나)): 왕복 100ms 판의 싸움 2초에 중계가 두 방향을 함께 N ms 붙잡았다가 몰아서
+// 넘긴다 (relay.stall). 서울 판에서 판 시작 1 ~ 5초에 열 사람이 함께 맞춘 것 (들고 간 틱 뒤, 몸 닿음 아님, 25ms 넘게 멈춘 가짜 플레이어 없음) 은
+// 열 사람이 함께 쓰는 이 맥과 서울 사이 길이 한 번 막힌 것으로 본다. 그것을 이 맥 안에서 재현한다
+const NET_STALL_MS = flag("--start-net-stall-ms", 0);
 // 몸 막기 (기획서 5-9 의 (나)): --old-bodies 는 고치기 전 화면 (받은 가장 새 snap 의 자리로 막고 vt 를 싣지 않는다),
 // --bad-bodies 는 일부러 틀린 판 (vt 는 싣되 그린 장보다 두 틱 앞의 자리로 막는다: 몸 닿음 맞춤이 다시 나와야 한다)
 const OLD_BODIES = process.argv.includes("--old-bodies");
@@ -116,13 +120,14 @@ function launch(i, url, where, phase, pauseMs) {
 }
 
 // 한 판: 10명이 한 방에서 seconds 동안. url 은 서버나 중계
-async function play(phase, url, seconds, pauseMs = 0) {
+async function play(phase, url, seconds, pauseMs = 0, onGo = null) {
   const bots = [launch(0, url, { create: true, team: "wolf" }, phase, 0)];
   await until(() => bots[0].welcome || bots[0].error, 10_000);
   const room = bots[0].welcome?.room;
   for (let i = 1; i < BOTS; i++) bots.push(launch(i, url, { room, team: i % 2 ? "tiger" : "wolf" }, phase, i === PAUSED ? pauseMs : 0));
   await until(() => bots.every((b) => b.welcome || b.error), 10_000);
   for (const b of bots) b.w.postMessage({ t: "go" });
+  onGo?.();
   await wait(seconds * 1000);
   for (const b of bots) b.w.postMessage({ t: "stop" });
   await until(() => bots.every((b) => b.done || b.error), 10_000);
@@ -180,7 +185,7 @@ function overlap(bots) {
   }
   return { worst, n, rts: rts.size };
 }
-const diag = (bots) => bots.map((b) => ({ fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, stalls: b.done?.stalls, fixAt: b.done?.fixAt, error: b.error?.code }));
+const diag = (bots) => bots.map((b) => ({ rested: b.done?.rested, fixes: b.done?.fixes, fixStall: b.done?.fixStall, fixContact: b.done?.fixContact, fixOther: b.done?.fixOther, stallCount: b.done?.stallCount, fixWithHold: b.done?.fixWithHold, held: b.done?.held, serverMismatch: b.done?.serverMismatch, simDiverged: b.done?.simDiverged, heldFixes: b.done?.heldFixes, view: b.done?.view, pauses: b.done?.pauses, depthAtPause: b.done?.depthAtPause, pauseLongest: b.done?.pauseLongest, rebuilds: b.done?.rebuilds, lagMaxMs: b.done?.lagMaxMs, stalls: b.done?.stalls, fixAt: b.done?.fixAt, error: b.error?.code }));
 
 const sum = (bots, f) => bots.reduce((a, b) => a + (f(b.done) ?? NaN), 0);
 const record = { oldBodies: OLD_BODIES, badBodies: BAD_BODIES, long: LONG, stall: STALL, pauseBad: PAUSE_BAD, smooth: SMOOTH, pauseMs: PAUSE_MS, gold: GOLD };
@@ -249,6 +254,9 @@ try {
   row(`sim 어긋남: 서버가 받은 입력으로만 돈 snap 인데 내 판과 다름, 지연 없이 ${CLEAN_S}초`, `${sim}번 (가짜 플레이어 ${joined}명, 그 가운데 하나는 ${clean[PAUSED].done?.pauses ?? 0}번 멈춤)`, `${GOLD.simDiverged}번`, joined === BOTS && sim === GOLD.simDiverged);
   const heldClean = sum(clean, (d) => d?.heldFixes);
   const heldPaused = clean[PAUSED].done?.heldFixes ?? 0;
+  // 쉬고 따라잡기 (기획서 5-9 (나) 둘째 판, 2026-11-20 새 길을 재기 전에 더함): 멈춘 가짜 플레이어는 들고 가지 않고 쉰다. 그러면 들고 간 틱 뒤 맞춤이
+  // 없어 시점 튐이 잴 것이 없으므로, 쉰 틱을 3번 넘게 겪은 것도 잰 것으로 친다 (시점 튐 0장 금은 그대로)
+  const restPaused = clean[PAUSED].done?.rested ?? 0;
   row(`들고 간 틱 뒤 맞춤: 지연 없이 ${CLEAN_S}초 (참고)`, `${heldClean}번 (멈춘 가짜 플레이어 ${heldPaused}번, 나머지 ${heldClean - heldPaused}번)`, "금 없음 (아래 시점 튐으로 잰다)", true);
   const kb = Math.max(...clean.map((b) => b.done?.peakKB ?? Infinity));
   row("받는 양: 한 사람의 1초 창 가운데 가장 많은 것 (10명 방)", `${kb.toFixed(1)}KB`, `${GOLD.kbPerS}KB 이하`, joined === BOTS && kb <= GOLD.kbPerS);
@@ -259,7 +267,7 @@ try {
   relay.set({ delay: 50, jitter: 30 });
   log(`왕복 100ms 흔들림 30ms ${BAD_S}초${STALL ? " (5초마다 0.3초 멈춤)" : ""}`);
   const stallTimer = STALL ? setInterval(() => relay.stall(300), 5000) : null;
-  const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, PAUSE_BAD ? PAUSE_MS : 0);
+  const bad = await play(1, `ws://127.0.0.1:${relay.port}/ws`, BAD_S, PAUSE_BAD ? PAUSE_MS : 0, NET_STALL_MS ? () => setTimeout(() => relay.stall(NET_STALL_MS), 2000) : null);
   clearInterval(stallTimer);
   record.relay = await relay.stats();
   log(`중계가 정한 때보다 늦게 넘긴 것: 올라가는 길 가장 늦은 ${record.relay.up.lateMaxMs.toFixed(1)}ms (10ms 넘게 ${record.relay.up.lateOver10}번), 내려가는 길 ${record.relay.down.lateMaxMs.toFixed(1)}ms (${record.relay.down.lateOver10}번)`);
@@ -273,7 +281,7 @@ try {
   const over = views.reduce((a, v) => a + v.over, 0);
   const vFrames = views.reduce((a, v) => a + v.frames, 0);
   const vWorst = views.reduce((a, v) => Math.max(a, v.worst), 0);
-  row(`시점 튐: 맞춤에서 한 장 사이 ${GOLD.viewJumpM}m 넘게 (두 판, 멈춘 가짜 플레이어의 들고 간 틱 뒤 맞춤 ${heldPaused}번)`, `${over}장 (본 장 ${vFrames}, 가장 큰 ${vWorst.toFixed(3)}m)`, `${GOLD.viewJumpOver}장, 들고 간 틱 뒤 맞춤 ${GOLD.heldFixesMin}번 넘게`, heldPaused > GOLD.heldFixesMin && vFrames > 1000 && over === GOLD.viewJumpOver);
+  row(`시점 튐: 맞춤에서 한 장 사이 ${GOLD.viewJumpM}m 넘게 (두 판, 멈춘 가짜 플레이어의 들고 간 틱 뒤 맞춤 ${heldPaused}번, 쉰 틱 ${restPaused})`, `${over}장 (본 장 ${vFrames}, 가장 큰 ${vWorst.toFixed(3)}m)`, `${GOLD.viewJumpOver}장, 들고 간 틱 뒤 맞춤이나 쉰 틱 ${GOLD.heldFixesMin}번 넘게`, (heldPaused > GOLD.heldFixesMin || restPaused > GOLD.heldFixesMin) && vFrames > 1000 && over === GOLD.viewJumpOver);
   const simBad = sum(bad, (d) => d?.simDiverged) + sum(bad, (d) => d?.serverMismatch);
   row(`sim 어긋남: 왕복 100ms 흔들림 30ms ${BAD_S}초`, `${simBad}번`, `${GOLD.simDiverged}번`, joinedBad === BOTS && simBad === GOLD.simDiverged);
   const fixes = bad.map((b) => b.done?.fixOther ?? Infinity);
@@ -282,6 +290,11 @@ try {
   const contact = sum(bad, (d) => d?.fixContact);
   const stalled = bad.filter((b) => b.done?.stallCount > 0).length;
   row(`내 몸 맞춤: 왕복 100ms 흔들림 30ms ${BAD_S}초, 멈춤 탓과 몸 닿음 탓을 뺀 것 (한 사람)${PAUSE_BAD ? " (하나를 멈춤)" : ""}`, `평균 ${(fixes.reduce((a, b) => a + b, 0) / fixes.length).toFixed(1)}번, 가장 많은 사람 ${Math.max(...fixes)}번 (모두 ${all}번 가운데 멈춤 탓 ${stall}, 몸 닿음 탓 ${contact}. 멈춘 적 있는 가짜 플레이어 ${stalled}명)`, `1분에 ${GOLD.fixBadPerMin}번 이하`, joinedBad === BOTS && Math.max(...fixes) <= GOLD.fixBadPerMin * (BAD_S / 60));
+  // 서버 입력 늦춤 (기획서 5-9 (나) 둘째 판, 2026-11-20 재기 전에 적음): 고치기 전 판 셋과의 견줌은 기획서에 (이 줄은 참고)
+  const dl = bad.flatMap((b) => b.done?.delays ?? []).sort((x, y) => x - y);
+  const q = (f) => (dl.length ? dl[Math.min(dl.length - 1, Math.floor(f * dl.length))] : NaN);
+  record.bad.delay = { n: dl.length, p50: q(0.5), p99: q(0.99) };
+  row(`(참고) 서버 입력 늦춤: 왕복 100ms 판, 입력을 보내고 그 번호가 든 snap 을 받기까지 (왕복과 snap 간격 포함)`, `가운데값 ${q(0.5)}ms, 99번째 ${q(0.99)}ms (입력 ${dl.length})`, "고치기 전보다 늘지 않음 (기획서 5-9)", dl.length > 0);
 } catch (e) {
   if (!e?.remoteDone) row("돌리기", `못 잼: ${remote ? remote.mask(e.message) : e.message}`, "끝까지", false);
 } finally {

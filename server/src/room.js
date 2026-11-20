@@ -32,6 +32,7 @@ import { overheadPose } from "../../shared/net/overhead.js";
 import { botMapOf } from "./botmap.js";
 import { shownHitboxes } from "../../shared/sim/versus.js";
 
+const REST_CATCHUP = process.env.HODL_OLD_HELD !== "1"; // 쉬고 따라잡기 (아래 사람 자리의 입력). HODL_OLD_HELD=1 이면 들고 가던 옛 길 (하네스의 고치기 전 판)
 const MAX_QUEUE = 120; // 줄 선 입력이 이보다 많으면(2초 치) 오래된 것부터 버린다
 const HOLD_TICKS = ticks(SEAT_HOLD_SECONDS);
 const MOVING = 0.3; // 이보다 빠르면 걷는 것으로 본다 (m/s, 수평)
@@ -84,6 +85,9 @@ function startGame(room, seat, wantSpawn = seat.testSpawn, tick = seat.game?.tic
   seat.buffering = true;
   seat.started = false;
   seat.owed = 0;
+  seat.behind = 0;
+  seat.rest = [];
+  seat.extra = [];
   seat.applied = [];
   seat.hurts = [];
   seat.judged = [];
@@ -506,36 +510,57 @@ export function stepRoom(room) {
     // 들고 간 틱(owed) 뒤 뒤늦게 몰려 온 입력은 INPUT_BUFFER + 1 개만 남기고 들고 간 틱 수만큼 버린다 (누름은 다음 입력에 접는다).
     // 버리지 않으면 한 번 멈춘 사람은 그 뒤로 내내 멈춘 만큼 늦게 움직인다 (150ms 멈춘 가짜 플레이어의 줄이 3 에서 9 ~ 12 로 늘어
     // 그대로 남았다, 2026-11-07). 들고 간 지 OWED_TICKS 가 지나면 잊는다 (늘어난 지연이 그대로 이어지는 때)
-    if (seat.owed && room.tick > seat.owedUntil) seat.owed = 0;
-    if (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + DROP_SLACK)
-      while (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + 1) {
-        const dropped = seat.queue.shift();
-        seat.queue[0].input = foldDropped(dropped.input, seat.queue[0].input);
-        seat.owed -= 1;
-      }
+    // 쉬고 따라잡기 (기획서 5-9 (나) 둘째 판, 2026-11-20, 사람 자리만): 줄이 비면 지난 입력을 들고 가지 않고 그 사람의 판을 이 틱에 돌리지 않는다
+    // (쉰 틱, snap 의 rest). 쉰 만큼 뒤처진 동안 줄이 INPUT_BUFFER 를 넘으면 한 틱에 입력 둘을 쓴다 (둘째는 snap 의 extra). 서버가 그 사람의 입력을
+    // 지어내거나 버리지 않으니 화면의 판과 차례가 같아 맞춤이 없고, 따라잡은 뒤 줄이 두 칸으로 돌아와 늦춤이 늘지 않는다. 들고 가던 옛 길은 판 시작
+    // 1 ~ 5초에 길이 한 번 막히면 열 사람이 함께 2 ~ 4번씩 맞췄다 (장면 판 sync --start-net-stall-ms 60). 쉬는 동안 그 사람은 남의 화면에서 서 있다.
+    // 뒤처짐은 OWED_TICKS 동안 따라잡지 못하면 잊는다 (늘어난 지연이 그대로 이어지는 때). 봇과 첫 입력 전은 옛 길 그대로
+    const restOn = REST_CATCHUP && !seat.bot && seat.started;
+    if (seat.behind && room.tick > seat.behindUntil) seat.behind = 0;
+    if (!restOn) {
+      if (seat.owed && room.tick > seat.owedUntil) seat.owed = 0;
+      if (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + DROP_SLACK)
+        while (seat.owed > 0 && seat.queue.length > INPUT_BUFFER + 1) {
+          const dropped = seat.queue.shift();
+          seat.queue[0].input = foldDropped(dropped.input, seat.queue[0].input);
+          seat.owed -= 1;
+        }
+    }
     if (seat.buffering && seat.queue.length >= INPUT_BUFFER) seat.buffering = false;
     const next = seat.buffering ? null : seat.queue.shift();
     if (!next) seat.buffering = true;
+    const resting = restOn && !next;
+    const extra = restOn && next && seat.behind > 0 && seat.queue.length >= INPUT_BUFFER ? seat.queue.shift() : null;
+    if (extra) seat.behind -= 1;
     if (next) seat.started = true;
+    else if (resting) (seat.behind += 1), (seat.behindUntil = room.tick + OWED_TICKS);
     else if (seat.started) (seat.owed += 1), (seat.owedUntil = room.tick + OWED_TICKS);
-    const input = next ? next.input : heldInput(seat.last);
+    if (resting) {
+      seat.rest.push(seat.applied.length);
+      seat.applied.push(null);
+      continue;
+    }
+    for (const [ci, cur] of (extra ? [next, extra] : [next]).entries()) {
+    const isExtra = ci === 1; // 두 번 쓰는 틱의 둘째
+    const input = cur ? cur.input : heldInput(seat.last);
     seat.last = input;
-    if (next) seat.appliedSeq = next.seq;
+    if (cur) seat.appliedSeq = cur.seq;
     // 이 틱 공격의 되돌릴 방 시각 (기획서 5-6): 받은 입력의 vt. 들고 간 틱은 마지막으로 쓴 vt 에 그 뒤 지난 틱 수를 더한다
-    if (next) (seat.vt = next.vt), (seat.vtTick = room.tick);
+    if (cur) (seat.vt = cur.vt), (seat.vtTick = room.tick);
     const vt = seat.vt == null ? null : seat.vt + (room.tick - seat.vtTick);
     // 몸끼리 막기 (기획서 3-7): 자리를 차례로 돌리며 그 순간 다른 사람의 자리(먼저 돈 사람은 돈 뒤)로 막는다. 쓴 몸을 snap 에 싣는다
     // 사람 자리는 그 입력의 vt 로 그린 자리 (기획서 5-9 의 (나)), 봇과 vt 가 없는 자리는 지금 자리 (봇은 먼저 움직이는 화면이 없다)
-    const drawn = !seat.bot && next ? drawnBodiesOf(room, seat, next.vt) : null;
-    const bodies = nearBodies(seat.game.player, drawn ?? bodiesOf(room, seat));
+    const drawn = !seat.bot && cur && !isExtra ? drawnBodiesOf(room, seat, cur.vt) : null;
+    const bodies = isExtra ? seat.game.bodies : nearBodies(seat.game.player, drawn ?? bodiesOf(room, seat));
     seat.game.bodies = bodies;
-    if (bodies.length) seat.near.push([seat.applied.length, bodies]);
+    if (bodies.length && !isExtra) seat.near.push([seat.applied.length, bodies]); // 두 번 쓰는 틱의 둘째는 첫째의 몸으로 (화면도 같은 칸을 쓴다)
     const events = stepGame(seat.game, input);
     count += events.length;
     // 상태 지문은 사람 화면이 제 판과 견주는 것 (snap 과 다시 붙을 때의 welcome). 봇 자리는 쓸 곳이 없어 셈하지 않는다 (2026-11-15 5-7 둘째
     // 지시: 서버 프로파일에서 지문 셈이 서버 코드 가운데 가장 큰 몫이었다, 봇 열 방에서는 그 아홉이 봇)
     seat.lastDigest = seat.bot ? null : tickDigest(seat.game, events);
-    seat.applied.push(next ? next.seq : null);
+    if (isExtra) seat.extra.push([seat.applied.length - 1, extra.seq]);
+    else seat.applied.push(cur ? cur.seq : null);
     for (const ev of events) {
       if (ev.type === "footstep") {
         room.steps.push([seat.id, ev.material, ...ev.at.map((v) => Math.round(v * 100) / 100), rt]);
@@ -553,7 +578,8 @@ export function stepRoom(room) {
         room.noises.push({ kind: "burst", by: seat.id, at: ev.at.map(r2), weapon: ev.weapon });
       }
       if (ev.type === "playerRespawn") (seat.life += 1), room.spawns.push([seat.id, seat.game.tick - 1, rt]);
-      if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: next ? next.seq : null, vt });
+      if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: cur ? cur.seq : null, vt });
+    }
     }
   }
   // 판정 (기획서 3-7): 이 틱을 모두 돈 뒤의 자리로. 앞의 공격에 쓰러진 사람은 뒤의 공격에 맞지 않는다
@@ -589,6 +615,8 @@ export function stepRoom(room) {
       if (bursts.length) snap.bursts = bursts;
       const theirs = nades.filter((n) => n[0] !== seat.id);
       if (theirs.length) snap.nades = theirs;
+      if (seat.rest?.length) snap.rest = seat.rest;
+      if (seat.extra?.length) snap.extra = seat.extra;
       if (seat.hurts.length) snap.hurts = seat.hurts;
       if (seat.judged.length) snap.judged = seat.judged;
       if (seat.near.length) snap.near = seat.near;
@@ -597,6 +625,8 @@ export function stepRoom(room) {
       if (room.spawns.length) snap.spawns = room.spawns;
       seat.conn.send(snap);
       seat.applied = [];
+      seat.rest = [];
+      seat.extra = [];
       seat.hurts = [];
       seat.judged = [];
       seat.near = [];

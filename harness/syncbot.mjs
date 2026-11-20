@@ -71,6 +71,9 @@ const depthAtPause = []; // 멈추기 바로 전 서버에 줄 선 내 입력 �
 // 그 밖. 400ms 는 왕복 100ms, 두 방향 흔들림 60ms, 입력 버퍼 두 틱, snap 간격 두 틱에 여유를 둔 것
 const STALL_WINDOW_MS = 400;
 const st = { pred: null, view: createInterp(), counting: false, fixes: 0, fixWithHold: 0, fixStall: 0, fixContact: 0, fixHurt: 0, fixOther: 0, lastStallEnd: -Infinity, held: 0, heldAt: [], fixAt: [], stalls: [], started: false, buckets: new Map(), start: 0, frames: [] };
+// 서버 입력 늦춤 (기획서 5-9 (나) 둘째 판, 2026-11-20): 입력을 보낸 때부터 그 번호가 든 snap 을 받은 때까지 (ms). 버려진 번호는 건너뛴다
+st.sentAt = new Map();
+st.delays = [];
 const lag = monitorEventLoopDelay({ resolution: 5 });
 patchUnlisted(); // 서울 판이면 하네스 열쇠를 hello 에 (harness/unlisted.mjs, 열쇠는 환경으로 물려받는다)
 const ws = new WebSocket(url);
@@ -88,10 +91,22 @@ ws.onmessage = (e) => {
     parentPort.postMessage({ t: "welcome", id: msg.id, room: msg.room });
   } else if (msg.t === "error") parentPort.postMessage({ t: "error", code: msg.code });
   else if (msg.t === "snap" && st.pred) {
-    const nulls = (msg.applied ?? []).filter((v) => v == null).length;
-    for (const v of msg.applied ?? []) if (v != null) st.lastApplied = v;
+    // 쉰 틱 (snap 의 rest) 은 들고 간 틱이 아니다. 두 번 쓴 틱의 둘째 (extra) 도 쓴 입력 번호 (기획서 5-9 (나) 둘째 판)
+    const restSet = new Set(msg.rest ?? []);
+    const nulls = (msg.applied ?? []).filter((v, k) => v == null && !restSet.has(k)).length;
+    if (st.counting) st.rested = (st.rested ?? 0) + restSet.size;
+    const used = (msg.applied ?? []).flatMap((v, k) => [v, ...(msg.extra ?? []).filter(([at]) => at === k).map(([, q]) => q)]);
+    for (const v of used) if (v != null) st.lastApplied = v;
+    for (const v of used) {
+      if (typeof v !== "number") continue;
+      for (const [k, t] of st.sentAt) {
+        if (k > v) break;
+        if (k === v) st.delays.push(+(now - t).toFixed(1));
+        st.sentAt.delete(k);
+      }
+    }
     if (st.started && nulls && st.counting) (st.held += nulls), st.heldAt.length < 50 && st.heldAt.push([+((now - st.start) / 1000).toFixed(2), msg.rt, nulls]);
-    if ((msg.applied ?? []).some((v) => v != null)) st.started = true;
+    if (used.some((v) => v != null)) st.started = true;
     const r = st.pred.onSnap(msg);
     for (let k = 0; k < 3; k++) view.delta[k] += r.delta[k];
     if (r.corrected && st.counting) {
@@ -143,6 +158,7 @@ parentPort.on("message", (m) => {
         st.pred.local(seq, input, nearBodies(st.pred.game.player, b));
         viewStep();
         ws.send(JSON.stringify({ t: "input", seq, input: protocol.wireInput(input), ...(s ? { vt: s.at } : {}) }));
+        if (st.counting) st.sentAt.set(seq, performance.now()); // 서버 입력 늦춤 (기획서 5-9 (나) 둘째 판)
         seq += 1;
       }
     }, 4);
@@ -177,7 +193,7 @@ parentPort.on("message", (m) => {
     clearInterval(flushTimer);
     parentPort.postMessage({ t: "frames", list: st.frames.splice(0) });
     const kb = [...st.buckets.entries()].filter(([k]) => k * 1000 >= skipMs).map(([, v]) => v / 1024);
-    parentPort.postMessage({ t: "done", fixes: st.fixes, fixWithHold: st.fixWithHold, fixStall: st.fixStall, fixContact: st.fixContact, fixHurt: st.fixHurt, fixOther: st.fixOther, stallCount: st.stallCount ?? 0, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, fixAt: st.fixAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
+    parentPort.postMessage({ t: "done", rested: st.rested ?? 0, delays: st.delays, fixes: st.fixes, fixWithHold: st.fixWithHold, fixStall: st.fixStall, fixContact: st.fixContact, fixHurt: st.fixHurt, fixOther: st.fixOther, stallCount: st.stallCount ?? 0, held: st.held, peakKB: Math.max(0, ...kb), serverMismatch: st.pred?.stats.serverMismatch ?? null, simDiverged: st.pred?.stats.simDiverged ?? null, heldFixes: st.pred?.stats.heldFixes ?? null, view: { frames: view.frames, over: view.over, worst: view.worst, worstAt: view.worstAt }, pauses: pauses.length, depthAtPause, pauseLongest: Math.max(0, ...pauses.map((q) => q[1])), rebuilds: st.pred?.stats.rebuilds ?? null, heldAt: st.heldAt, fixAt: st.fixAt, stalls: st.stalls, lagMaxMs: +(lag.max / 1e6).toFixed(1) });
     setTimeout(() => {
       ws.close();
       process.exit(0);
