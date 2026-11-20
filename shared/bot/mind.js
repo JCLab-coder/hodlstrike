@@ -98,6 +98,7 @@ export const MIND = {
   downReroute: true, // 곁의 같은 팀이 쓰러지면 다른 목으로 돈다 (설치 전 공격)
   trailGap: 6, // 줄지어 걷지 않기: 앞선 같은 팀과 이만큼
   trailMax: 90, // 한 번에 이 틱까지만 선다
+  trailSlow: true, // 서지 않고 Shift 로 늦춰 걷는다 (2026-11-20 감독 지시: 간격 때문에 2초 서는 것이 저자가 본 멈칫거림. 서던 판의 team_stand 셋째 꼴 1.159)
   otherClear: 8, // 다른 목을 맡은 공격의 길이 주력 목 가운데에서 이만큼 넘게 떨어져야 그 목으로 간다
   flankHoldFresh: 300, // 같은 팀의 '쓰러짐' 을 기억하는 틱
   stackGap: 3, // 멈출 때 같은 팀과 이만큼 떨어진다
@@ -117,6 +118,7 @@ export const MIND = {
   fragMax: 25,
   fragMate: 6,
   fragMemory: 180, // 본 지 이 틱 안의 숨은 상대
+  fragStep: false, // 발소리만으로도 세열 (2026-11-20 끔: 발소리는 들린 틱에만 있어 그 틱에만 세열을 꺼냈다가 2 ~ 3틱 뒤 총으로 되돌리기를 되풀이했다. 끝까지 던지게 하면 벽 뒤 같은 팀의 발소리에 던져 같은 팀 세열이 라운드마다 0.022 에서 0.595 로)
   nadeIn: { flash: 4, smoke: 6 }, // 목을 넘기 전: 섬광은 목 가운데에서 지점 쪽 4m, 연막은 6m 에
   plantSpread: 8, // 설치 뒤 공격의 지킬 자리끼리 이만큼 넘게 (셋이 5m 안에서 한꺼번에 쓰러지지 않게. 5m 는 서로 받쳐 주지 못해 공격 승이 31% 로 떨어졌다)
   flankHide: 4, // 돌아 들어가는 길: 끝 이만큼 전까지는 상대 자리가 보이지 않는 길
@@ -891,7 +893,7 @@ function options(m, pc) {
     if (!m.nadeDone.has(fragKey)) {
       let at = null;
       if (lastSeen && pc.tick - lastSeen.tick <= MIND.fragMemory) at = lastSeen.at;
-      else {
+      else if (MIND.fragStep) {
         const mates = [...pc.seen, ...pc.memory.seen].filter((x) => x.team === me.team).map((x) => bearing(here, x.at));
         const step = pc.heard.find((h) => h.kind === "step" && h.dist !== "far" && !mates.some((a) => Math.abs(dm.atan2(dm.sin(a - h.dir), dm.cos(a - h.dir))) < MIND.mateDeg * (Math.PI / 180)));
         if (step) {
@@ -1162,7 +1164,7 @@ export function decide(m, pc) {
     const dg = dist(here1, goal0);
     const lead = pc.seen.find((x) => x.team === pc.me.team && dist(x.at, here1) < MIND.trailGap && dist(x.at, goal0) < dg - 1);
     if (lead && m.trailFor !== lead.id) (m.trailFor = lead.id), (m.trailUntil = pc.tick + MIND.trailMax);
-    if (lead && pc.tick < (m.trailUntil ?? -1)) o[m.task].intent = { ...o[m.task].intent, goal: null };
+    if (lead && pc.tick < (m.trailUntil ?? -1)) o[m.task].intent = MIND.trailSlow ? { ...o[m.task].intent, slow: true, trail: true } : { ...o[m.task].intent, goal: null, trail: true }; // trail: 기록용 (하네스의 간격 셈)
   }
   // 섬광 알리기 (2026-11-17 감독: 사람은 같은 팀이 그쪽을 보고 있으면 섬광을 터뜨리지 않고, '섬광' 을 외쳐 고개를 돌리게 한다): 섬광을 던지기로 한
   // 틱에 알림판에 'flashCall' (터질 자리). 같은 팀은 flashTurnFresh 틱 안의 알림이 flashTurnNear 안이고 그 자리가 눈에서 트여 보이면, 보이는 상대가

@@ -729,7 +729,7 @@ export function act(b, pc, intent) {
   let waiting = false;
   let slowWalk = false;
   if ((!fighting || walkOn) && !intent.use && !intent.keepUse) ({ keys, moveYaw, backing, waiting = false, slow: slowWalk = false } = walkTo(b, pc, goal, intent.arrive ?? MOVE.arrive));
-  if (slowWalk && !fighting) out.walk = true;
+  if ((slowWalk || intent.slow) && !fighting) out.walk = true; // intent.slow: 줄지어 걷지 않기를 늦춰 걷기로 (mind.js 의 trailSlow)
   else if (fighting && !intent.use && !intent.keepUse && !intent.stayPut) {
     // 싸우며 엄폐로 (5-7 셋째 지시)
     const cg = coverStepOf(b, pc, target);

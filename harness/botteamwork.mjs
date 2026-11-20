@@ -10,6 +10,17 @@ import { pathToFileURL } from "node:url";
 import { loadSrc } from "./botsenselib.mjs";
 
 // 제자리의 까닭 가르기 (2026-11-19 저자 지시, 기획서 5-9 더함): 그 틱의 몸 상태. 던지는 중 [단계, 쥔 틱, 굴린 후보 / 후보], 비켜 기다림, 간격 기다림, 싸움
+// 선 틱의 몸 상태 (team_stand 갈래, 2026-11-20): 몸의 간격 기다림, 비키기 기다림, 모이는 자리에 닿아 기다림, 줄지어 걷지 않기
+function standTags(brain, p) {
+  const b = brain.body;
+  const m = brain.mind;
+  const t = [];
+  if ((b.gapWait ?? 0) > 0) t.push("간격");
+  if ((b.waited ?? 0) > 0 && (b.waited ?? 0) < 45) t.push("비키기");
+  if (m?.stage && !m.staged && Math.hypot(p.x - m.stage[0], p.y - m.stage[1]) < 1.5) t.push("모임");
+  if (brain.intent?.trail) t.push("줄");
+  return t.length ? `|${t.join(",")}` : "";
+}
 function standWhy(brain, rt) {
   const b = brain.body;
   const n = b.nade;
@@ -91,6 +102,9 @@ if (!BOTS) {
   let stuck = 0;
   let stand = 0;
   let standRaw = 0;
+  let standOld = 0;
+  let standGap = 0;
+  let standV2 = 0;
   let standSpin = 0;
   const standAt = [];
   let spins = 0;
@@ -422,7 +436,15 @@ if (!BOTS) {
         let z = idle.get(s.id);
         if (!z) idle.set(s.id, (z = { pts: [], hold: 0 }));
         if (going) {
-          z.pts.push([p.x, p.y, p.yaw, s.bot.brain.intent?.holdAim ? 1 : 0, body.eng ? 1 : 0]);
+          const iv = s.bot.brain.intent ?? {};
+          // 목 겨눔이 아닌 틱의 의도 (team_stand 갈래, 2026-11-20): task 와 켜진 깃발, 가는 곳이 있는지
+          // 할 일이 있는 기다림 (금 셈, 2026-11-20 둘째 꼴): 목 겨눔, 쏘는 중 (연기에 대고 쏘기 포함), 앞 사람과 간격 기다림, 제 수류탄 준비. 그리고 아직 미끄러지는 틱인지
+          const prev = z.pts.at(-1);
+          const purpose = iv.holdAim ? "aim" : body.eng ? "eng" : iv.throw ? "throw" : "";
+          // 둘째 꼴 (참고로 남김): intent.gap (간격 기다림을 켜 둔 깃발) 도 뺐다
+          const purpose2 = purpose || (iv.gap ? "gap" : "");
+          const slide = prev ? Math.hypot(p.x - prev[0], p.y - prev[1]) > 0.01 : true;
+          z.pts.push([p.x, p.y, p.yaw, iv.holdAim ? 1 : 0, body.eng ? 1 : 0, iv.holdAim ? "" : `${s.bot.brain.task}:${Object.keys(iv).filter((k) => iv[k] === true).join(",")}${iv.goal ? "+goal" : ""}${iv.lookAway ? "+lookAway" : ""}${iv.throw ? "+throw" : ""}${standTags(s.bot.brain, p)}`, purpose, slide, purpose2, (body.gapWait ?? 0) > 0 || (s.bot.brain.intent?.trail ? 1 : 0)]);
           if (z.pts.length > 120) z.pts.shift();
           if (z.hold > 0) z.hold--;
           else if (z.pts.length === 120 && z.pts.every(([x, y]) => Math.hypot(x - z.pts[0][0], y - z.pts[0][1]) < 0.3)) {
@@ -432,8 +454,21 @@ if (!BOTS) {
             for (let j = 1; j < 120; j++) turn += Math.abs(Math.atan2(Math.sin(z.pts[j][2] - z.pts[j - 1][2]), Math.cos(z.pts[j][2] - z.pts[j - 1][2])));
             if (turn > Math.PI / 2) standSpin++;
             z.hold = 120;
-            if (z.pts.every((q) => q[3]) || z.pts.every((q) => q[4])) continue;
-            (stand++, standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, why: standWhy(s.bot.brain, rt), keys: [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
+            // 첫 금 셈 (2026-11-20, 참고로 남김): 내내 목 겨눔이거나 내내 쏘는 중이면 뺀다
+            if (!(z.pts.every((q) => q[3]) || z.pts.every((q) => q[4]))) standOld++;
+            // 금 셈 (2026-11-20 둘째 꼴): 창 처음의 미끄러지며 멈추는 틱 (할 일이 정해지기 전) 을 지난 모든 틱이 할 일이 있는 기다림이면 뺀다.
+            // 첫 꼴은 창이 멈추는 틱부터 시작해, 목 겨눔 때문에 멈춘 창도 그 첫 틱 하나로 남았다 (표본 300 가운데 목 겨눔 119틱에 1틱이 섞인 창 48)
+            let k0 = 0;
+            while (k0 < 120 && !z.pts[k0][6] && z.pts[k0][7]) k0++;
+            const rest = z.pts.slice(k0);
+            let k2 = 0;
+            while (k2 < 120 && !z.pts[k2][8] && z.pts[k2][7]) k2++;
+            const rest2 = z.pts.slice(k2);
+            if (!(rest2.length && rest2.every((q) => q[8]))) standV2++;
+            if (rest.length && rest.every((q) => q[6])) continue;
+            // 남은 창 가운데 간격 때문에 선 틱 (몸의 간격 기다림, 또는 줄지어 걷지 않기로 가는 곳을 비운 틱) 이 있는 창
+            if (z.pts.some((q) => q[9])) standGap++;
+            (stand++, standAt.length < 300 && standAt.push({ at: [+p.x.toFixed(1), +p.y.toFixed(1)], task: s.bot.brain.task, why: standWhy(s.bot.brain, rt), hold: { share: +(z.pts.filter((q) => q[3]).length / 120).toFixed(2), first: z.pts.findIndex((q) => q[3]), last: 119 - [...z.pts].reverse().findIndex((q) => q[3]), eng: +(z.pts.filter((q) => q[4]).length / 120).toFixed(2), k0, purpose: Object.entries(z.pts.reduce((o, q) => ((o[q[6] || "-"] = (o[q[6] || "-"] ?? 0) + 1), o), {})), off: Object.entries(z.pts.reduce((o, q, k) => (q[3] ? o : ((o[`${k < z.pts.findIndex((u) => u[3]) || z.pts.findIndex((u) => u[3]) < 0 ? "앞" : k > 119 - [...z.pts].reverse().findIndex((u) => u[3]) ? "뒤" : "사이"} ${q[5]}`] = (o[`${k < z.pts.findIndex((u) => u[3]) || z.pts.findIndex((u) => u[3]) < 0 ? "앞" : k > 119 - [...z.pts].reverse().findIndex((u) => u[3]) ? "뒤" : "사이"} ${q[5]}`] ?? 0) + 1), o)), {})) }, keys: [c.forward, c.back, c.left, c.right].map((v) => (v ? 1 : 0)).join(""), near: all.filter((q) => q !== s && !q.game.health.dead && Math.hypot(q.game.player.x - p.x, q.game.player.y - p.y) < 1.2).length }));
           }
         } else z.pts = [];
         let w = win.get(s.id);
@@ -457,5 +492,5 @@ if (!BOTS) {
   }
   botMs.sort((a, b) => a - b);
   botMsMax = botMs.at(-1);
-  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standRaw, standSpin, standAt, spins, spinAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
+  parentPort.postMessage({ seed, ticks, R: R0, T3, shots, stuck, stand, standOld, standGap, standV2, standRaw, standSpin, standAt, spins, spinAt, tickP99: botMs[Math.floor(botMs.length * 0.99)], tickMax: botMsMax });
 }
