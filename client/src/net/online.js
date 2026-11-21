@@ -64,7 +64,7 @@ export const HARNESS_BUILD = import.meta.env.DEV || import.meta.env.VITE_HARNESS
 
 export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onBurst, onHit, onHurt, onRound, onHits, onBoard, onRoster, onCalls }) {
   const $ = (id) => document.getElementById(id);
-  const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
+  const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), quick: $("quick"), quickHint: $("quick-hint"), busy: $("busy"), retry: $("retry"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
   const st = { conn: null, me: null, room: null, team: null, seq: 0, ready: false, welcomed: false, pred: null, view: createInterp(), steps: [], shots: [], bursts: [], hits: [], latest: [], nadeSnaps: [], down: new Map() };
   // 남의 수류탄 (5-5): 처음 본 내 판 틱 (구르는 모양), 그린 장 수 (하네스 기록)
@@ -93,10 +93,20 @@ let hitCount = 0;
   if (linkRoom) {
     el.make.hidden = true;
     el.makeBomb.hidden = true;
+    // 친구의 방에 들어가러 온 사람에게 '아무 방이나' 는 없다 (기획서 5-11)
+    if (el.quick) el.quick.hidden = true;
+    if (el.quickHint) el.quickHint.hidden = true;
     el.join.hidden = false;
     if (!ROOM_NAME.test(linkRoom)) say("방 링크가 잘못되었습니다");
   }
   setNet(null);
+  // 터치만 있는 기기 (기획서 5-11): 이 게임은 키보드와 마우스로 한다. 안내를 보이고 조작 판은 숨긴다 (style.css 의 body.touch)
+  try {
+    if (matchMedia("(hover: none) and (pointer: coarse)").matches) {
+      document.body.classList.add("touch");
+      $("touch-note").hidden = false;
+    }
+  } catch {}
   // 방장이 내보내 첫 화면으로 돌아왔다 (기획서 5-10)
   try {
     const n = sessionStorage.getItem(NOTICE_KEY);
@@ -258,11 +268,16 @@ let hitCount = 0;
     ws.onerror = () => {};
   }
 
+  // 다시 해 보기 (busy, 기획서 5-11): 마지막으로 보낸 곳
+  let lastWhere = null;
   function start(where) {
-    // 혼자 연습은 닉네임 없이도 (처음부터 그랬다)
+    // 혼자 연습은 닉네임 없이도 (처음부터 그랬다). 아무 방이나 (5-11) 는 닉네임이 비었으면 '손님' 과 숫자 넷을 칸에 넣는다 (버튼 하나로)
+    if (where.quick && !el.nick.value.trim()) el.nick.value = `손님${1000 + Math.floor(Math.random() * 9000)}`;
     const name = validName(el.nick.value) ?? (where.solo ? "연습" : null);
     if (!name) return say(ERRORS.badname);
     if (st.conn) return;
+    lastWhere = where;
+    if (el.busy) el.busy.hidden = true;
     listRooms(false);
     try {
       localStorage.setItem(NICK_KEY, name);
@@ -380,7 +395,10 @@ let hitCount = 0;
         document.body.dataset.hurtGot = `${hurtCount}:${msg.rt}`;
       }
     } else if (msg.t === "error") {
-      say(ERRORS[msg.code] ?? msg.reason ?? "서버가 거절했습니다");
+      // 붐빔 (5-9 의 문턱, 기획서 5-11): 멈춘 화면이 아니라 메뉴 판의 알림과 '다시 해 보기' (열린 방 목록은 그대로 돈다)
+      const busy = msg.code === "busy" && !st.welcomed && el.busy;
+      if (busy) (el.busy.hidden = false), say("");
+      else say(ERRORS[msg.code] ?? msg.reason ?? "서버가 거절했습니다");
       // 자리를 받기 전에 거절되면 연결을 닫고 로비로 돌아간다
       if (!st.welcomed) {
         st.conn?.close();
@@ -421,8 +439,12 @@ let hitCount = 0;
         drawBotPanel();
       });
   el.join.addEventListener("click", () => linkRoom && ROOM_NAME.test(linkRoom) && start({ room: linkRoom }));
-  // 닉네임 칸의 Enter: 링크로 왔으면 들어가기, 아니면 기본인 폭탄전 방 (기획서 4-8)
-  el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : mode.mode ? el.make : el.makeBomb).click());
+  // 아무 방이나 들어가기 (기획서 5-11): 서버가 빈자리 있는 사람 방을 고르고, 없으면 봇과 새 폭탄전 방을 연다
+  el.quick?.addEventListener("click", (e) => (e.stopPropagation(), start({ quick: true })));
+  el.retry?.addEventListener("click", (e) => (e.stopPropagation(), start(lastWhere ?? { quick: true })));
+  // 닉네임 칸의 Enter: 링크로 왔으면 들어가기, 아니면 아무 방이나 (2026-11-22 5-11: 4-8 에서는 폭탄전 방 만들기였다. 처음 온 사람이 할 일은
+  // 방을 만드는 것이 아니라 싸움에 들어가는 것). 하네스의 옛 길(?mode=bomb)은 그대로 #make-room
+  el.nick.addEventListener("keydown", (e) => e.key === "Enter" && (linkRoom ? el.join : mode.mode ? el.make : el.quick ?? el.makeBomb).click());
   el.copy.addEventListener("click", () => {
     el.link.select();
     navigator.clipboard?.writeText(el.link.value).catch(() => {});

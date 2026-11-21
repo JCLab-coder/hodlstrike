@@ -150,11 +150,13 @@ function countDeaths(room) {
   }
 }
 
-export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0 }) {
+// live: 싸움 중에 들어와도 구경이 아니라 산 채로 시작 ('아무 방이나' 로 봇과 바꿔 들어온 사람, 기획서 5-11). 쓰러지면 다음 라운드까지 구경
+export function addSeat(room, { id, token, name, team, conn, spawn, tick = 0, live = false }) {
   const seat = { id, token, name, team, seed: (room.seed + id - 1) >>> 0, conn, game: null, queue: [], last: null, lastSeq: -1, appliedSeq: -1, lastDigest: null, goneTick: null, buffering: true, applied: [], life: 0, hurts: [], judged: [], near: [] };
   seat.testSpawn = spawn ?? undefined;
   room.seats.set(id, seat);
-  startGame(room, seat, spawn, tick);
+  if (live && room.match?.phase === "fight") startGame(room, seat, spawn, tick, withPrimary(seat, { noRespawn: true, noTargets: true }));
+  else startGame(room, seat, spawn, tick);
   room.emptySince = null;
   room.rosterDirty = true;
   return seat;

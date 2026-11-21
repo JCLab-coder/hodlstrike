@@ -26,7 +26,8 @@ export async function until(cond, ms, step = 10) {
 
 // 서버를 운영 차림으로 띄운다: --stats, 운영자 비밀 파일, 신고 기록 파일. bad: 일부러 틀린 판 (harness/opsbad.mjs 의 이름들)
 // staticDir: 배포 빌드 폴더 (크롬 검사). extraArgs: --admit 같은 것
-export async function startOpsServer({ out, bad = [], staticDir = null, extraArgs = [], root = ROOT }) {
+// imports: 하네스만 끼워 넣는 파일 더 (harness/quickbad.mjs 처럼, node --import). env: 서버에 더 줄 환경 변수
+export async function startOpsServer({ out, bad = [], staticDir = null, extraArgs = [], root = ROOT, imports = [], env = {} }) {
   const secretDir = mkdtempSync(join(tmpdir(), "hs-ops-"));
   const keyFile = join(secretDir, "ops-key");
   const key = randomBytes(32).toString("hex");
@@ -35,10 +36,11 @@ export async function startOpsServer({ out, bad = [], staticDir = null, extraArg
   const reportsFile = join(out, "reports.jsonl");
   const args = [];
   if (bad.length) args.push("--import", pathToFileURL(join(ROOT, "harness", "opsbad.mjs")).href);
+  for (const f of imports) args.push("--import", pathToFileURL(join(ROOT, "harness", f)).href);
   args.push(join(root, "server", "src", "main.js"), "--stats", statsFile, ...extraArgs);
   if (staticDir) args.push("--static", staticDir);
   const proc = spawn(process.execPath, args, {
-    env: { ...process.env, PORT: "0", HOST: "127.0.0.1", HODL_OPS_KEY_FILE: keyFile, HODL_REPORTS_FILE: reportsFile, HODL_OPS_BAD: bad.join(",") },
+    env: { ...process.env, PORT: "0", HOST: "127.0.0.1", HODL_OPS_KEY_FILE: keyFile, HODL_REPORTS_FILE: reportsFile, HODL_OPS_BAD: bad.join(","), ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let text = "";
@@ -97,6 +99,7 @@ export function person(wsUrl, { name, device = null, where = {}, resume = null, 
     else if (m.t === "chat") p.chats.push({ ...m, at });
     else if (m.t === "kicked") p.kicked = { ...m, at };
     else if (m.t === "reported") p.reported.push({ ...m, at });
+    else if (m.t === "roster") p.roster = m;
   };
   ws.onclose = (e) => (p.closed = { code: e.code, at: performance.now() });
   ws.onerror = () => {};

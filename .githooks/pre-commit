@@ -50,6 +50,9 @@
 # 23-4) 운영 (harness 의 node opsscene.mjs, 기획서 5-10. 실제 서버 프로세스를 운영 차림으로 띄워 방장 강퇴와 다시 들어오기 100번,
 #     낱말 표의 말을 섞은 1,000줄과 멀쩡한 1,000줄, 도배, 신고 100건, 비밀 없이 연 상태 요청 16가지, 오류 열 가지, 기록의 IP 와 token.
 #     docs/하네스.md 58장, 1분쯤. 낱말 표 평문은 저장소 밖에 있어 없으면 그 줄은 '못 잼' 으로 떨어진다. 실제 크롬 opslive.mjs 는 편 마무리)
+# 23-5) 아무 방이나 들어가기 (harness 의 node quickscene.mjs, 기획서 5-11. 가상 시계 로비의 방 차림 200가지와 빼는 방 열 차림에서 간 방을
+#     하네스가 따로 셈한 답과 견주고, 문턱의 busy, 실제 서버 프로세스에 가짜 사람 60명이 한꺼번에 누른 뒤 정원. docs/하네스.md 59장, 10초쯤.
+#     실제 크롬 quicklive.mjs 는 편 마무리)
 # 24) 실사용 검증의 빠른 판 (harness 의 node verify.mjs --quick, 화면 없는 크롬, 6분쯤). 오래 걸리는 검사(흔들림 두 판 견주기,
 #     150발 오래 쏘기, 벽 하나에 330발과 거리별 구멍 크기)와 사진, 한 판, 실제 크롬 프레임은 편을 마무리할 때
 #     harness 의 npm run finish 로 돈다 (docs/하네스.md 17).
@@ -157,6 +160,9 @@ echo "[커밋 전 검사 23/24] 무기 고르기와 기관단총" >&2
 
 echo "[커밋 전 검사 23-4] 운영 (강퇴, 거르기, 도배, 신고, 상태 화면)" >&2
 (cd harness && node opsscene.mjs) >&2 || fail "운영 검사가 실패했다 (위 표의 × 줄. 기획서 5-10, server/src/ops.js, docs/하네스.md 58장)"
+
+echo "[커밋 전 검사 23-5] 아무 방이나 들어가기 (고르는 기준, 동시에 누름, busy)" >&2
+(cd harness && node quickscene.mjs) >&2 || fail "아무 방이나 검사가 실패했다 (위 표의 × 줄. 기획서 5-11, server/src/lobby.js 의 quickPick, docs/하네스.md 59장)"
 
 echo "[커밋 전 검사 24/24] 실사용 검증 빠른 판 (화면 없는 크롬)" >&2
 (cd harness && node verify.mjs --quick) >&2 || fail "실사용 검증이 실패했다 (위 표와 harness-output/ 의 사진을 본다)"

@@ -124,6 +124,8 @@
     "admitscene": "node admitscene.mjs",
     "opsscene": "node opsscene.mjs",
     "opslive": "node opslive.mjs",
+    "quickscene": "node quickscene.mjs",
+    "quicklive": "node quicklive.mjs",
     "opscost": "node opscost.mjs",
     "opsseoul": "node opsseoul.mjs",
     "loadtable": "node loadtable.mjs"

@@ -5,6 +5,7 @@
 import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
+import { BOMB, ruleTicks } from "../../shared/rules.js";
 import { buildColliders } from "../../shared/sim/collision.js";
 import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, DEVICE, MODES, REPORT_PER_MINUTE, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, SNAP_TICKS, TEAMS, TEAM_MAX, readMessage, validChat, validName, validReason, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, hostOf, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
@@ -18,12 +19,18 @@ const CHAT_WINDOW = ticks(1); // 채팅 빠르기를 세는 창 (서버 게임 �
 const REPORT_WINDOW = ticks(60); // 신고 빠르기를 세는 창 (서버 게임 시계, 기획서 5-10)
 const CHAT_KEEP = 5; // 신고에 싣는 받은 사람의 마지막 채팅 줄 수
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i, l, o, 0, 1)를 뺀 31자. 6자면 8억 가지
+// '아무 방이나' (기획서 5-11): 들어간 사람이 움직일 수 있기까지 이보다 오래 남은 방은 고르지 않는다 (30초 가운데 페이지와 연결, 화면 누르기에 10초)
+export const QUICK_WAIT_SECONDS = 20;
+// 하네스의 일부러 틀린 판 (harness/quickbad.mjs, node --import 로만 들어온다. 배포에는 그 파일이 없다)
+const quickBad = () => globalThis[Symbol.for("hodlstrike.harness.quickBad")] ?? NO_BAD;
+const NO_BAD = new Set();
 
 // harnessKey: 하네스 열쇠 (2026-11-19 감독 지시, 기획서 5-9). 서울 서버에서 하네스가 연 방이 실제 사람의 열린 방 목록에 보이지 않게,
 // hello 의 unlisted 가 이 열쇠와 같으면 그 방을 목록에서 뺀다. 열쇠는 서버 기계의 저장소 밖 파일에만 있다 (main.js 가 읽는다. 없으면 이 길은 닫힌다)
 // admit: 방을 받을 문턱 (server/src/admit.js, 기획서 5-9). 배포 서버(main.js --admit)만 켠다. 하네스의 이 맥 서버는 끈 채 그대로다
 // ops: 운영 (server/src/ops.js, 기획서 5-10). 오류 기록, 신고, 강퇴 수. 없으면 (하네스의 가상 시계 로비) 남기지 않는다
 export function createLobby({ plan, map, seed = 1, harnessKey = null, admit = false, ops = null }) {
+  if (quickBad().size) console.error(`경고: 하네스의 일부러 틀린 '아무 방이나' 가 켜졌다 (${[...quickBad()].join(", ")}). 배포 서버에서는 켜지지 않는다`);
   // 충돌 상자는 평면도에서 한 번만 만들어 모든 방과 자리가 나눠 쓴다 (2026-11-07 자리마다 만들면 틱이 102.8ms 로 밀렸다)
   return { plan, map, seed, boxes: buildColliders(plan), tick: 0, nextId: 1, rooms: new Map(), byToken: new Map(), harnessKey: typeof harnessKey === "string" && harnessKey.length >= 32 ? harnessKey : null, admit, admitLog: [], ops, reportTicks: new Map() };
 }
@@ -170,6 +177,15 @@ function hello(lobby, conn, msg) {
   if (!name) return refuse(conn, "badname", "닉네임은 1 ~ 12자, 보이지 않는 글자 없이");
   // 기기 표 (기획서 5-10): 강퇴한 사람을 그 방에서 막는 데만 쓴다. 메모리에만 두고 찍지 않는다
   const device = typeof msg.device === "string" && DEVICE.test(msg.device) ? msg.device.toLowerCase() : null;
+  // 아무 방이나 들어가기 (기획서 5-11, 규약 판 23): 고르는 기준에 맞는 사람 방이 있으면 그 방으로, 없으면 봇과 함께 새 폭탄전 방을 (문턱을 거쳐)
+  // 연다. 고르기와 앉히기가 이 hello 안에서 끝나므로 동시에 누른 사람들도 앞 사람이 앉은 뒤의 방을 보고 고른다
+  let quick = null;
+  if (msg.quick === true) {
+    const harness = !!(lobby.harnessKey && msg.unlisted === lobby.harnessKey);
+    quick = quickBad().has("alwaysnew") ? null : quickPick(lobby, device, harness);
+    if (quick) msg = { ...msg, create: false, room: quick.room.name };
+    else msg = { ...msg, create: true, mode: "bomb", bots: { fill: TEAM_MAX, level: BOT_LEVEL_DEFAULT } };
+  }
   let room;
   if (msg.create === true) {
     if (lobby.rooms.size >= MAX_ROOMS) return refuse(conn, "busy", "서버에 방이 너무 많다");
@@ -230,6 +246,13 @@ function hello(lobby, conn, msg) {
     const team = pickHumanTeam(room, msg.team);
     if (!team || (room.waiting.length && room.waiting.length + [...room.seats.values()].filter((s) => !s.bot).length >= ROOM_MAX)) return refuse(conn, "full", "방이 꽉 찼다");
     const w = { conn, name, team, spawn, tick, device };
+    // 아무 방이나로 고른 봇 방이 싸움 중이면 (기획서 5-11): 그 팀의 살아 있고 폭탄을 들지 않은 봇 하나를 빼고 그 자리에 산 채로 바로 시작한다
+    if (quick?.steal && room.match?.phase === "fight") {
+      const bot = room.seats.get(quick.steal);
+      removeBot(room, bot);
+      seatHuman(lobby, room, { ...w, team: bot.team, live: true });
+      return "ok";
+    }
     const teamFull = [...room.seats.values()].filter((s) => s.team === team).length >= TEAM_MAX || room.seats.size >= ROOM_MAX;
     if (teamFull && room.match?.phase === "fight") {
       room.waiting.push(w);
@@ -258,10 +281,10 @@ function hello(lobby, conn, msg) {
 }
 
 // 사람 하나를 방에 앉힌다 (들어올 때, 봇과 바꿀 차례를 기다린 뒤)
-function seatHuman(lobby, room, { conn, name, team, spawn, tick, device = null }, { send = true } = {}) {
+function seatHuman(lobby, room, { conn, name, team, spawn, tick, device = null, live = false }, { send = true } = {}) {
   conn.waitRoom = null;
   const id = lobby.nextId++;
-  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick });
+  const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick, live });
   seat.device = device;
   // 방장: 방을 연 사람, 나가면 남은 사람 가운데 먼저 들어온 사람 (pickHost)
   if (room.host == null || !room.seats.has(room.host)) room.host = id;
@@ -425,6 +448,61 @@ export function roomWork(lobby) {
     room.work = null;
   }
   return out;
+}
+
+// ------------------------------------------------------------ 아무 방이나 들어가기 (기획서 5-11 의 '고르는 기준')
+// 그 방을 고르지 않는 까닭 (없으면 null). device: 들어오는 사람의 기기 표, harness: 하네스 열쇠를 실었는가
+export function quickReason(lobby, room, device, harness) {
+  const bad = quickBad();
+  if (room.solo) return bad.has("nofilter") ? null : "secret"; // 비밀 방: 남이 들어올 수 없는 혼자 연습 방
+  if (room.mode !== "bomb") return bad.has("nofilter") ? null : "mode"; // 자유 방
+  if (!bad.has("nofilter")) {
+    if (!!room.unlisted !== harness) return "hidden"; // 하네스 방은 하네스끼리만
+    if (device && room.bans?.has(device)) return "banned";
+    if (!peopleIn(room)) return "empty";
+    const m = room.match;
+    if (m.phase === "over" || Math.max(...Object.values(m.score)) >= BOMB.winRounds - 1) return "ending";
+  }
+  const plan = quickPlan(room);
+  if (!plan) return bad.has("nocap") ? null : "full";
+  if (plan.wait > ticks(QUICK_WAIT_SECONDS) && !bad.has("nofilter")) return "late";
+  return null;
+}
+const peopleIn = (room) => [...room.seats.values()].filter((s) => !s.bot && s.conn).length;
+
+// 그 방에 들어가면: 앉을 팀 차례, 싸움 중 바꿔 들어갈 봇 (steal), 움직일 수 있기까지 남은 틱 (wait). 사람이 앉을 자리가 없으면 null
+export function quickPlan(room) {
+  const seats = [...room.seats.values()];
+  const humans = seats.filter((s) => !s.bot);
+  const m = room.match;
+  if (room.fill ? humans.length + (room.waiting?.length ?? 0) >= ROOM_MAX : seats.length >= ROOM_MAX) return null;
+  // 사람이 고를 팀 (5-4 의 사람 수로 고르기) 을 먼저, 그 다음 다른 팀
+  const first = room.fill ? pickHumanTeam(room) : pickTeam(room);
+  if (!first) return null;
+  const teams = [first, ...TEAMS.filter((t) => t !== first)].filter((t) => (room.fill ? humans.filter((s) => s.team === t).length : seats.filter((s) => s.team === t).length) < TEAM_MAX);
+  const left = (from, key) => Math.max(0, from + ruleTicks(key) - room.tick);
+  if (!m) return { team: first, steal: null, wait: 0 }; // 자유 방은 바로 움직인다 (기준에서는 빠진다)
+  if (m.phase === "prep") return { team: first, steal: null, wait: left(m.since, "prepSeconds") };
+  if (m.phase === "end" || m.phase === "over") return { team: first, steal: null, wait: left(m.since, m.phase === "end" ? "endSeconds" : "overSeconds") + ruleTicks("prepSeconds") };
+  if (room.fill && !quickBad().has("nosteal"))
+    for (const team of teams) {
+      const bot = seats.find((s) => s.bot && s.team === team && !s.game.health.dead && s.id !== m.bomb.carrier);
+      if (bot) return { team, steal: bot.id, wait: 0 };
+    }
+  const fight = m.plantTick !== null ? left(m.plantTick, "bombSeconds") : left(m.since, "roundSeconds");
+  return { team: first, steal: null, wait: fight + ruleTicks("endSeconds") + ruleTicks("prepSeconds") };
+}
+
+// 고른 방과 그 계획 (없으면 null): 붙어 있는 사람이 많은 방, 같으면 움직이기까지 짧은 방, 같으면 방 이름 차례
+export function quickPick(lobby, device, harness) {
+  let best = null;
+  for (const room of lobby.rooms.values()) {
+    if (quickReason(lobby, room, device, harness)) continue;
+    const plan = quickPlan(room) ?? { team: null, steal: null, wait: 0 }; // nocap 의 틀린 판만 null 이 여기 온다
+    const c = { room, plan, people: peopleIn(room) };
+    if (!best || c.people > best.people || (c.people === best.people && (c.plan.wait < best.plan.wait || (c.plan.wait === best.plan.wait && room.name < best.room.name)))) best = c;
+  }
+  return best && { room: best.room, steal: best.plan.steal, wait: best.plan.wait };
 }
 
 // 열린 방 목록 (기획서 5-7): 붙어 있는 사람이 있는 방 (혼자 연습 방은 빼고), 사람이 많은 차례. open: 사람이 더 들어갈 수 있는가

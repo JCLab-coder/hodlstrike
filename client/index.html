@@ -83,8 +83,14 @@
     </div>
     <div id="net">
       <div id="lobby">
+        <!-- 터치만 있는 기기 (기획서 5-11): 이 게임은 키보드와 마우스로 한다 -->
+        <p id="touch-note" class="touch-note" hidden>이 게임은 키보드와 마우스로 합니다. 컴퓨터에서 이 주소를 열어 주세요</p>
         <label for="nick">닉네임</label>
         <input id="nick" maxlength="12" autocomplete="off" spellcheck="false" />
+        <!-- 아무 방이나 들어가기 (기획서 5-11): 처음 보는 사람의 버튼 하나. 닉네임이 비었으면 '손님' 과 숫자 넷 -->
+        <button id="quick" class="item">아무 방이나 들어가기</button>
+        <p id="quick-hint" class="hint">사람이 있는 폭탄전 방에 바로, 없으면 봇과 새 판</p>
+        <div id="busy" class="busy" hidden><b>서버가 붐빕니다</b><p>열린 방에 들어가거나 잠시 뒤에 다시 해 보세요</p><button id="retry" class="item">다시 해 보기</button></div>
         <button id="make-bomb" class="item">폭탄전 방 만들기</button>
         <button id="make-room" class="item">자유 방 만들기</button>
         <button id="join-room" class="item" hidden>방에 들어가기</button>
@@ -148,7 +154,9 @@
         <li><b>E</b> 누르고 있으면 폭탄 설치, 해체 (폭탄전)</li>
         <li><b>B</b> 무기 고르기 (폭탄전 준비 시간)</li>
         <li><b>Tab</b> 누르고 있으면 점수판</li>
-        <li><b>Esc</b> 마우스 풀기</li>
+        <li><b>Enter, T</b> 채팅, 팀 채팅</li>
+        <li><b>Esc</b> 마우스 풀기와 방 메뉴 (링크 복사, 팀 바꾸기, 신고, 방장은 내보내기)</li>
+        <li><b>알림</b> 같은 팀이 수류탄을 던지면 왼쪽에 이름과 종류</li>
       </ul>
     </div>
     <script type="module" src="/src/main.js"></script>

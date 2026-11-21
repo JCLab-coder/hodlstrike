@@ -844,7 +844,7 @@ body:has(#roundbar:not([hidden])) {
   padding: 0.6vh 3vh;
   border-top: 2px solid var(--hud-bomb);
   border-bottom: 2px solid var(--hud-bomb);
-  font-size: max(30px, 6vh);
+  font-size: min(max(30px, 6vh), 8.5vw); /* 좁은 화면 (휴대폰) 에서 이름이 두 줄로 접히지 않게 (5-11) */
   font-weight: 800;
   letter-spacing: 0.18em;
   text-shadow: 0 3px 0 #000;
@@ -932,8 +932,41 @@ body:has(#roundbar:not([hidden])) {
   background: rgba(240, 180, 90, 0.14);
 }
 
-#make-bomb {
-  color: var(--hud-bomb) !important;
+/* 아무 방이나 들어가기 (기획서 5-11): 처음 보는 사람이 누를 줄. 4-8 부터 주황이던 '폭탄전 방 만들기' 는 흰 글자로 */
+#net #quick {
+  color: var(--hud-bomb);
+  border-left-color: var(--hud-bomb);
+}
+
+/* busy 알림 (기획서 5-11): 멈춘 화면이 아니라 알림과 다시 해 보기 */
+#net .busy {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-left: 4px solid var(--hud-bomb);
+  background: rgba(240, 180, 90, 0.12);
+}
+#net .busy p {
+  margin: 4px 0 0;
+  color: var(--hud-label);
+  font-size: var(--font-label);
+}
+
+/* 터치만 있는 기기 (기획서 5-11): 안내를 메뉴 판 맨 위에, 조작 판과 아래 칸은 숨기고 메뉴 판을 제목 아래로 */
+#net .touch-note {
+  margin: 0 0 10px;
+  padding: 8px 10px;
+  border-left: 4px solid var(--hud-bomb);
+  background: rgba(240, 180, 90, 0.14);
+  font-weight: 700;
+}
+body.touch #overlay ul,
+body.touch #hud {
+  display: none;
+}
+body.touch #net {
+  top: calc(var(--menu-top) + 16vh);
+  transform: none;
+  max-height: calc(100vh - var(--menu-top) - 16vh - 16px);
 }
 
 #lobby input#nick {
