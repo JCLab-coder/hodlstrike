@@ -121,14 +121,25 @@ export function peerLoco(st, o, strides) {
   return { layers: [{ clip, time, weight: 1 }], yaw: st.yaw };
 }
 
-// 다른 사람들의 군인 그림. update(others 배열, 그리는 틱) 을 장마다 부른다
+// 이미 쓰러져 있던 사람을 처음 그릴 때, 언제 쓰러졌는지 모르면 이만큼 전에 쓰러진 것으로 (누운 채로 그린다)
+const DOWN_LONG = 600;
+// 쓰러진 뒤 지난 틱 (o: 이어 그린 사람, at: { rt: 그린 방 시각, downAt(id): 방의 맞힘으로 받은 쓰러진 방 시각 }).
+// 모르면 DOWN_LONG (2026-11-21 저자가 서울에서 본 '죽은 적이 깨어난 것처럼 섰다가 또 쓰러진다', 기획서 5-9: 벽 너머 막기로 snap 에서
+// 빠졌던 쓰러진 사람이 다시 들어올 때 그 장에 쓰러진 것으로 그려, 선 자세에서 쓰러짐을 처음부터 다시 그렸다)
+export function downSince(o, at) {
+  const t = at?.downAt?.(o.id);
+  return t == null || at.rt == null ? DOWN_LONG : Math.max(0, at.rt - t);
+}
+
+// 다른 사람들의 군인 그림. update(others 배열, 그리는 틱, at) 을 장마다 부른다.
+// snap 에서 빠진 사람 (벽 너머 막기, 기획서 5-8) 의 그림은 지우지 않고 장면에서 떼어 둔다: 다시 들어오면 쓰러진 틱과 맞은 쪽을 그대로 잇는다
 export function createPeers(scene, models, fx, moves) {
   const clips = moves?.animations ?? [];
   const strides = clips.length ? measureStrides(models.wolf, clips) : {};
   const views = new Map(); // id → { obj, update, st }
   const headAt = new THREE.Vector3();
   let downs = [];
-  function update(list, tickNow) {
+  function update(list, tickNow, at = {}) {
     const seen = new Set();
     downs = [];
     for (const o of list) {
@@ -138,15 +149,22 @@ export function createPeers(scene, models, fx, moves) {
         v.update.views[0].root.removeFromParent();
         v = null;
       }
+      const downRt = o.dead ? (at.downAt?.(o.id) ?? null) : null;
       if (!v) {
-        const obj = { stayDown: true, id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow) : null, upTick: 0, lastHitTick: null, lastHit: null, loco: null };
-        v = { obj, update: createTargetViews(scene, [obj], models, fx, clips), st: {} };
+        const since = downSince(o, at);
+        const obj = { stayDown: true, id: `p${o.id}`, team: o.team, x: o.x, y: o.y, yaw: o.yaw, vest: false, helmet: false, armor: 0, hp: 100, up: !o.dead, shoots: false, seenTick: null, nextShotTick: 0, lastShotTick: null, downTick: o.dead ? Math.floor(tickNow - since) : null, upTick: 0, lastHitTick: null, lastHit: null, loco: null };
+        v = { obj, update: createTargetViews(scene, [obj], models, fx, clips), st: {}, downRt, parent: null };
         views.set(o.id, v);
       }
+      // 떼어 두었던 그림을 다시 붙인다
+      if (v.parent) v.parent.add(v.update.views[0].root), (v.parent = null);
       const wasUp = v.obj.up;
       const loco = peerLoco(v.st, o, strides);
       Object.assign(v.obj, { x: o.x, y: o.y, yaw: loco.yaw, up: !o.dead, loco: loco.layers });
       if (wasUp && o.dead) v.obj.downTick = Math.floor(tickNow);
+      // 떼어 둔 동안 다시 쓰러졌다 (새 라운드에 다시 서서 다시 쓰러짐): 받은 쓰러진 방 시각으로
+      else if (o.dead && downRt != null && v.downRt != null && downRt > v.downRt) v.obj.downTick = Math.floor(tickNow - downSince(o, at));
+      if (o.dead && downRt != null) v.downRt = downRt;
       if (!wasUp && !o.dead) v.obj.upTick = Math.floor(tickNow);
       v.update(tickNow);
       v.update.views[0].root.position.y = o.z;
@@ -157,9 +175,10 @@ export function createPeers(scene, models, fx, moves) {
       }
     }
     for (const [id, v] of views) {
-      if (seen.has(id)) continue;
-      v.update.views[0].root.removeFromParent();
-      views.delete(id);
+      if (seen.has(id) || v.parent) continue;
+      const root = v.update.views[0].root;
+      v.parent = root.parent;
+      root.removeFromParent();
     }
   }
   // 서버가 정한 맞힘을 그리는 장 (기획서 3-7): 맞은 사람의 군인이 맞은 부위로 움찔한다 (과녁 그림과 같은 lastHit)

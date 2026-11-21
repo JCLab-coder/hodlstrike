@@ -53,13 +53,13 @@
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 20; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+export const PROTOCOL = 21; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
 // 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
 // noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7), 13: 남의 총소리와 수류탄 (snap 의 shots, bursts, 5-3),
 // 14: 봇과 함께인 방 (hello 의 bots, roster 의 bot, 자리를 기다리는 wait, 5-4), 15: 남의 수류탄 (snap 의 nades, 5-5),
 // 16: 렉 보정 (input 의 vt, 5-6), 17: 열린 방 목록 (rooms, 5-7), 18: 봇 고르기 (hello 의 bots { fill, level }, 방장의 bots, roster 의 host,
 // bots, 봇의 level, rooms 의 botsOn 과 level, 5-7 셋째 지시), 19: 벽 너머 정보 막기 (snap 의 others 는 보이는 상대만, 구경하는 화면의
-// watch, round 의 planting 과 defusing 의 at, 5-8), 20: 쉬고 따라잡기 (snap 의 rest 와 extra, 5-9)
+// watch, round 의 planting 과 defusing 의 at, 5-8), 20: 쉬고 따라잡기 (snap 의 rest 와 extra, 5-9), 21: 같은 팀 던짐 알림 (snap 의 calls, 5-9)
 export const BOT_LEVELS = ["easy", "normal", "hard"]; // 봇 난이도 (docs/봇.md 2-3 의 몸 수치 표의 칸)
 export const BOT_LEVEL_DEFAULT = "normal"; // 첫 화면의 기본 (보통 사람만큼, 기획서 5-7 셋째 지시)
 export const ROOM_LIST_MS = 1000; // 첫 화면이 열린 방 목록을 다시 묻는 간격 (실제 시간, 규칙 시간이 아니다. 기획서 5-7 의 '2초 안에 반영')

@@ -39,6 +39,50 @@ export async function loadSounds() {
   // 않는다' 는 손과 총의 녹음 소리에 대한 것이다). 똑딱임 하나와 숫자판 버튼 셋(높이가 다른 변주)
   clips.bomb_beep = [toneBuffer(2300, 0.075)];
   clips.bomb_key = [toneBuffer(1450, 0.05), toneBuffer(1650, 0.05), toneBuffer(1850, 0.05)];
+  // 같은 팀 던짐 알림의 짧은 외침 (기획서 5-9 더함, 2026-11-21): 녹음이 아니라 여기서 만든 목소리 꼴 소리 (직접 만든 것)
+  clips.team_call = [shoutBuffer()];
+}
+
+// 짧은 외침 '어!' 하나 (같은 팀 던짐 알림, 직접 만든 소리): 성대의 떨림 (높이 SHOUT.f0 에서 내려가는 톱니 꼴 펄스) 을 모음 'ㅓ' 의
+// 울림 셋 (SHOUT.formants, 2극 공진) 에 통과시키고, 무전처럼 300 ~ 3400Hz 만 남긴다. 2.0ms 에 커져 SHOUT.seconds 동안 줄어든다
+export const SHOUT = { seconds: 0.3, f0: [250, 190], formants: [[650, 90, 1], [1100, 110, 0.6], [2500, 160, 0.25]], band: [300, 3400], peak: 0.89 };
+function shoutBuffer(rate = 48000) {
+  const n = Math.round(SHOUT.seconds * rate);
+  const buf = new AudioBuffer({ length: n, sampleRate: rate, numberOfChannels: 1 });
+  const x = buf.getChannelData(0);
+  // 2극 공진 (가운데 f, 너비 bw) 의 계수
+  const res = (f, bw) => {
+    const r = Math.exp((-Math.PI * bw) / rate);
+    return [2 * r * Math.cos((2 * Math.PI * f) / rate), -r * r, 1 - r];
+  };
+  const fs = SHOUT.formants.map(([f, bw, g]) => ({ c: res(f, bw), g, y1: 0, y2: 0 }));
+  let phase = 0;
+  let hp = 0, hpx = 0, lp = 0;
+  const aH = rate / (rate + 2 * Math.PI * SHOUT.band[0]);
+  const aL = (2 * Math.PI * SHOUT.band[1]) / (rate + 2 * Math.PI * SHOUT.band[1]);
+  let peak = 0;
+  for (let i = 0; i < n; i++) {
+    const u = i / n;
+    const f0 = SHOUT.f0[0] + (SHOUT.f0[1] - SHOUT.f0[0]) * u;
+    phase += f0 / rate;
+    if (phase >= 1) phase -= 1;
+    const src = phase < 0.6 ? Math.sin((Math.PI * phase) / 0.6) ** 2 : 0; // 열렸다 닫히는 성대
+    let y = 0;
+    for (const r of fs) {
+      const v = r.c[2] * src + r.c[0] * r.y1 + r.c[1] * r.y2;
+      (r.y2 = r.y1), (r.y1 = v);
+      y += v * r.g;
+    }
+    hp = aH * (hp + y - hpx);
+    hpx = y;
+    lp += aL * (hp - lp);
+    const t = i / rate;
+    const env = Math.min(1, t / 0.02) * Math.min(1, (SHOUT.seconds - t) / 0.03) * Math.exp(-t / (SHOUT.seconds * 0.7));
+    x[i] = lp * env;
+    peak = Math.max(peak, Math.abs(x[i]));
+  }
+  for (let i = 0; i < n; i++) x[i] = (x[i] / (peak || 1)) * SHOUT.peak;
+  return buf;
 }
 
 // 짧은 순음 하나: 2ms 에 커져 seconds 동안 줄어든다. 끝 5ms 는 0 으로 (딸깍 없이)
@@ -418,6 +462,11 @@ export const sounds = {
     play("stab_knife", HAND_GAIN * 1.3, 0.05);
     if (hitKind === "world") play("knifehit_world", 0.36, 0.05, { after: 0.14, speed: 0.9 });
     if (hitKind === "target") play("knifehit_body", 0.5, 0.05, { after: 0.14, speed: 0.9 });
+  },
+  // 같은 팀이 수류탄을 던졌다는 짧은 외침 (자리 없이, 같은 팀에게만 온다. 기획서 5-9 더함)
+  teamCall() {
+    if (!ctx) return false;
+    return play("team_call", 0.35, 0.03);
   },
   // 수류탄 던지기: 팔을 휘두르는 낮은 '휙'
   throw() {

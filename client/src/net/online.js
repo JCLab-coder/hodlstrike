@@ -41,11 +41,12 @@ const unlisted = () => {
 // onRound(소식): 폭탄전 방의 판이 바뀌었다 (기획서 4-1, 4-2. welcome 에 실린 것도)
 // onHits(맞힘 목록): snap 을 받은 때 방의 맞힘 모두 (화면 정보의 킬 알림과 피해 표시, 4-7), onBoard(소식): 점수판 (4-7)
 // onRoster(사람 목록): 방 사람 목록이 바뀌었다 (기다림 판, 4-8)
+// onCalls(알림 목록): 같은 팀이 수류탄을 던졌다 [[던진 사람, 종류, 방 시각]] (서버가 같은 팀에게만 보낸다, 기획서 5-9 더함). snap 을 받은 때
 // 하네스 빌드: 개발 서버(?harness=1 의 길) 이거나 빌드할 때만 VITE_HARNESS=1 (harness/playlive.mjs 의 build). 배포 빌드(server/deploy/deploy.mjs)는
 // 둘 다 아니어서 연습 과녁과 혼자 하는 판, 봇 없는 자유 방의 코드가 들지 않는다 (기획서 5-7)
 export const HARNESS_BUILD = import.meta.env.DEV || import.meta.env.VITE_HARNESS === "1";
 
-export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onBurst, onHit, onHurt, onRound, onHits, onBoard, onRoster }) {
+export function createOnline({ input, game, plan, onWelcome, onStep, onShot, onBurst, onHit, onHurt, onRound, onHits, onBoard, onRoster, onCalls }) {
   const $ = (id) => document.getElementById(id);
   const el = { panel: $("net"), lobby: $("lobby"), nick: $("nick"), make: $("make-room"), makeBomb: $("make-bomb"), solo: $("solo"), join: $("join-room"), msg: $("net-msg"), room: $("room"), roomName: $("room-name"), link: $("room-link"), copy: $("copy-link"), roster: $("roster"), teams: [...document.querySelectorAll("#room [data-team]")] };
   const linkRoom = location.pathname.match(/^\/r\/([^/]+)\/?$/)?.[1] ?? null;
@@ -276,6 +277,7 @@ let hitCount = 0;
       // 다른 사람이 맞은 것은 이어 그리는 시각에 (내가 맞은 것은 내 화면이 맞은 사람이다)
       st.hits.push(...(msg.hits ?? []).filter((h) => h[1] !== st.me));
       if (msg.hits?.length) onHits?.(msg.hits);
+      if (msg.calls?.length) onCalls?.(msg.calls);
       if (r?.external.length) {
         onHurt?.(r.external);
         // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/hitlive.mjs): 맞은 일을 받은 수와 그 snap 의 방 시각
@@ -441,6 +443,8 @@ let hitCount = 0;
     get players() {
       return st.players ?? [];
     },
+    // 받은 쓰러짐의 방 시각 (방의 맞힘, shared/net/downs.js). 다시 태어났거나 모르면 null. 다른 사람의 쓰러진 몸 그림이 쓴다 (view/peers.js)
+    downAt: (id) => st.down.get(id) ?? null,
     // 마지막으로 이어 그린 방 시각 (others 를 부른 장의, 구경 시점 기록용)
     get sampleRt() {
       return st.sampleRt ?? null;

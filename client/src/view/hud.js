@@ -13,6 +13,9 @@ const PART_NAME = { head: "머리", body: "몸통", arms: "팔", legs: "다리",
 const PHASE_WORD = { prep: "준비", fight: "", end: "끝", over: "판 끝" };
 const FEED_MS = 6000; // 킬 알림 한 줄이 떠 있는 시간
 const FEED_MAX = 5;
+const CALL_MS = 2500; // 같은 팀 던짐 알림 한 줄이 떠 있는 시간
+const CALL_MAX = 3;
+export const CALL_TEXT = { frag: "세열 던짐!", flash: "섬광 던짐!", smoke: "연막 던짐!" };
 const DMG_MS = 1200; // 피해 표시 한 줄
 const DMG_MAX = 2;
 
@@ -68,6 +71,7 @@ export function createHud(online) {
     endScore: $("round-end-score"),
     endRule: $("round-end-rule"),
     feed: $("killfeed"),
+    call: $("teamcall"),
     dmg: $("dmg"),
     board: $("board"),
     waiting: $("waiting"),
@@ -204,6 +208,17 @@ export function createHud(online) {
         if (shooter === online.me && weapon !== "bomb") this.damage(part, damage, now);
       }
     },
+    // 같은 팀 던짐 알림 (기획서 5-9 더함): 'OO 던짐!' 과 던진 사람 이름. 같은 팀에게만 온다 (서버가 거른다)
+    calls(calls, now = performance.now()) {
+      for (const [by, weapon] of calls) {
+        const line = document.createElement("div");
+        const team = online.players?.find((p) => p.id === by)?.team ?? "";
+        line.dataset.by = String(by);
+        line.dataset.weapon = weapon;
+        line.append(span(CALL_TEXT[weapon] ?? `${weaponName(weapon)} 던짐!`, "what"), " ", span(online.nameOf(by) ?? String(by), `who ${team}`));
+        push(el.call, line, CALL_MS, CALL_MAX, now);
+      }
+    },
     // 피해 표시 한 줄 (사람은 서버 판정, 연습 과녁은 sim 의 hit)
     damage(part, damage, now = performance.now()) {
       if (!dmgOn) return;
@@ -228,6 +243,7 @@ export function createHud(online) {
     frame(roomNow, now) {
       drawClock(roomNow);
       expire(el.feed, now);
+      expire(el.call, now);
       expire(el.dmg, now);
     },
     get damageOn() {

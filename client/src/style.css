@@ -1369,3 +1369,34 @@ body.menu #swap,
 #room-list .item b {
   color: var(--hud-bomb);
 }
+
+/* 같은 팀 던짐 알림 (기획서 5-9 더함): 화면 왼쪽 가운데 위, 짧게 */
+#teamcall {
+  position: fixed;
+  left: var(--hud-edge);
+  top: 34vh;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.4vh;
+  max-width: 32vw;
+  pointer-events: none;
+}
+#teamcall > div {
+  padding: 0.3vh 1vh;
+  border-radius: 2px;
+  background: var(--hud-panel);
+  color: var(--hud-bomb);
+  font-size: var(--font-text);
+  font-weight: 700;
+  white-space: nowrap;
+}
+#teamcall .who {
+  color: var(--hud-text);
+}
+#teamcall .who.wolf {
+  color: var(--hud-wolf);
+}
+#teamcall .who.tiger {
+  color: var(--hud-tiger);
+}

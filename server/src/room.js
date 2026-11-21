@@ -43,7 +43,7 @@ const HURT_SHOWN = ticks(HURT.shownSeconds); // 맞은 쪽 화살표가 뜨는 �
 // mode: "free" (자유롭게 노는 방) 이나 "bomb" (폭탄전, 기획서 4-1)
 export function createRoom({ name, plan, map, seed = 1, boxes, mode = "free" }) {
   // history: snap 마다 보낸 다른 사람 자리 (렉 보정, 기획서 5-6). lagLog: 한도를 넘어 되돌리지 않은 발 (서버 기록, lobby.js 가 모은다)
-  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], shots: [], bursts: [], hits: [], spawns: [], noises: [], history: createHistory(), lagLog: [] };
+  const room = { name, plan, map, seed, boxes, mode, tick: 0, seats: new Map(), emptySince: null, rosterDirty: false, steps: [], shots: [], bursts: [], hits: [], spawns: [], calls: [], noises: [], history: createHistory(), lagLog: [] };
   if (mode === "bomb") Object.assign(room, { match: createMatch(room.tick, TEAMS), roundLog: [], stats: new Map() });
   return room;
 }
@@ -578,6 +578,8 @@ export function stepRoom(room) {
         room.noises.push({ kind: "burst", by: seat.id, at: ev.at.map(r2), weapon: ev.weapon });
       }
       if (ev.type === "playerRespawn") (seat.life += 1), room.spawns.push([seat.id, seat.game.tick - 1, rt]);
+      // 같은 팀 던짐 알림 (기획서 5-9 더함, 2026-11-21 저자): [던진 사람, 수류탄 종류, 방 시각]. 같은 팀에게만 보낸다 (아래 snap)
+      if (ev.type === "throw") room.calls.push([seat.id, ev.weapon, rt]);
       if (ev.type === "shot" || ev.type === "swing" || ev.type === "stab" || ev.type === "burst") attacks.push({ seat, ev, seq: cur ? cur.seq : null, vt });
     }
     }
@@ -623,6 +625,9 @@ export function stepRoom(room) {
       if (seat.blinds.length) snap.blinds = seat.blinds;
       if (room.hits.length) snap.hits = room.hits;
       if (room.spawns.length) snap.spawns = room.spawns;
+      // 던짐 알림은 같은 팀의 것만 (상대에게는 글도 소리도 가지 않는다, 5-8 의 막기와 같은 원칙). 던진 사람 자신은 받지 않는다
+      const calls = room.calls.filter((c) => c[0] !== seat.id && room.seats.get(c[0])?.team === seat.team);
+      if (calls.length) snap.calls = calls;
       seat.conn.send(snap);
       seat.applied = [];
       seat.rest = [];
@@ -637,6 +642,7 @@ export function stepRoom(room) {
     room.bursts = [];
     room.hits = [];
     room.spawns = [];
+    room.calls = [];
   }
   // 점수판 (기획서 4-7): 폭탄전 방은 1초마다 사람마다 쓰러뜨린 수, 쓰러진 수, 핑 (자유 방은 세지 않는다). 같은 틱의 snap 뒤에 보낸다
   // (2026-11-18 서울 사람 판: snap 앞에 보내니, 쓰러뜨린 수는 이미 센 점수판이 먼저 닿고 그 쓰러뜨림의 맞힘이 실린 snap 이 뒤에 닿아 화면의

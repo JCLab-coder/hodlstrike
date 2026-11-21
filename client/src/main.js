@@ -282,6 +282,8 @@ const online = createOnline({
   onHits: (hits) => (guide?.hits(hits), hudView?.hits(hits)),
   onBoard: (msg) => (guide?.board(msg), hudView?.board(msg)),
   onRoster: () => hudView?.roster(),
+  // 같은 팀 던짐 알림 (기획서 5-9 더함): 글과 짧은 외침
+  onCalls: (calls) => (hudView?.calls(calls), sounds.teamCall()),
 });
 // 라운드 줄, 폭탄 상태, 라운드 끝 글자, 킬 알림, 피해 표시, 점수판 (기획서 4-7)
 const hudView = createHud(online);
@@ -936,7 +938,7 @@ function updateOthers(tickNow) {
   if (!soldierModels || !online.active) return;
   peers ??= createPeers(scene, soldierModels, { muzzle: muzzleTextures }, movesGltf);
   lastOthers = online.others(performance.now());
-  peers.update(lastOthers, tickNow);
+  peers.update(lastOthers, tickNow, { rt: online.sampleRt, downAt: online.downAt });
   // 배포 빌드의 하네스가 읽는 기록 (사람에게는 보이지 않는다, harness/humanplay.mjs, newcomer.mjs): 쓰러진 사람의 군인 그림이 누워 있는가 (기획서 5-7)
   const d = peers.downs();
   if (document.body.dataset.downs !== d) document.body.dataset.downs = d;

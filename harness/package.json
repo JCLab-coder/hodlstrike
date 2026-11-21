@@ -117,6 +117,8 @@
     "killboard": "node killboard.mjs",
     "wallhide": "node wallhide.mjs",
     "wallhidelive": "node wallhidelive.mjs",
+    "corpselive": "node corpselive.mjs",
+    "teamcall": "node teamcall.mjs",
     "deploylive": "node deploylive.mjs",
     "testserver": "node testserver.mjs",
     "admitscene": "node admitscene.mjs",
