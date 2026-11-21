@@ -64,3 +64,11 @@ export function fillFor(bots) {
   const big = Math.min(TEAM_MAX, Math.ceil(total / 2));
   return Object.fromEntries(TEAMS.map((t, i) => [t, Math.max(1, i === 0 ? big : Math.min(TEAM_MAX, total - big))]));
 }
+
+// 상태 화면 (기획서 5-10): 지금 짐 (셈한 짐과 잰 CPU 가운데 큰 것), 상한, 지난 5초 틱 일 가운데값
+export function admitInfo(lobby) {
+  const m = measured(lobby);
+  const seat = seatLoad(lobby);
+  const r = (v, k = 1000) => Math.round(v * k) / k;
+  return { on: !!lobby.admit, load: r(Math.max(seat, m.cpu)), seatLoad: r(seat), cpu: r(m.cpu), work: r(m.work, 100), limit: ADMIT.limit };
+}

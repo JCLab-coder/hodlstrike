@@ -109,6 +109,13 @@
           <div>청랑 <button id="bot-wolf-minus">-</button> <b id="bot-wolf-n"></b> <button id="bot-wolf-plus">+</button> 적호 <button id="bot-tiger-minus">-</button> <b id="bot-tiger-n"></b> <button id="bot-tiger-plus">+</button></div>
         </div>
         <ul id="roster"></ul>
+        <!-- 게임 안 신고 (기획서 5-10): 사람 줄의 '신고' 나 '게임 문제 알리기' 로 연다. 서버 기록에 남고 운영자가 상태 화면에서 읽는다 -->
+        <div id="report-box" class="report-box" hidden>
+          <div>신고: <b id="report-who"></b></div>
+          <input id="report-reason" maxlength="80" autocomplete="off" spellcheck="false" placeholder="까닭을 짧게 (80자까지)" />
+          <button id="report-send" type="button">신고 보내기</button><button id="report-cancel" type="button">그만</button>
+        </div>
+        <button id="report-game" type="button">게임 문제 알리기</button>
         <button class="open-settings">설정</button>
         <p class="hint">화면을 클릭하면 들어갑니다. Enter 는 전체 채팅, T 는 팀 채팅</p>
       </div>

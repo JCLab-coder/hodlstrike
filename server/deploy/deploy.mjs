@@ -135,6 +135,12 @@ if [ ! -s /var/lib/hodlstrike/harness-key ]; then
   sudo chown ubuntu:ubuntu /var/lib/hodlstrike/harness-key
   echo "하네스 열쇠를 만들었다"
 fi
+# 운영자 비밀 (기획서 5-10, 상태 화면 /ops): 없으면 한 번 만든다. 저장소 밖, 게임 서버 사용자만 읽는다. 찍지 않는다 (운영자는 tools/opsopen.mjs 로 연다)
+if [ ! -s /var/lib/hodlstrike/ops-key ]; then
+  sudo sh -c 'umask 077; openssl rand -hex 32 > /var/lib/hodlstrike/ops-key'
+  sudo chown ubuntu:ubuntu /var/lib/hodlstrike/ops-key
+  echo "운영자 비밀을 만들었다"
+fi
 if [ "${TEST ? 1 : 0}" = 1 ]; then
   sudo mkdir -p /var/lib/hodlstrike && sudo touch /var/lib/hodlstrike/test-server
   bash ${APP}/releases/${rel}/server/deploy/switch.sh ${APP}/releases/${rel} ${HARD}

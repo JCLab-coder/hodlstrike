@@ -1400,3 +1400,38 @@ body.menu #swap,
 #teamcall .who.tiger {
   color: var(--hud-tiger);
 }
+
+/* 방 사람 목록의 신고와 내보내기, 신고 칸 (기획서 5-10). 메뉴 (Esc 로 마우스를 풀면 뜨는 방 칸) 에만 있다 */
+#roster li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  align-items: center;
+  margin: 2px 0;
+}
+
+#roster li .who {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#net #roster button {
+  margin: 0;
+  padding: 1px 8px;
+  font-size: 0.85em;
+}
+
+#net #roster .roster-kick {
+  color: #b03a2e;
+}
+
+#net .report-box {
+  margin-top: 8px;
+  padding: 8px;
+  border-left: 4px solid var(--hud-bomb);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+#net .report-box input {
+  margin-top: 6px;
+}

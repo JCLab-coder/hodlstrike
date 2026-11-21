@@ -6,27 +6,32 @@ import { randomInt, randomUUID } from "node:crypto";
 
 import { ticks } from "../../shared/config.js";
 import { buildColliders } from "../../shared/sim/collision.js";
-import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, MODES, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, SNAP_TICKS, TEAMS, TEAM_MAX, readMessage, validChat, validName, wireInput } from "../../shared/net/protocol.js";
+import { BOT_LEVELS, BOT_LEVEL_DEFAULT, CHAT_PER_SECOND, DEVICE, MODES, REPORT_PER_MINUTE, PROTOCOL, ROOM_EMPTY_SECONDS, ROOM_LIST_MAX, ROOM_MAX, ROOM_NAME, SNAP_TICKS, TEAMS, TEAM_MAX, readMessage, validChat, validName, validReason, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, hostOf, pickPrimary, pickTeam, pushInput, removeSeat, roster, setTeam, stepRoom, welcome } from "./room.js";
 import { addBot, dropBotsIfAlone, fillRoom, pickHumanTeam, removeBot, stepBots } from "./bots.js";
 import { admitRoom, fillFor } from "./admit.js";
+import { filterChat } from "./chatfilter.js";
 
 const MAX_ROOMS = 256; // 서버 하나의 방 상한 (빈 방 포함)
 const EMPTY_TICKS = ticks(ROOM_EMPTY_SECONDS);
 const CHAT_WINDOW = ticks(1); // 채팅 빠르기를 세는 창 (서버 게임 시계)
+const REPORT_WINDOW = ticks(60); // 신고 빠르기를 세는 창 (서버 게임 시계, 기획서 5-10)
+const CHAT_KEEP = 5; // 신고에 싣는 받은 사람의 마지막 채팅 줄 수
 const ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"; // 헷갈리는 글자(i, l, o, 0, 1)를 뺀 31자. 6자면 8억 가지
 
 // harnessKey: 하네스 열쇠 (2026-11-19 감독 지시, 기획서 5-9). 서울 서버에서 하네스가 연 방이 실제 사람의 열린 방 목록에 보이지 않게,
 // hello 의 unlisted 가 이 열쇠와 같으면 그 방을 목록에서 뺀다. 열쇠는 서버 기계의 저장소 밖 파일에만 있다 (main.js 가 읽는다. 없으면 이 길은 닫힌다)
 // admit: 방을 받을 문턱 (server/src/admit.js, 기획서 5-9). 배포 서버(main.js --admit)만 켠다. 하네스의 이 맥 서버는 끈 채 그대로다
-export function createLobby({ plan, map, seed = 1, harnessKey = null, admit = false }) {
+// ops: 운영 (server/src/ops.js, 기획서 5-10). 오류 기록, 신고, 강퇴 수. 없으면 (하네스의 가상 시계 로비) 남기지 않는다
+export function createLobby({ plan, map, seed = 1, harnessKey = null, admit = false, ops = null }) {
   // 충돌 상자는 평면도에서 한 번만 만들어 모든 방과 자리가 나눠 쓴다 (2026-11-07 자리마다 만들면 틱이 102.8ms 로 밀렸다)
-  return { plan, map, seed, boxes: buildColliders(plan), tick: 0, nextId: 1, rooms: new Map(), byToken: new Map(), harnessKey: typeof harnessKey === "string" && harnessKey.length >= 32 ? harnessKey : null, admit, admitLog: [] };
+  return { plan, map, seed, boxes: buildColliders(plan), tick: 0, nextId: 1, rooms: new Map(), byToken: new Map(), harnessKey: typeof harnessKey === "string" && harnessKey.length >= 32 ? harnessKey : null, admit, admitLog: [], ops, reportTicks: new Map() };
 }
 
-// 새 연결. send(메시지 객체) 로 그 연결에 보내고, kick() 은 그 연결을 서버 쪽에서 닫는다 (같은 자리로 새 연결이 들어왔을 때)
-export function connect(lobby, send, kick = () => {}) {
-  return { send, kick, seat: null, room: null };
+// 새 연결. send(메시지 객체) 로 그 연결에 보내고, kick() 은 그 연결을 서버 쪽에서 닫는다 (같은 자리로 새 연결이 들어왔을 때).
+// close(코드, 까닭) 은 그 연결을 닫는다 (방장이 내보냈을 때, 기획서 5-10)
+export function connect(lobby, send, kick = () => {}, close = () => {}) {
+  return { send, kick, close, seat: null, room: null, lobby };
 }
 
 // 연결이 끊겼다. drop: 자리를 비워 두지 않고 바로 지운다 ('bye', 장난)
@@ -119,6 +124,9 @@ export function receive(lobby, conn, text) {
     seat.watch = Number.isInteger(msg.id) ? msg.id : null;
     return "ok";
   }
+  // 방장 강퇴와 게임 안 신고 (기획서 5-10, 규약 판 22)
+  if (msg.t === "kick") return kick(lobby, conn, msg);
+  if (msg.t === "report") return report(lobby, conn, msg);
   // 무기 고르기 (기획서 4-6): 폭탄전 방의 준비일 때만 받는다. 그 밖에는 읽지 않는다
   if (msg.t === "pick") return pickPrimary(room, seat, msg.weapon) ? "ok" : "ignored";
   if (msg.t === "bye") {
@@ -128,8 +136,10 @@ export function receive(lobby, conn, text) {
   return "ignored";
 }
 
+// 거절: 그 연결에 까닭을 보내고 오류 기록에 남긴다 (기획서 5-10 의 상태 화면. 방 이름만, 사람을 가리키는 값은 없다)
 const refuse = (conn, code, reason) => {
   conn.send({ t: "error", code, reason });
+  conn.lobby?.ops?.error(code, conn.room?.name ?? null);
   return "ignored";
 };
 
@@ -158,6 +168,8 @@ function hello(lobby, conn, msg) {
   }
   const name = validName(msg.name);
   if (!name) return refuse(conn, "badname", "닉네임은 1 ~ 12자, 보이지 않는 글자 없이");
+  // 기기 표 (기획서 5-10): 강퇴한 사람을 그 방에서 막는 데만 쓴다. 메모리에만 두고 찍지 않는다
+  const device = typeof msg.device === "string" && DEVICE.test(msg.device) ? msg.device.toLowerCase() : null;
   let room;
   if (msg.create === true) {
     if (lobby.rooms.size >= MAX_ROOMS) return refuse(conn, "busy", "서버에 방이 너무 많다");
@@ -170,8 +182,11 @@ function hello(lobby, conn, msg) {
     if (admitted && lobby.admitLog.length < 100) lobby.admitLog.push({ at: lobby.tick, want: pick ? fill * 2 - 1 : 0, got: admitted.bots, ...admitted.why });
     if (admitted && admitted.bots === null) {
       conn.send({ t: "error", code: "busy", reason: "서버가 붐빈다. 열린 방에 들어가거나 잠시 뒤에 다시", rooms: openRooms(lobby) });
+      lobby.ops?.error("busy");
+      lobby.ops?.count("busy");
       return "ignored";
     }
+    if (admitted && pick && admitted.bots < fill * 2 - 1) lobby.ops?.count("cut");
     room = createRoom({ name: newRoomName(lobby), plan: lobby.plan, map: lobby.map, seed: lobby.seed + lobby.rooms.size, boxes: lobby.boxes, mode });
     // snap 틱 엇갈리기 (2026-11-19, 5-8): 방은 방 시각이 SNAP_TICKS 의 배수일 때 snap (막기 셈과 보내기) 을 만든다. 다른 방들과 같은
     // 서버 틱에 몰리지 않게, 새 방은 snap 이 적게 드는 서버 틱 쪽으로 첫 걸음을 미룬다 (hold 틱. 방 안의 규칙과 시각은 그대로)
@@ -199,6 +214,12 @@ function hello(lobby, conn, msg) {
   } else {
     room = typeof msg.room === "string" && ROOM_NAME.test(msg.room) ? lobby.rooms.get(msg.room) : null;
     if (!room || room.solo) return refuse(conn, "noroom", "그런 방이 없다");
+    // 방장이 내보낸 사람 (기획서 5-10): 그 방이 끝날 때까지 기기 표로 막는다 (새 닉네임, 새로고침, 새 연결)
+    if (device && room.bans?.has(device)) {
+      conn.send({ t: "error", code: "kicked", reason: "방장이 이 방에서 내보냈다" });
+      lobby.ops?.error("kicked", room.name);
+      return "ignored";
+    }
   }
   const tick = Number.isInteger(msg.tick) && msg.tick >= 0 && msg.tick < 1e9 ? msg.tick : 0;
   // 시작 자리는 서버가 정한다. 들어갈 때 보낸 spawn 은 하네스가 서버를 띄울 때만 끼워 넣는 길(harness/testseat.mjs)에서만 받는다
@@ -208,7 +229,7 @@ function hello(lobby, conn, msg) {
     // (wait 소식), 아니면 바로. 사람 + 봇은 10 을 넘지 않는다
     const team = pickHumanTeam(room, msg.team);
     if (!team || (room.waiting.length && room.waiting.length + [...room.seats.values()].filter((s) => !s.bot).length >= ROOM_MAX)) return refuse(conn, "full", "방이 꽉 찼다");
-    const w = { conn, name, team, spawn, tick };
+    const w = { conn, name, team, spawn, tick, device };
     const teamFull = [...room.seats.values()].filter((s) => s.team === team).length >= TEAM_MAX || room.seats.size >= ROOM_MAX;
     if (teamFull && room.match?.phase === "fight") {
       room.waiting.push(w);
@@ -232,15 +253,16 @@ function hello(lobby, conn, msg) {
   }
   const team = room.seats.size < ROOM_MAX ? pickTeam(room, msg.team) : null;
   if (!team) return refuse(conn, "full", "방이 꽉 찼다");
-  seatHuman(lobby, room, { conn, name, team, spawn, tick });
+  seatHuman(lobby, room, { conn, name, team, spawn, tick, device });
   return "ok";
 }
 
 // 사람 하나를 방에 앉힌다 (들어올 때, 봇과 바꿀 차례를 기다린 뒤)
-function seatHuman(lobby, room, { conn, name, team, spawn, tick }, { send = true } = {}) {
+function seatHuman(lobby, room, { conn, name, team, spawn, tick, device = null }, { send = true } = {}) {
   conn.waitRoom = null;
   const id = lobby.nextId++;
   const seat = addSeat(room, { id, token: randomUUID(), name, team, conn, spawn, tick });
+  seat.device = device;
   // 방장: 방을 연 사람, 나가면 남은 사람 가운데 먼저 들어온 사람 (pickHost)
   if (room.host == null || !room.seats.has(room.host)) room.host = id;
   lobby.byToken.set(seat.token, { seat, room });
@@ -253,17 +275,68 @@ function seatHuman(lobby, room, { conn, name, team, spawn, tick }, { send = true
 }
 
 // 채팅 (기획서 3-5): 틱을 기다리지 않고 받는 대로 방 사람에게 보낸다 (팀 채팅은 보낸 사람과 같은 팀에게만, 보낸 사람 자신도 받는다).
-// 끊겨 비워 둔 자리에는 보내지 않는다. 1초(게임 시계)에 CHAT_PER_SECOND 줄을 넘으면 그 줄은 거절한다
+// 끊겨 비워 둔 자리에는 보내지 않는다. 1초(게임 시계)에 CHAT_PER_SECOND 줄을 넘으면 그 줄은 거절한다.
+// 도배 (기획서 5-10): 거절된 줄도 센다. 처음에는 받아 준 줄만 세어, 1초에 10줄씩 계속 보내는 사람의 줄이 1초마다 3줄씩 다른 사람에게
+// 갔다 (harness/opsscene.mjs, 넘친 줄 25 가운데 6). 계속 보내는 동안은 막히고, 1초 쉬면 다시 보낼 수 있다.
+// 낱말 거르기 (기획서 5-10, chatfilter.js): 걸린 글자는 '*' 로 가려 보낸다 (보낸 사람도 가린 줄을 받는다)
 function chat(lobby, conn, msg) {
   const { seat, room } = conn;
   const text = validChat(msg.text);
   if (!text) return refuse(conn, "chattext", "채팅은 1 ~ 120자");
+  const bad = lobby.ops?.bad;
   seat.chatTicks = (seat.chatTicks ?? []).filter((t) => lobby.tick - t < CHAT_WINDOW);
-  if (seat.chatTicks.length >= CHAT_PER_SECOND) return refuse(conn, "chatfast", "채팅을 너무 빨리 보냈다");
-  seat.chatTicks.push(lobby.tick);
+  if (seat.chatTicks.length < 20) seat.chatTicks.push(lobby.tick); // 규칙 숫자 아님: 거절된 시도를 세는 칸의 상한
+  if (seat.chatTicks.length > CHAT_PER_SECOND && !bad?.has("noflood")) {
+    lobby.ops?.count("flood");
+    return refuse(conn, "chatfast", "채팅을 너무 빨리 보냈다");
+  }
   const scope = msg.team === true ? "team" : "all";
-  const line = { t: "chat", from: seat.id, name: seat.name, team: seat.team, scope, text };
+  const f = bad?.has("nofilter") ? { text, hits: 0 } : filterChat(text, bad);
+  if (f.hits) lobby.ops?.count("masked");
+  seat.chatLog = [...(seat.chatLog ?? []).slice(-(CHAT_KEEP - 1)), f.text];
+  const line = { t: "chat", from: seat.id, name: seat.name, team: seat.team, scope, text: f.text };
   for (const s of room.seats.values()) if (s.conn && (scope === "all" || s.team === seat.team)) s.conn.send(line);
+  return "ok";
+}
+
+// 방장 강퇴 (기획서 5-10): 방장만, 사람 자리만 (봇은 봇 칸으로), 자기는 빼고. 내보낸 사람의 자리와 다시 붙기 열쇠를 바로 지우고, 그 사람
+// 화면에 kicked 를 보낸 뒤 연결을 닫는다. 그 방이 끝날 때까지 기기 표로 막는다 (hello 의 kicked)
+function kick(lobby, conn, msg) {
+  const { seat, room } = conn;
+  if (!seat) return "ignored";
+  const bad = lobby.ops?.bad;
+  if (hostOf(room) !== seat.id && !bad?.has("anykick")) return refuse(conn, "nothost", "방장만 내보낼 수 있다");
+  const target = Number.isInteger(msg.id) ? room.seats.get(msg.id) : null;
+  if (!target || target.bot || target === seat) return refuse(conn, "nokick", "내보낼 수 없는 사람이다");
+  if (target.device && !bad?.has("noban")) (room.bans ??= new Set()).add(target.device);
+  const c = target.conn;
+  if (c) {
+    c.send({ t: "kicked", room: room.name });
+    disconnect(lobby, c, { drop: true });
+    c.close(4001, "kicked");
+  } else dropSeat(lobby, room, target);
+  room.rosterDirty = true;
+  lobby.ops?.count("kicks");
+  return "ok";
+}
+
+// 게임 안 신고 (기획서 5-10): 방 사람 (봇도) 이나 id 0 (게임 문제) 과 까닭. 신고 기록에 남기고 신고한 사람에게 reported.
+// 한 사람 (기기 표, 없으면 자리) 이 1분 (서버 게임 시계) 에 REPORT_PER_MINUTE 건을 넘으면 거절
+function report(lobby, conn, msg) {
+  const { seat, room } = conn;
+  if (!seat) return "ignored";
+  const reason = validReason(msg.reason);
+  const target = msg.id === 0 || msg.id == null ? null : Number.isInteger(msg.id) ? room.seats.get(msg.id) : undefined;
+  if (!reason || target === undefined || target === seat) return refuse(conn, "reportbad", "신고할 사람을 고르고 까닭을 1 ~ 80자로");
+  const key = seat.device ?? `seat:${seat.id}`;
+  const ticksOf = (lobby.reportTicks.get(key) ?? []).filter((t) => lobby.tick - t < REPORT_WINDOW);
+  if (ticksOf.length >= REPORT_PER_MINUTE && !lobby.ops?.bad?.has("noreportlimit")) return refuse(conn, "reportfast", "신고는 1분에 3건까지");
+  ticksOf.push(lobby.tick);
+  lobby.reportTicks.set(key, ticksOf);
+  // 오래된 칸 치우기 (규칙 숫자 아님)
+  if (lobby.reportTicks.size > 1000) for (const [k, v] of lobby.reportTicks) if (!v.some((t) => lobby.tick - t < REPORT_WINDOW)) lobby.reportTicks.delete(k);
+  lobby.ops?.report({ room: room.name, mode: room.mode, from: seat.name, to: target ? target.name : null, toBot: !!target?.bot, reason, chat: target?.chatLog ?? [] });
+  conn.send({ t: "reported", id: target ? target.id : 0 });
   return "ok";
 }
 
@@ -374,13 +447,35 @@ export function openRooms(lobby) {
 
 // 하네스의 서버 기록용: 방마다 자리 수
 export function lobbyStats(lobby) {
+  const old = lobby.ops?.bad?.has("botcount"); // 일부러 틀린 판: 고치기 전 셈 (conn 을 먼저 봐 봇을 사람으로 센다, 2026-11-21 opslive 가 찾음)
   let seats = 0;
   let connected = 0;
+  let people = 0;
+  let bots = 0;
   const rooms = {};
   for (const room of lobby.rooms.values()) {
     rooms[room.name] = room.seats.size;
     seats += room.seats.size;
-    for (const s of room.seats.values()) if (s.conn) connected += 1;
+    // connected 는 5-9 까지의 뜻 그대로 (conn 이 있는 자리: 봇 자리도 가짜 conn 이 있어 든다, server/src/bots.js). 상태 화면 (5-10) 의 접속자는 people (봇 아닌 붙은 자리)
+    for (const s of room.seats.values()) {
+      if (s.conn) connected += 1;
+      if (old) s.conn ? people++ : s.bot ? bots++ : 0;
+      else if (s.bot) bots += 1;
+      else if (s.conn) people += 1;
+    }
   }
-  return { seats, connected, rooms };
+  return { seats, connected, people, bots, rooms };
+}
+
+// 상태 화면의 방 표 (기획서 5-10): 방 이름, 판, 붙어 있는 사람, 봇, 라운드. 사람을 가리키는 값은 싣지 않는다
+export function roomTable(lobby) {
+  const out = [];
+  for (const room of lobby.rooms.values()) {
+    let people = 0;
+    let bots = 0;
+    for (const s of room.seats.values()) (lobby.ops?.bad?.has("botcount") ? (s.conn ? people++ : s.bot ? bots++ : 0) : s.bot ? bots++ : s.conn ? people++ : 0);
+    out.push({ name: room.name, mode: room.mode, people, bots, round: room.match?.round ?? null, phase: room.match?.phase ?? null, solo: !!room.solo });
+  }
+  out.sort((a, b) => b.people - a.people || (a.name < b.name ? -1 : 1));
+  return out;
 }

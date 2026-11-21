@@ -33,7 +33,7 @@ export const f2 = (v) => (typeof v === "number" ? v.toFixed(2) : String(v));
 //  - 디스크: 시작할 때 남은 공간이 CLEAN.minFreeBytes 아래면 까닭을 말하고 시작하지 않는다 (종료 코드 2).
 //  - 끝: 어느 길로 끝나든 '[끝] 종료 코드, 까닭' 을 찍고, 출력 폴더의 결과.json 에 run(출력 크기, 시작 때 남은 공간, 종료 코드,
 //    까닭)을 적는다.
-export const CLEAN = { keep: 3, minFreeBytes: Number(process.env.HARNESS_MIN_FREE_GB ?? 20) * 1e9 }; // HARNESS_MIN_FREE_GB: 거절하는 길을 시험할 때만. 처음 30, 2026-11-21 20 (docs/하네스.md 30장)
+export const CLEAN = { keep: 3, minFreeBytes: Number(process.env.HARNESS_MIN_FREE_GB ?? 10) * 1e9 }; // HARNESS_MIN_FREE_GB: 거절하는 길을 시험할 때만. 처음 30, 2026-11-21 20, 2026-11-22 10 (docs/하네스.md 30장)
 const OUT_ROOT = join(ROOT, "harness-output");
 const REAL_TMP = process.env.HODLSTRIKE_REAL_TMP || tmpdir();
 const TMP_ROOT = join(REAL_TMP, "hodlstrike-harness");

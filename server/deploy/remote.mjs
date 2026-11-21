@@ -24,8 +24,9 @@ export function target() {
 // 출력에서 주소를 가린다
 export function mask(text) {
   const { host } = target();
-  const key = process.env.HS_UNLISTED;
-  return (key ? String(text).split(key).join("[열쇠 가림]") : String(text))
+  let t = String(text);
+  for (const key of [process.env.HS_UNLISTED, process.env.HS_OPS_KEY]) if (key) t = t.split(key).join("[열쇠 가림]"); // 하네스 열쇠, 운영자 비밀 (기획서 5-10)
+  return t
     .split(host)
     .join("[가림]")
     .replace(/\b\d{1,3}(\.\d{1,3}){3}\b/g, "[가림]")

@@ -21,8 +21,24 @@ import { createChat } from "./chat.js";
 const TEAM_NAME = { wolf: "청랑", tiger: "적호" };
 const CHAT_ERRORS = { chattext: "채팅은 1 ~ 120자로 보내 주세요", chatfast: "채팅을 너무 빨리 보냈습니다 (1초에 3줄까지)" };
 const LEVEL_NAME = { easy: "쉬움", normal: "보통", hard: "어려움" };
-const ERRORS = { nobots: "사람끼리만 고른 방입니다", nothost: "방장만 봇을 바꿀 수 있습니다", badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: "그 방이 없습니다 (사람이 없으면 1분 뒤 사라집니다)", full: "방이 꽉 찼습니다 (10명)", teamfull: "그 팀이 꽉 찼습니다 (5명)", busy: "서버에 방이 너무 많습니다", protocol: "게임을 새로 고쳐 주세요 (판이 다릅니다)" };
+const ERRORS = { nobots: "사람끼리만 고른 방입니다", nothost: "방장만 봇을 바꿀 수 있습니다", badname: "닉네임은 1 ~ 12자로 적어 주세요", noroom: "그 방이 없습니다 (사람이 없으면 1분 뒤 사라집니다)", full: "방이 꽉 찼습니다 (10명)", teamfull: "그 팀이 꽉 찼습니다 (5명)", busy: "서버에 방이 너무 많습니다", protocol: "게임을 새로 고쳐 주세요 (판이 다릅니다)", kicked: "방장이 이 방에서 내보냈습니다", nokick: "내보낼 수 없는 사람입니다", reportfast: "신고는 1분에 3건까지입니다", reportbad: "신고할 사람을 고르고 까닭을 1 ~ 80자로 적어 주세요" };
+const ROOM_ERRORS = { nothost: "방장만 내보낼 수 있습니다", nokick: ERRORS.nokick, reportfast: ERRORS.reportfast, reportbad: ERRORS.reportbad };
 const NICK_KEY = "hodlstrike.nick";
+// 기기 표 (기획서 5-10): 처음 한 번 만든 무작위 값. 방장이 내보낸 사람을 그 방에서 막는 데만 서버가 쓴다 (찍지도, 남기지도 않는다)
+const DEVICE_KEY = "hodlstrike.device";
+const NOTICE_KEY = "hodlstrike.notice"; // 내보내져 첫 화면으로 돌아갈 때 보일 글
+function deviceId() {
+  try {
+    let d = localStorage.getItem(DEVICE_KEY);
+    if (!d || !/^[0-9a-f]{32}$/.test(d)) {
+      d = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+      localStorage.setItem(DEVICE_KEY, d);
+    }
+    return { device: d };
+  } catch {
+    return {};
+  }
+}
 // 하네스가 연 방을 열린 방 목록에서 빼는 열쇠 (서버 lobby.js 의 harnessKey). 하네스의 크롬만 sessionStorage 에 넣는다 (harness/lib.mjs).
 // 사람의 브라우저에는 없으므로 아무것도 싣지 않는다
 const unlisted = () => {
@@ -81,6 +97,11 @@ let hitCount = 0;
     if (!ROOM_NAME.test(linkRoom)) say("방 링크가 잘못되었습니다");
   }
   setNet(null);
+  // 방장이 내보내 첫 화면으로 돌아왔다 (기획서 5-10)
+  try {
+    const n = sessionStorage.getItem(NOTICE_KEY);
+    if (n) sessionStorage.removeItem(NOTICE_KEY), say(n);
+  } catch {}
 
   function setNet(state) {
     if (state) document.body.dataset.net = state;
@@ -130,6 +151,72 @@ let hitCount = 0;
   // 열린 방 목록은 배포 빌드의 첫 화면에서만 (기획서 5-7 둘째 지시). 하네스 빌드와 개발 서버, 플레이 프로그램(?play)의 페이지는
   // 서버 없이 혼자 도는 일이 많아 열지 않는다 (사람이 쓰는 배포 빌드에는 늘 서버가 있다)
   // 방장의 봇 칸: 봇과 함께인 방의 방장에게만
+  // 방 사람 목록 (Esc 로 마우스를 풀면 뜨는 방 칸, 기획서 3-4, 5-10): 줄마다 '신고', 방장에게는 사람 줄에 '내보내기'
+  function drawRoster() {
+    const players = st.players ?? [];
+    const amHost = st.host != null && st.host === st.me;
+    el.roster.replaceChildren(
+      ...players.map((p) => {
+        const li = document.createElement("li");
+        li.dataset.team = p.team;
+        li.dataset.id = p.id;
+        const label = document.createElement("span");
+        label.className = "who";
+        label.textContent = `${p.name}${p.id === st.me ? " (나)" : ""}${p.bot ? " (봇)" : ""}, ${TEAM_NAME[p.team] ?? p.team}${p.connected || p.bot ? "" : " (끊김)"}`;
+        li.append(label);
+        if (p.id !== st.me) {
+          if (amHost && !p.bot) li.append(rosterButton("내보내기", "kick", () => kickPlayer(p)));
+          li.append(rosterButton("신고", "report", () => openReport(p)));
+        }
+        return li;
+      }),
+    );
+  }
+  function rosterButton(text, kind, fn) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `roster-${kind}`;
+    b.textContent = text;
+    b.addEventListener("click", (e) => (e.stopPropagation(), fn()));
+    return b;
+  }
+  const kickConfirm = { id: null, at: 0 };
+  function kickPlayer(p) {
+    // 두 번 눌러야 내보낸다 (잘못 누르지 않게): 첫 번째는 묻기만 (3초 안에 다시 누르면 내보낸다. 화면의 실제 시간이지 규칙 시간이 아니다)
+    if (kickConfirm.id !== p.id || performance.now() - kickConfirm.at > 3000) {
+      Object.assign(kickConfirm, { id: p.id, at: performance.now() });
+      say(`${p.name} 님을 이 방에서 내보낼까요? '내보내기' 를 한 번 더 누르면 내보냅니다`);
+      return;
+    }
+    kickConfirm.id = null;
+    st.conn?.send({ t: "kick", id: p.id });
+    say(`${p.name} 님을 내보냈습니다`);
+  }
+  // 신고 칸 (기획서 5-10): 사람 (봇도) 이나 게임 문제, 까닭 1 ~ 80자
+  const report = { box: $("report-box"), who: $("report-who"), reason: $("report-reason"), send: $("report-send"), cancel: $("report-cancel"), game: $("report-game"), to: 0 };
+  function openReport(p) {
+    report.to = p ? p.id : 0;
+    report.who.textContent = p ? `${p.name}${p.bot ? " (봇)" : ""}` : "게임 문제";
+    report.box.hidden = false;
+    report.reason.value = "";
+    report.reason.focus();
+  }
+  function closeReport() {
+    report.box.hidden = true;
+  }
+  function sendReport() {
+    const reason = report.reason.value.trim();
+    if (!reason) return say(ERRORS.reportbad);
+    if (!st.conn?.send({ t: "report", id: report.to, reason })) say("서버에 붙어 있지 않습니다");
+  }
+  report.send?.addEventListener("click", (e) => (e.stopPropagation(), sendReport()));
+  report.cancel?.addEventListener("click", (e) => (e.stopPropagation(), closeReport()));
+  report.game?.addEventListener("click", (e) => (e.stopPropagation(), openReport(null)));
+  report.reason?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) e.preventDefault(), sendReport();
+    if (e.key === "Escape") closeReport();
+  });
+
   function drawBotPanel() {
     const box = document.getElementById("bot-panel");
     if (!box) return;
@@ -187,7 +274,7 @@ let hitCount = 0;
     st.conn = createConnection({
       url,
       // tick: 화면의 지금 게임 틱 (서버가 내 판을 그 틱에서 시작해 화면의 틱을 되돌리지 않는다)
-      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...testSeat, ...unlisted(), ...(st.room ? { room: st.room } : where) }),
+      hello: () => ({ t: "hello", protocol: PROTOCOL, name, tick: game.tick, ...deviceId(), ...testSeat, ...unlisted(), ...(st.room ? { room: st.room } : where) }),
       onMessage: (msg) => handle(msg),
       onStatus: (s, ms) => {
         if (s === "retry" && st.welcomed) say(`연결이 끊겼습니다. ${(ms / 1000).toFixed(1)}초 뒤 다시 붙습니다`);
@@ -231,14 +318,7 @@ let hitCount = 0;
       st.bots = msg.bots ?? null;
       st.botFill = msg.bots ? { ...msg.bots.fill } : null;
       drawBotPanel();
-      el.roster.replaceChildren(
-        ...msg.players.map((p) => {
-          const li = document.createElement("li");
-          li.dataset.team = p.team;
-          li.textContent = `${p.name}${p.id === st.me ? " (나)" : ""}, ${TEAM_NAME[p.team] ?? p.team}${p.connected ? "" : " (끊김)"}`;
-          return li;
-        }),
-      );
+      drawRoster();
       onRoster?.(msg.players);
     } else if (msg.t === "round") {
       onRound?.(msg);
@@ -251,6 +331,21 @@ let hitCount = 0;
       say("방이 꽉 찼습니다. 이 라운드가 끝나면 봇과 바꿔 들어갑니다");
     } else if (msg.t === "error" && CHAT_ERRORS[msg.code]) {
       chat.system(CHAT_ERRORS[msg.code]);
+    } else if (msg.t === "reported") {
+      // 신고를 받았다 (기획서 5-10): 칸을 닫고 받았다는 글
+      closeReport();
+      say("신고를 받았습니다. 운영자가 읽습니다");
+      chat.system("신고를 받았습니다");
+    } else if (msg.t === "kicked") {
+      // 방장이 내보냈다 (기획서 5-10): 다시 붙지 않고 첫 화면으로 (그 방에는 다시 못 들어간다)
+      try {
+        sessionStorage.setItem(NOTICE_KEY, ERRORS.kicked);
+      } catch {}
+      st.conn?.close();
+      st.conn = null;
+      location.replace("/");
+    } else if (msg.t === "error" && st.welcomed && ROOM_ERRORS[msg.code]) {
+      say(ROOM_ERRORS[msg.code]);
     } else if (msg.t === "snap") {
       const r = st.pred?.onSnap(msg);
       st.view.push(msg, performance.now());

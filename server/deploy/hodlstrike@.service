@@ -10,6 +10,8 @@
 # 운영체제 꾸러미의 Node 18.19 (/usr/bin/node) 는 2025-04-30 에 지원이 끝났고, 서울 봇 방에서 봇 판단이 한 틱 25 ~ 35ms 로 튀었다. 옛 판으로 되돌리면 그 판의 이
 # 파일이 다시 깔려 /usr/bin/node 로 돈다
 # HODL_HARNESS_KEY_FILE: 하네스가 연 방을 열린 방 목록에서 빼는 열쇠 (저장소 밖, 배포가 처음 한 번 만든다. 찍지 않는다)
+# HODL_OPS_KEY_FILE: 상태 화면(/ops)의 운영자 비밀 (기획서 5-10, 저장소 밖, 배포가 처음 한 번 만든다. 찍지 않는다).
+# HODL_REPORTS_FILE: 게임 안 신고의 기록 (판 넘기기의 두 판이 함께 덧붙여 쓴다)
 [Unit]
 Description=hodlstrike game server (port %i)
 After=network-online.target
@@ -23,6 +25,8 @@ Environment=PORT=%i
 Environment=HOST=127.0.0.1
 Environment=NODE_ENV=production
 Environment=HODL_HARNESS_KEY_FILE=/var/lib/hodlstrike/harness-key
+Environment=HODL_OPS_KEY_FILE=/var/lib/hodlstrike/ops-key
+Environment=HODL_REPORTS_FILE=/var/lib/hodlstrike/reports.jsonl
 ExecStart=/opt/hodlstrike/node/v26.13.1/bin/node --v8-pool-size=1 server/src/main.js --admit --static /opt/hodlstrike/current/dist --stats /var/lib/hodlstrike/stats-%i.jsonl
 StateDirectory=hodlstrike
 Restart=on-failure

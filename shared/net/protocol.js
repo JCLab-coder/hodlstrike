@@ -53,13 +53,14 @@
 
 import { VIEW } from "../config.js";
 
-export const PROTOCOL = 21; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
+export const PROTOCOL = 22; // 2: 다시 붙기 (token, resume, bye), 3: 로비와 방 (name, create, room, team, roster, others), 4: 채팅, 5: snap (3-6), 6: 명중 판정 (3-7), 7: 폭탄전 판 (mode, round, 4-1), 8: E(use)와 폭탄 상태 (4-2), 9: 떨어진 폭탄, 팀마다 round, 다른 사람의 섬광 blinds (4-3),
 // 10: 라운드 흐름 (welcome 의 frozenUntil, noRespawn, spectate, round 의 over 와 final, 4-4), 11: 무기 고르기 (pick, welcome 의 primary,
 // noTargets, keepView, 4-5 와 4-6), 12: 화면 정보 (hits 끝의 무기 id, board, 4-7), 13: 남의 총소리와 수류탄 (snap 의 shots, bursts, 5-3),
 // 14: 봇과 함께인 방 (hello 의 bots, roster 의 bot, 자리를 기다리는 wait, 5-4), 15: 남의 수류탄 (snap 의 nades, 5-5),
 // 16: 렉 보정 (input 의 vt, 5-6), 17: 열린 방 목록 (rooms, 5-7), 18: 봇 고르기 (hello 의 bots { fill, level }, 방장의 bots, roster 의 host,
 // bots, 봇의 level, rooms 의 botsOn 과 level, 5-7 셋째 지시), 19: 벽 너머 정보 막기 (snap 의 others 는 보이는 상대만, 구경하는 화면의
-// watch, round 의 planting 과 defusing 의 at, 5-8), 20: 쉬고 따라잡기 (snap 의 rest 와 extra, 5-9), 21: 같은 팀 던짐 알림 (snap 의 calls, 5-9)
+// watch, round 의 planting 과 defusing 의 at, 5-8), 20: 쉬고 따라잡기 (snap 의 rest 와 extra, 5-9), 21: 같은 팀 던짐 알림 (snap 의 calls, 5-9),
+// 22: 운영 (hello 의 device, 방장의 kick 과 kicked, 신고 report 와 reported, 5-10)
 export const BOT_LEVELS = ["easy", "normal", "hard"]; // 봇 난이도 (docs/봇.md 2-3 의 몸 수치 표의 칸)
 export const BOT_LEVEL_DEFAULT = "normal"; // 첫 화면의 기본 (보통 사람만큼, 기획서 5-7 셋째 지시)
 export const ROOM_LIST_MS = 1000; // 첫 화면이 열린 방 목록을 다시 묻는 간격 (실제 시간, 규칙 시간이 아니다. 기획서 5-7 의 '2초 안에 반영')
@@ -99,6 +100,21 @@ export function decodeOther(a) {
 // 채팅 (기획서 3-5)
 export const CHAT_MAX = 120; // 한 줄 글자 수 (코드 포인트)
 export const CHAT_PER_SECOND = 3; // 1초(서버 게임 시계)에 이보다 많이 보내면 거절
+
+// 운영 (기획서 5-10)
+export const REPORT_MAX = 80; // 신고 까닭 글자 수 (코드 포인트)
+export const REPORT_PER_MINUTE = 3; // 한 사람(기기 표, 없으면 자리)이 1분(서버 게임 시계)에 이보다 많이 보내면 거절
+// 기기 표: 브라우저가 처음 한 번 만들어 localStorage 에 두는 무작위 값 (강퇴한 사람을 그 방에서 막는 데만 쓴다. 서버는 메모리에만 두고 찍지 않는다)
+export const DEVICE = /^[0-9a-f-]{16,64}$/i;
+
+// 신고 까닭: 앞뒤 빈칸을 떼고 1 ~ REPORT_MAX 자, 제어 문자와 줄바꿈 없음. 쓸 수 없으면 null
+export function validReason(text) {
+  if (typeof text !== "string") return null;
+  const s = text.trim();
+  const n = [...s].length;
+  if (n < 1 || n > REPORT_MAX || /\p{Cc}|\p{Zl}|\p{Zp}/u.test(s)) return null;
+  return s;
+}
 
 // 채팅 한 줄: 앞뒤 빈칸을 떼고 1 ~ CHAT_MAX 자, 제어 문자와 줄바꿈 없음. 쓸 수 없으면 null. HTML 은 막지 않는다 (화면은 글자로만 넣는다)
 export function validChat(text) {

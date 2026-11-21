@@ -19,8 +19,9 @@ import { WebSocketServer } from "ws";
 import { advanceClock, createClock } from "../../shared/clock.js";
 import { TICK_SECONDS } from "../../shared/config.js";
 import { MAX_MESSAGE, MAX_PER_SECOND, ROOM_NAME } from "../../shared/net/protocol.js";
-import { connect, createLobby, disconnect, lobbyStats, receive, roomWork, stepLobby, testSeats } from "./lobby.js";
-import { noteLoad } from "./admit.js";
+import { connect, createLobby, disconnect, lobbyStats, receive, roomTable, roomWork, stepLobby, testSeats } from "./lobby.js";
+import { admitInfo, noteLoad } from "./admit.js";
+import { createOps } from "./ops.js";
 import { warmBots } from "./bots.js";
 
 const PORT = Number(process.env.PORT ?? 4510);
@@ -38,7 +39,18 @@ try {
 } catch {}
 // --admit: 방을 받을 문턱 (server/src/admit.js, 기획서 5-9). 배포 서비스(server/deploy/hodlstrike@.service)가 켠다
 const ADMIT = process.argv.includes("--admit");
-const lobby = createLobby({ plan, map: MAP, seed: 1, harnessKey, admit: ADMIT });
+// 운영 (server/src/ops.js, 기획서 5-10): 운영자 비밀 파일과 신고 기록 파일은 저장소 밖 (배포 서비스가 환경 변수로 가리킨다). 찍지 않는다
+const ops = createOps({ keyFile: process.env.HODL_OPS_KEY_FILE ?? null, reportsFile: process.env.HODL_REPORTS_FILE ?? null });
+const lobby = createLobby({ plan, map: MAP, seed: 1, harnessKey, admit: ADMIT, ops });
+ops.lobby = lobby;
+// 상태 화면이 묻는 것: 문턱의 지금 짐 (5-9), 그리고 일부러 틀린 판 'live' 가 쓰는 물은 때의 수
+const opsArgs = {
+  admit: () => ({ ...admitInfo(lobby), busy: ops.counts.busy, cut: ops.counts.cut }),
+  live: () => {
+    const x = lobbyStats(lobby);
+    return { people: x.people, rooms: Object.keys(x.rooms).length, bots: x.bots };
+  },
+};
 // 봇의 지도는 서버가 켜질 때 한 번 만든다 (기획서 5-1, 0.7 ~ 1.7초). 처음에는 첫 봇을 앉힐 때 만들어, 방을 연 사람의 hello 안에서 서버
 // 전체가 그만큼 멈췄다 (2026-11-12 5-4, harness/botsolo.mjs 의 첫 1초 틱 사이 380ms). 그리고 버리는 방에서 봇 셈을 데운다 (server/src/bots.js)
 warmBots(plan, lobby.boxes);
@@ -53,6 +65,7 @@ let lost = 0; // 이번 1초에 '나가기'(bye)나 장난이 아닌데 끊긴 �
 // 배포 빌드 내주기 (--static). /r/<방 이름> 과 / 은 index.html. 폴더 밖은 내주지 않는다
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".glb": "model/gltf-binary", ".png": "image/png", ".jpg": "image/jpeg", ".json": "application/json", ".svg": "image/svg+xml", ".m4a": "audio/mp4", ".ico": "image/x-icon" };
 const http = createServer((req, res) => {
+  if (ops.handle(req, res, opsArgs)) return; // 상태 화면 (/ops, /ops/status)
   if (!STATIC || req.method !== "GET") {
     res.writeHead(404);
     res.end();
@@ -90,6 +103,7 @@ wss.on("connection", (ws) => {
     lobby,
     (msg) => ws.readyState === ws.OPEN && ws.send(JSON.stringify(msg)),
     () => ws.close(4000, "replaced"),
+    (code, why) => ws.close(code, why),
   );
   let windowStart = performance.now();
   let count = 0;
@@ -107,6 +121,7 @@ wss.on("connection", (ws) => {
     if (gone) return;
     gone = true;
     closed[why] += 1;
+    ops.error(why, conn.room?.name ?? null);
     disconnect(lobby, conn, { drop: true });
     ws.close(code, why);
   };
@@ -131,7 +146,21 @@ wss.on("connection", (ws) => {
       }
       return;
     }
-    if (isBinary || receive(lobby, conn, text) === "bad") reject("bad", 1007);
+    // 메시지를 처리하다 난 예외 (기획서 5-10): 그 연결만 끊고 서버는 돈다. 오류 기록에는 종류와 방 이름만 (메시지 글은 남기지 않는다)
+    let r;
+    try {
+      r = isBinary ? "bad" : receive(lobby, conn, text);
+    } catch (e) {
+      ops.error("exception", conn.room?.name ?? null);
+      console.error(JSON.stringify({ exception: String(e?.stack ?? e).split("\n").slice(0, 4).join(" | ") }));
+      if (!gone) {
+        gone = true;
+        disconnect(lobby, conn, { drop: true });
+        ws.close(1011, "exception");
+      }
+      return;
+    }
+    if (r === "bad") reject("bad", 1007);
   });
   ws.on("close", () => {
     clearInterval(pinger);
@@ -276,14 +305,17 @@ const admitTimer = ADMIT
   : null;
 // 그 1초 동안 이 프로세스가 쓴 CPU 시간(ms)과 이 맥의 1분 부하 평균: 늦게 깼을 때 프로세스가 바빴는지, 기계가 바빴는지
 let cpuLast = process.cpuUsage();
-const statsTimer = STATS
-  ? setInterval(() => {
+// 1초 기록은 늘 만든다 (상태 화면이 같은 줄을 보인다, 기획서 5-10). 파일에 쓰는 것은 --stats 일 때만
+const statsTimer = setInterval(() => {
       const cpu = process.cpuUsage(cpuLast);
       cpuLast = process.cpuUsage();
-      const { seats, connected, rooms } = lobbyStats(lobby);
+      const { seats, connected, people, bots, rooms } = lobbyStats(lobby);
       const wt = workTicks.splice(0).sort((a, b) => a - b);
       const work99 = wt.length ? wt[Math.min(wt.length - 1, Math.floor(wt.length * 0.99))] : 0;
-      writeStat({ t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, work99, roomWork: roomWork(lobby), workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, slow: slowOut(), load1: loadavg()[0], seats, connected, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) });
+      const at = Date.now();
+      const rec = { at, t: "tick", n: gaps.n, sum: gaps.sum, max: gaps.max, work: gaps.work, work99, roomWork: roomWork(lobby), workEvents: gaps.workEvents, late: gaps.late, cause: gaps.cause, cpuMs: (cpu.user + cpu.system) / 1000, slow: slowOut(), load1: loadavg()[0], seats, connected, people, bots, rooms, closed, gc: { ...gcs }, rtt: rtts, lost: lost + (lobby.silentLost ?? 0) };
+      writeStat(rec);
+      ops.second(rec, roomTable(lobby));
       lobby.silentLost = 0;
       // 문턱이 새 방을 줄이거나 돌려보낸 일 (admit.js): 1초 기록에 따로 한 줄씩
       for (const x of lobby.admitLog.splice(0)) writeStat({ t: "admit", ...x });
@@ -295,8 +327,7 @@ const statsTimer = STATS
       lost = 0;
       Object.assign(gaps, { n: 0, sum: 0, max: 0, work: 0, workEvents: 0, late: 0, cause: null });
       Object.assign(gcs, { n: 0, sum: 0, max: 0, kinds: {} });
-    }, 1000)
-  : null;
+    }, 1000);
 process.on("SIGUSR2", () => {
   if (!STATS) return;
   globalThis.gc?.();

@@ -122,6 +122,10 @@
     "deploylive": "node deploylive.mjs",
     "testserver": "node testserver.mjs",
     "admitscene": "node admitscene.mjs",
+    "opsscene": "node opsscene.mjs",
+    "opslive": "node opslive.mjs",
+    "opscost": "node opscost.mjs",
+    "opsseoul": "node opsseoul.mjs",
     "loadtable": "node loadtable.mjs"
   },
   "devDependencies": {
