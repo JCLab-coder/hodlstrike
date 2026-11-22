@@ -12,7 +12,7 @@ import { createSenses, perceive } from "../../shared/bot/senses.js";
 import { createBot, think } from "../../shared/bot/bot.js";
 import { botName } from "../../shared/bot/names.js";
 import { boardOf, createBoards, post } from "../../shared/bot/team.js";
-import { TEAMS, TEAM_MAX, wireInput } from "../../shared/net/protocol.js";
+import { TEAMS, TEAM_MAX, heldInput, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pushInput, removeSeat, senseWorld, stepRoom } from "./room.js";
 import { botMapOf } from "./botmap.js";
 import { SIM_STATS } from "../../shared/bot/body.js";
@@ -25,6 +25,10 @@ export { botMapOf };
 // 방 하나가 한 틱에 새로 셈할 길 수 (2026-11-16, 기억에 있는 길은 세지 않는다). 이 맥에서 새 길 하나가 0.5 ~ 2ms, 서울 small 기계는
 // 그 서너 배라 셋이면 한 틱 봇 판단에 길 찾기가 10ms 를 넘지 않는다 (서버 틱 16.7ms 안)
 const BOT_ROUTES_PER_TICK = 6;
+// 방 하나의 한 틱에 판단이 새로 셈할 길 수의 상한 (2026-11-22, 기획서 5-12 의 서울 33ms 줄). 위 한도는 몸의 길만 거르고, 판단의 길 찾기
+// (모일 자리, 엇갈려 설 자리 후보, 돌아다닐 곳 등) 는 거르지 않아 한 틱에 새 길이 6 ~ 14개 몰렸다 (서울 small 에서 판단 16.5 ~ 24.6ms).
+// 이 틱에 방의 봇들이 새로 셈한 길이 이만큼에 닿으면 남은 봇은 감각은 그대로 하고 판단만 다음 틱으로 미룬다 (그 틱은 앞 틱의 입력에서 누르고 있는 것과 시점만, protocol.js 의 heldInput)
+export const BOT_THINK_ROUTES = { cap: 3 };
 // 준비 첫 틱의 라운드 채비를 한 틱에 이만큼씩 자리 차례로 (shared/bot/mind.js 의 roundSlot, 2026-11-16 서울의 준비 틱 튐)
 const BOT_ROUND_PER_TICK = 2;
 const NEUTRAL = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false };
@@ -119,6 +123,8 @@ export function stepBots(room) {
   if (map) map.routeLeft = BOT_ROUTES_PER_TICK;
   // 봇 한 명 한 틱의 시간 (하네스가 room.botTimes 를 켤 때만 적는다, harness/botcheck.mjs 의 성능 줄. 기획서 5-5)
   const times = room.botTimes;
+  const new0 = map?.calls?.routeNew ?? 0;
+  part.deferred = 0;
   for (const [i, seat] of bots.entries()) {
     seat.bot.brain.mind.roundSlot = Math.floor(i / BOT_ROUND_PER_TICK);
     const a = times ? performance.now() : 0;
@@ -126,6 +132,17 @@ export function stepBots(room) {
     const s0 = performance.now();
     const base = perceive(b.senses, world, seat.id);
     const s1 = performance.now();
+    // 판단 미루기 (위 BOT_THINK_ROUTES): 앞 틱의 입력이 있을 때만 (처음 판단은 미루지 않는다). 미룬 틱에도 감각 (pc) 은 그 틱 것으로 둔다.
+    // 처음 꼴은 pc 를 앞 틱 것으로 두어 botcheck 의 '벽 너머 앎' (pc 의 본 상대가 그 틱에 가렸는가) 이 0 → 61 이었다 (2026-11-22).
+    // 싸우는 봇을 빼는 꼴은 새 길이 줄지 않아 (한 틱에 14 → 13) 버렸다
+    if (map && b.lastWire && (map.calls.routeNew ?? 0) - new0 >= BOT_THINK_ROUTES.cap) {
+      b.pc = Object.freeze({ ...base, team: boardOf(room.boards, base.round, seat.team) });
+      part.sense += performance.now() - s0;
+      pushInput(seat, b.seq++, heldInput(b.lastWire), world.tick); // 서버가 입력이 닿지 않은 틱에 쓰는 것과 같은 꼴 (한 번 누른 것은 지운다)
+      part.deferred += 1;
+      if (times) times.push(performance.now() - a);
+      continue;
+    }
     const board = boardOf(room.boards, base.round, seat.team);
     b.pc = Object.freeze({ ...base, team: board });
     const out = think(b.brain, b.pc);
@@ -139,13 +156,14 @@ export function stepBots(room) {
       else b.spend = 0;
     }
     // vt: 봇이 본 세상의 방 시각 (렉 보정, 기획서 5-6. 사람의 화면이 그린 방 시각과 같은 칸, 같은 셈으로 되돌린다)
-    pushInput(seat, b.seq++, wireInput({ ...NEUTRAL, ...out.input }), world.tick);
+    b.lastWire = wireInput({ ...NEUTRAL, ...out.input });
+    pushInput(seat, b.seq++, b.lastWire, world.tick);
     if (out.pick) pickPrimary(room, seat, out.pick);
     if (times) times.push(performance.now() - a);
   }
   const ms = performance.now() - t0;
   room.botMs = Math.max(room.botMs ?? 0, ms);
-  if (calls0) (part.route = map.calls.route - calls0.route), (part.line = map.calls.line - calls0.line);
+  if (calls0) (part.route = map.calls.route - calls0.route), (part.line = map.calls.line - calls0.line), (part.routeNew = (map.calls.routeNew ?? 0) - (calls0.routeNew ?? 0)), (part.routeDenied = (map.calls.routeDenied ?? 0) - (calls0.routeDenied ?? 0));
   part.sims = SIM_STATS.raw - sims0;
   room.botPart = part;
   if (map) map.routeLeft = null;

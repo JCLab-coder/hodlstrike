@@ -783,7 +783,7 @@ export function routeAllowed(m, from, to) {
   const s0 = locate(m, from[0], from[1]);
   const t0 = locate(m, to[0], to[1]);
   if (s0 === null || t0 === null || m.routes.has(s0 * m.nx * m.ny + t0)) return true;
-  if (m.routeLeft <= 0) return false;
+  if (m.routeLeft <= 0) return (m.calls.routeDenied = (m.calls.routeDenied ?? 0) + 1), false; // 막힌 수 (재는 칸, 기획서 5-12)
   m.routeLeft -= 1;
   return true;
 }
@@ -808,6 +808,7 @@ export function findRoute(m, from, to) {
     const out = [from.slice(0, 2), ...known, to.slice(0, 2)];
     return out.filter((p, n) => n === 0 || p[0] !== out[n - 1][0] || p[1] !== out[n - 1][1]);
   }
+  m.calls.routeNew = (m.calls.routeNew ?? 0) + 1; // 기억에 없어 새로 셈한 수 (재는 칸, 기획서 5-12. 셈에는 쓰지 않는다)
   const mid = routeMid(m, s0, t0);
   if (m.routes.size >= BOTMAP.routeMemory) m.routes.clear();
   m.routes.set(key, mid);
