@@ -93,6 +93,8 @@ const JOBS = [
   // 폭탄전 세 겹(docs/하네스.md 51장)을 서울에서 한 판으로: 서울 게임 서버에 크롬 2창과 가짜 8명, 대본으로 승리 조건 다섯을 저마다 두 번 이상,
   // 진짜 망에서 설치와 해체 (기획서 4-9, 51.9). 2026-11-10 4-10 에서 더함 (51장 '언제 도는가' 의 표에는 4-9 부터 편 마무리 ○ 였는데 빠져 있었다)
   ["서울 10명 폭탄전 한 판 (배포 서버, 크롬 2창과 가짜 8명, 승리 조건 다섯 저마다 2번 이상. 기획서 4-9)", "node", ["seoulbomb.mjs"], ".", "seoul"],
+  // 서울 공개 판 (2026-11-22 5-12 에서 더함, docs/하네스.md 60장): 방 셋 (방마다 크롬 1 + 가짜 2 + 봇 7) 30분. 운영에서는 지킴이가 사람이 못 들어온 초나 busy 에 멈춘다
+  ["서울 공개 판 (배포 서버, 폭탄전 방 셋 30분, 방마다 크롬 1 + 가짜 2 + 봇 7. 기획서 5-12)", "node", ["seoulopen.mjs"], ".", "seoul"],
   ["몸끼리 막기 영상 (배포 빌드 두 창)", "node", ["bodylive.mjs"], ".", "live"],
   ["피 (배포 빌드 두 창, 세 거리 × 두 군복, docs/화풍.md 2.6)", "node", ["bloodlive.mjs"], ".", "live"],
   ["시작 자리와 팀을 주소로 고를 수 없음 (배포 빌드, 배포 서버)", "node", ["seatgate.mjs"], ".", "live"],
@@ -148,7 +150,7 @@ const JOBS = [
 // 폭탄전의 배포 빌드 크롬 검사는 실제 시계로 100ms, 1초, 녹음 간격을 잰다 (2026-11-10 4-10 에서 옮김: 4-2 ~ 4-9 에 더할 때 '같이' 에 두었다)
 // 피(bloodlive)는 0.1초 안의 화면 전송 장으로, 프레임 기록 읽기(frametrace)는 느린 1% 로 재므로 혼자 돈다 (2026-11-10 4-10 에서 옮김: '같이' 에서
 // 다른 검사와 겹친 편 마무리에서 화면 전송 장 사이가 233ms 까지 벌어져 피 하나를 0px 로 세었고, 두 프레임 셈의 느린 1% 가 5.3fps 갈렸다)
-const ALONE = new Set(["opslive.mjs", "quicklive.mjs", "wallhide.mjs", "wallhidelive.mjs", "botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "humanplay.mjs", "newcomer.mjs", "botpick.mjs", "seoulbots.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
+const ALONE = new Set(["opslive.mjs", "quicklive.mjs", "wallhide.mjs", "wallhidelive.mjs", "botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "humanplay.mjs", "newcomer.mjs", "botpick.mjs", "seoulbots.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "seoulopen.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지

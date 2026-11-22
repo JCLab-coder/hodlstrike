@@ -322,14 +322,18 @@ function simLand(boxes, eye, yaw, pitch, type) {
   cache.set(key, land);
   return land;
 }
+// 미리 굴리기를 실제로 한 수 (기억에 없던 것). 재는 칸일 뿐 봇이 하는 일에 쓰지 않는다 (harness/botroomtick.mjs, 기획서 5-12)
+export const SIM_STATS = { raw: 0 };
 function simLandRaw(boxes, eye, yaw, pitch, type) {
+  SIM_STATS.raw += 1;
   const def = weaponDef(type);
   const dir = (y, p) => [-dm.sin(y) * dm.cos(p), dm.cos(y) * dm.cos(p), dm.sin(p)];
   const look = dir(yaw, pitch);
   const up = dir(yaw, Math.min(VIEW.pitchLimit, pitch + GRENADE.throwUp));
   const pos = [0, 1, 2].map((i) => eye[i] + look[i] * GRENADE.handOffset);
   const gr = createGrenade(0, type, pos, up.map((v) => v * def.throw.speed), 0, def.throw.fuseTicks);
-  for (let k = 1; k < def.throw.fuseTicks; k++) stepGrenade(gr, boxes);
+  const memo = {}; // 둘레 상자 기억 (shared/sim/grenade.js 의 stepBall, 결과는 비트까지 같다)
+  for (let k = 1; k < def.throw.fuseTicks; k++) stepGrenade(gr, boxes, memo);
   return [gr.x, gr.y];
 }
 // 미리 굴려 고른 겨눔. 다 고르기 전에는 null (n.sim 에 이어 셈한다)

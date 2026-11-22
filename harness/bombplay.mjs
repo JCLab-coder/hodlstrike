@@ -103,6 +103,18 @@ export function roleOf(who, r, players) {
   return base;
 }
 
+// 대본 없는 판의 역할 (기획서 5-12 서울 공개 판, docs/하네스.md 60장): 봇과 함께 저절로 흐르는 판에서 사람처럼. 자기 쪽 장터 줄로 걷고,
+// 보이는 상대는 바로 서서 쏜다 (shootAny). 공격이고 폭탄을 들었으면 설치 자리 P 에서 E. 해체는 하지 않는다 (봇이 한다)
+export function freeRole(who, r, players) {
+  if (!r || r.phase !== "fight" || r.result) return null;
+  const side = who.team === r.attack ? "attack" : "defend";
+  const mates = players.filter((p) => p.team === who.team).map((p) => p.id).sort((a, b) => a - b);
+  const slot = Math.max(0, mates.indexOf(who.id)) % 5;
+  const spot = SPOTS[side][slot];
+  const faceRow = side === "attack" ? SPOTS.defend[slot] : SPOTS.attack[slot];
+  if (side === "attack" && r.bomb?.carrier === who.id && r.planted == null) return { goal: SPOTS.P, face: 0, use: true, shoot: true, shootAny: true, plant: true };
+  return { goal: spot, face: yawTo(spot, faceRow), use: false, shoot: true, shootAny: true };
+}
 
 export const near = (a, b2, d) => Math.hypot(a[0] - b2[0], a[1] - b2[1]) <= d;
 // 길을 따라 걷는 입력 (yaw, walk, 그리고 걸렸을 때 back, side). 닿았으면 null. now: 초 (가짜는 틱 / 60, 크롬은 실제 시계)
@@ -149,12 +161,12 @@ export const aimAt = (eye, o) => {
 
 export const moveInput = (neutral, s, yaw) => (s.back ? { ...neutral, back: true, [s.side]: true, jump: true, yaw } : { ...neutral, forward: true, walk: s.walk, yaw });
 
-export function botInput(b) {
+export function botInput(b, roleFn = roleOf) {
   const g = b.pred.game;
   const p = g.player;
   const neutral = { forward: false, back: false, left: false, right: false, walk: false, jump: false, crouch: false, fire: false, reload: false, aim: false, slot: null, wheel: 0, cycleGrenade: false, use: false, yaw: b.yaw ?? p.yaw, pitch: 0 };
   if (g.health.dead) return neutral;
-  const role = roleOf({ id: b.id, team: b.team }, b.r, b.players);
+  const role = roleFn({ id: b.id, team: b.team }, b.r, b.players);
   if (!role) return neutral;
   const pos = [p.x, p.y];
   const moved = b.lastPos ? Math.hypot(pos[0] - b.lastPos[0], pos[1] - b.lastPos[1]) : 1;
@@ -168,7 +180,7 @@ export function botInput(b) {
     const { target, any } = targetOf(b.team, b.players, b.others, eye);
     // 자기 줄에 닿은 뒤에만 서서 쏜다 (25초 안에 못 쏘면 아래에서 쫓아간다). 처음 판은 보이면 바로 서서 쏘아 골목에서 뒤의 같은 팀을
     // 막았고, '10m 안이면' 으로 고친 판은 장터 어귀(수비 줄까지 9m)에서 서서 막아 같은 팀 몸에 탄이 막혔다 (2026-11-10 이 맥의 판들)
-    const close = target && (near(pos, role.goal, 1.0) || b.tick - b.fightAt > 25 * 60);
+    const close = target && (role.shootAny || near(pos, role.goal, 1.0) || b.tick - b.fightAt > 25 * 60);
     if (target && close) {
       const a = aimAt(eye, target);
       b.yaw = a.yaw;

@@ -10,9 +10,10 @@ import { PROTOCOL, decodeOther, wireInput } from "../shared/net/protocol.js";
 import { createConnection } from "../shared/net/connection.js";
 import { createPredictor } from "../shared/net/predict.js";
 import { nearBodies } from "../shared/sim/versus.js";
-import { PLAN, botInput } from "./bombplay.mjs";
+import { PLAN, botInput, freeRole, roleOf } from "./bombplay.mjs";
 
-const { i, team, where, url, name } = workerData;
+const { i, team, where, url, name, free } = workerData;
+const ROLE = free ? freeRole : roleOf; // free: 대본 없는 판 (기획서 5-12, harness/seoulopen.mjs)
 const b = { i, team, id: null, pred: null, seq: 0, r: null, players: [], others: [], retries: 0, seqRt: new Map(), firstUse: null, useStart: [], tick: 0, fightAt: 0, roundLog: [] };
 b.conn = createConnection({
   url,
@@ -58,7 +59,7 @@ const pump = setInterval(() => {
     ticks += 1;
     b.tick = ticks;
     if (!b.pred || !b.conn.open) continue;
-    const input = botInput(b);
+    const input = botInput(b, ROLE);
     if (input.use) {
       if (b.firstUse == null) (b.firstUse = b.seq), b.useStart.push(b.seq);
     } else b.firstUse = null;

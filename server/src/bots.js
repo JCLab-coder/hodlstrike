@@ -15,6 +15,7 @@ import { boardOf, createBoards, post } from "../../shared/bot/team.js";
 import { TEAMS, TEAM_MAX, wireInput } from "../../shared/net/protocol.js";
 import { addSeat, createRoom, pickPrimary, pushInput, removeSeat, senseWorld, stepRoom } from "./room.js";
 import { botMapOf } from "./botmap.js";
+import { SIM_STATS } from "../../shared/bot/body.js";
 import { createGrenade, stepGrenade } from "../../shared/sim/grenade.js";
 import * as dm from "../../shared/sim/dmath.js";
 
@@ -108,7 +109,9 @@ export function stepBots(room) {
   const t0 = performance.now();
   const world = senseWorld(room);
   // 이 틱 봇 일의 나눔 (서버의 1초 기록, 기획서 5-7 둘째 지시): 세상 만들기, 감각, 판단과 몸, 길 찾기와 시선 셈을 부른 수
-  const part = { world: performance.now() - t0, sense: 0, think: 0, route: 0, line: 0 };
+  // sims: 수류탄 미리 굴리기를 실제로 한 수 (2026-11-22 더함, 기획서 5-12 의 서울 33ms 줄: 길 찾기 0번인 무거운 판단 틱을 가르려고)
+  const part = { world: performance.now() - t0, sense: 0, think: 0, route: 0, line: 0, sims: 0 };
+  const sims0 = SIM_STATS.raw;
   const map = bots[0].bot.senses.map ?? null;
   const calls0 = map?.calls ? { ...map.calls } : null;
   room.boards ??= createBoards();
@@ -143,6 +146,7 @@ export function stepBots(room) {
   const ms = performance.now() - t0;
   room.botMs = Math.max(room.botMs ?? 0, ms);
   if (calls0) (part.route = map.calls.route - calls0.route), (part.line = map.calls.line - calls0.line);
+  part.sims = SIM_STATS.raw - sims0;
   room.botPart = part;
   if (map) map.routeLeft = null;
   return ms;

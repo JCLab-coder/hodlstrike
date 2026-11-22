@@ -97,6 +97,8 @@
     "setlive": "node setlive.mjs",
     "firstlive": "node firstlive.mjs",
     "seoulbomb": "node seoulbomb.mjs",
+    "seoulopen": "node seoulopen.mjs",
+    "seoulcrowd": "node seoulcrowd.mjs",
     "botmap": "node botmap.mjs",
     "botsense": "node botsense.mjs",
     "netshots": "node netshots.mjs",

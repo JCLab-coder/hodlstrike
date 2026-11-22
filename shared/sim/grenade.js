@@ -26,9 +26,6 @@ function boxPre(b) {
 const FAR_SLACK = 1e-6; // 건너뛰기는 확실히 안 겹칠 때만 (그때 아래 셈도 null 이다. 반올림을 덮는 여유)
 
 // 공(가운데 p, 반지름 r)이 상자와 겹치면 밀어낼 바깥 방향(단위 벡터)과 깊이. 안 겹치면 null.
-function sphereBox(p, r, b) {
-  return sphereBoxAt(p[0], p[1], p[2], r, b, boxPre(b));
-}
 // 같은 셈을 자리 세 값과 미리 셈한 k 로 (2026-11-20, 기획서 5-9 서울 봇 방 틱: stepBall 이 조각 틱마다 상자마다 k 를 찾고 자리 배열을 만드는 몫이
 // 미리 굴리기의 절반 가까이였다. 셈의 차례는 그대로라 결과가 비트까지 같다)
 function sphereBoxAt(px, py, pz, r, b, k) {
@@ -85,12 +82,17 @@ function bounce(gr, n, depth, P) {
 
 // 한 틱 날아간다. 한 조각에 maxStep 이하로 움직이게 틱을 쪼개고, 조각마다 정확한 포물선으로 옮긴다.
 // 튕긴 일 목록을 돌려준다: [{ speed: 부딪친 빠르기, floor: 바닥인지 }]
-export function stepGrenade(gr, boxes) {
-  return stepBall(gr, boxes, GRENADE);
+export function stepGrenade(gr, boxes, memo = null) {
+  return stepBall(gr, boxes, GRENADE, memo);
 }
 
 // 공 하나를 한 틱 날린다 (수류탄과 화면의 탄피가 함께 쓴다). P: { radius, gravity, restitution, friction, restSpeed, maxStep }
-export function stepBall(gr, boxes, P) {
+// near: 봇의 미리 굴리기 (shared/bot/body.js 의 simLand) 만 넘기는 둘레 기억 {} (2026-11-22, 기획서 5-12 의 서울 33ms 줄). 틱마다 둘레 상자를
+// 고르는 대신 NEAR_SLACK 만큼 넓게 한 번 골라 두고, 이번 틱에 갈 둘레가 그 안에 드는 동안 다시 쓴다. 칸으로 고른 상자는 번호 차례이고
+// 넓게 고른 모음은 좁게 고른 모음을 번호 차례 그대로 품는다. 더 든 상자는 이번 틱에 닿을 수 없어 셈이 null 이라 (칸 고르기가 '모두 훑기' 와
+// 같은 결과를 내는 것과 같은 까닭) 튕김의 차례와 값이 비트까지 같다
+const NEAR_SLACK = 1.5;
+export function stepBall(gr, boxes, P, memo = null) {
   if (gr.resting) return [];
   const bounces = [];
   const speed = dm.hypot(gr.vx, gr.vy, gr.vz) + P.gravity * TICK_SECONDS;
@@ -98,16 +100,48 @@ export function stepBall(gr, boxes, P) {
   const dt = TICK_SECONDS / n;
   const r = P.radius;
   // 이번 틱에 갈 만큼 둘레의 상자만 고른다
-  const near = nearBoxes(boxes, gr.x, gr.y, speed * TICK_SECONDS + r + 0.5);
-  const pre = near.map(boxPre);
+  const reach = speed * TICK_SECONDS + r + 0.5;
+  let near;
+  let pre;
+  if (memo) {
+    // 이번 틱의 둘레 (가운데 공, 반지름 reach) 가 기억한 둘레 안에 들면 (가운데 사이 + reach < 기억 반지름) 기억을 쓴다
+    if (!memo.near || dm.hypot(gr.x - memo.x, gr.y - memo.y) + reach >= memo.r - 1e-9) {
+      memo.x = gr.x;
+      memo.y = gr.y;
+      memo.r = reach + NEAR_SLACK;
+      memo.near = nearBoxes(boxes, gr.x, gr.y, memo.r);
+      memo.pre = memo.near.map(boxPre);
+    }
+    near = memo.near;
+    pre = memo.pre;
+  } else {
+    near = nearBoxes(boxes, gr.x, gr.y, reach);
+    pre = near.map(boxPre);
+  }
+  // 이번 틱에 닿을 수 없는 상자는 조각 틱 셈에서 뺀다: 칸 고르기와 같은 가정 (한 틱에 공은 처음 자리에서 reach - r 안) 으로, 평면에서 상자의 둘레
+  // 원이 처음 자리에서 reach + 둘레 반지름 밖이거나 높이 띠가 reach 밖이면 조각 틱마다의 셈 (sphereBoxAt 의 건너뛰기) 이 늘 null 이다. 차례는 그대로
+  // (2026-11-22, 기획서 5-12: 무작위 던지기 20,000 × 100틱의 자리, 빠르기, 멈춤, 튕김이 HEAD 와 다른 값 0)
+  const nb = [];
+  const np = [];
+  for (let bi = 0; bi < near.length; bi++) {
+    const b = near[bi];
+    const k = pre[bi];
+    const fx = gr.x - b.cx;
+    const fy = gr.y - b.cy;
+    const far = k.rad + reach + FAR_SLACK;
+    if (fx * fx + fy * fy > far * far) continue;
+    if (Math.abs(gr.z - k.zc) - k.hz > reach + FAR_SLACK) continue; // 높이도 같은 가정으로 (조각 틱의 높이 건너뛰기가 늘 null)
+    nb.push(b);
+    np.push(k);
+  }
   for (let i = 0; i < n; i++) {
     gr.x += gr.vx * dt;
     gr.y += gr.vy * dt;
     gr.z += gr.vz * dt - 0.5 * P.gravity * dt * dt;
     gr.vz -= P.gravity * dt;
-    for (let bi = 0; bi < near.length; bi++) {
-      const b = near[bi];
-      const hit = sphereBoxAt(gr.x, gr.y, gr.z, r, b, pre[bi]);
+    for (let bi = 0; bi < nb.length; bi++) {
+      const b = nb[bi];
+      const hit = sphereBoxAt(gr.x, gr.y, gr.z, r, b, np[bi]);
       if (!hit) continue;
       const v = bounce(gr, hit.n, hit.depth, P);
       if (v > 0) bounces.push({ speed: v, floor: hit.n[2] > 0.7 });
@@ -118,7 +152,7 @@ export function stepBall(gr, boxes, P) {
     }
   }
   // 바닥(또는 상자 윗면)에 붙어 느려지면 멈춘다
-  const onGround = gr.z <= r + 1e-6 || near.some((b) => sphereBox([gr.x, gr.y, gr.z - 2 * P.maxStep], r, b));
+  const onGround = gr.z <= r + 1e-6 || nb.some((b, bi) => sphereBoxAt(gr.x, gr.y, gr.z - 2 * P.maxStep, r, b, np[bi]));
   if (onGround && dm.hypot(gr.vx, gr.vy, gr.vz) < P.restSpeed) {
     gr.vx = gr.vy = gr.vz = 0;
     gr.resting = true;
