@@ -161,7 +161,8 @@ let hitCount = 0;
   // 열린 방 목록은 배포 빌드의 첫 화면에서만 (기획서 5-7 둘째 지시). 하네스 빌드와 개발 서버, 플레이 프로그램(?play)의 페이지는
   // 서버 없이 혼자 도는 일이 많아 열지 않는다 (사람이 쓰는 배포 빌드에는 늘 서버가 있다)
   // 방장의 봇 칸: 봇과 함께인 방의 방장에게만
-  // 방 사람 목록 (Esc 로 마우스를 풀면 뜨는 방 칸, 기획서 3-4, 5-10): 줄마다 '신고', 방장에게는 사람 줄에 '내보내기'
+  // 방 사람 목록 (Esc 로 마우스를 풀면 뜨는 방 칸, 기획서 3-4, 5-10): 사람 줄마다 '신고', 방장에게는 사람 줄에 '내보내기'.
+  // 봇 줄에는 어느 단추도 없다 (봇은 신고할 수 없다, 2026-11-22 5-13)
   function drawRoster() {
     const players = st.players ?? [];
     const amHost = st.host != null && st.host === st.me;
@@ -176,7 +177,7 @@ let hitCount = 0;
         li.append(label);
         if (p.id !== st.me) {
           if (amHost && !p.bot) li.append(rosterButton("내보내기", "kick", () => kickPlayer(p)));
-          li.append(rosterButton("신고", "report", () => openReport(p)));
+          if (!p.bot) li.append(rosterButton("신고", "report", () => openReport(p)));
         }
         return li;
       }),

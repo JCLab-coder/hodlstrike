@@ -131,7 +131,8 @@ try {
   const botsA = menuA.filter((r) => r.who.includes("(봇)"));
   row("A(방장) 메뉴의 벼리 줄에 '내보내기' 와 '신고' 가 보임", bInA ? `내보내기 ${bInA.kick ? "있음" : "없음"}, 신고 ${bInA.report ? "있음" : "없음"}` : "줄 없음", "둘 다 있음", bInA?.kick && bInA?.report && bInA.visible);
   row("B 메뉴의 가람 줄에 '신고' 만 (방장이 아니라 '내보내기' 없음)", aInB ? `내보내기 ${aInB.kick ? "있음" : "없음"}, 신고 ${aInB.report ? "있음" : "없음"}` : "줄 없음", "신고만", aInB && !aInB.kick && aInB.report);
-  row("봇 줄에는 '신고' 만", `봇 ${botsA.length}줄, 내보내기 ${botsA.filter((r) => r.kick).length}, 신고 ${botsA.filter((r) => r.report).length}`, "내보내기 0, 신고 = 봇 수", botsA.length > 0 && botsA.every((r) => !r.kick && r.report));
+  // 봇은 신고할 수 없다 (2026-11-22 5-13 감독 지시: 봇 줄의 '신고' 를 없앰. 그 전 금은 '내보내기 0, 신고 = 봇 수')
+  row("봇 줄에는 '내보내기' 도 '신고' 도 없음", `봇 ${botsA.length}줄, 내보내기 ${botsA.filter((r) => r.kick).length}, 신고 ${botsA.filter((r) => r.report).length}`, "내보내기 0, 신고 0", botsA.length > 0 && botsA.every((r) => !r.kick && !r.report));
 
   if (!BEFORE) {
     // ---------------------------------------------------- 2) 신고
@@ -240,13 +241,12 @@ try {
     const end = performance.now() + MINUTES * 60_000;
     let nextChurn = performance.now();
     let nextRead = performance.now();
-    let errorsDone = false;
+    // 오류 열 가지는 들고 나기가 시작하기 전에 낸다 (2026-11-22 5-13: 처음에는 1분 뒤에 냈는데, 무작위 들고 나기가 그 1분에 봇 방을
+    // 넷 열어 셈한 짐이 0.439 에 닿자 문턱 (5-9, 상한 0.45) 이 오류 판의 방장이 여는 방을 busy 로 돌려보내 검사가 멈췄다. 문턱은 5-10 의
+    // 이 검사를 만든 뒤에도 그대로였고, 들고 나기의 봇 방 수가 판마다 달라 그 판에만 닿았다)
+    await fireErrors();
     while (performance.now() < end) {
       const now = performance.now();
-      if (!errorsDone && now > end - MINUTES * 60_000 + 60_000) {
-        errorsDone = true;
-        await fireErrors();
-      }
       if (now >= nextChurn) {
         nextChurn = now + 1500;
         const live = people.filter((p) => p.welcome && !p.closed);

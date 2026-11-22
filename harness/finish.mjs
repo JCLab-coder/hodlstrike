@@ -11,6 +11,7 @@
 //   cd harness && npm run finish -- --jobs 2           # together 를 동시에 몇 개까지
 //   cd harness && npm run finish -- --skip perf,live   # 그래픽 카드를 쓸 수 없을 때 (그 칸은 '건너뜀' 으로 적는다)
 //   cd harness && npm run finish -- --skip seoul        # 서울 게임 서버에 닿을 수 없을 때 (서울 10명 판)
+//   cd harness && npm run finish -- --skip cost         # 돈이 드는 검사 (한 달 비용의 Cost Explorer, 한 판 0.03달러) 를 빼고
 //   cd harness && npm run finish -- --only perf        # 그 열쇠의 항목만 (나머지는 '건너뜀')
 //   cd harness && npm run finish -- --from netnades.mjs # 멈춘 편 마무리를 그 검사부터 잇는다 (돌리는 차례에서 앞의 것은 '건너뜀', 53장 (라))
 
@@ -60,6 +61,18 @@ const JOBS = [
   // 정식 공개 (docs/하네스.md 59장, 기획서 5-11)
   ["아무 방이나 장면 판 (고르는 기준 200가지, 빼는 방 열 차림, busy, 60명 동시)", "node", ["quickscene.mjs"]],
   ["아무 방이나 실제 크롬 (배포 빌드, 빈 서버 셋과 사람 방 셋의 30초, busy 알림과 다시 해 보기, 첫 화면 겹침, 조작 안내, 휴대폰. 기획서 5-11)", "node", ["quicklive.mjs"], ".", "live"],
+  ["운영 서울 (서울 게임 서버의 상태 화면: 비밀 없는 요청 16가지, 판 이름과 Node 판, 문턱. 기획서 5-10)", "node", ["opsseoul.mjs"], ".", "seoul"],
+  // 한 달 비용은 Cost Explorer 를 부를 때마다 0.01달러가 든다 (한 판 세 번). 돈이 드는 검사라 따로 cost 열쇠 (2026-11-22 5-13 에서 더함)
+  ["한 달 비용 (공식 청구와 요금표, 상한 월 25달러. 기획서 5-10)", "node", ["opscost.mjs"], ".", "cost"],
+  // 5-7 ~ 5-9 에 만들고 편 마무리에 빠져 있던 것 (2026-11-22 5-13 에서 더함, 기획서 5-13 의 첫 줄)
+  ["쓰러뜨림 칸과 점수판의 차례 (서버 방을 봇으로, 일부러 틀린 꼴과 견줌. 기획서 5-7 다섯째 지시)", "node", ["killboard.mjs"]],
+  ["방을 받을 문턱 장면 판 (가상 시계 로비, 줄여 열기와 busy, 이미 하는 방 그대로. 기획서 5-9)", "node", ["admitscene.mjs"]],
+  ["폭탄 폭발 소리 (배포 빌드 크롬 두 창, 먼 자리, 벽 너머, 죽어서, 끝 판. 기획서 5-7 넷째 지시)", "node", ["bombsound.mjs"], ".", "live"],
+  ["봇 따라가기 (배포 빌드 실제 크롬 한 창 8라운드, 옆걸음, 구경한 라운드. 기획서 5-9)", "node", ["botfollow.mjs"], ".", "live"],
+  ["쓰러진 몸이 다시 서지 않음 (배포 빌드 크롬 한 창, 왕복 100ms. 기획서 5-9)", "node", ["corpselive.mjs"], ".", "live"],
+  ["같은 팀 던짐 알림 (배포 빌드 크롬 한 창, 왕복 100ms, 1초 안, 상대에게 0. 기획서 5-9)", "node", ["teamcall.mjs"], ".", "live"],
+  ["느려진 느낌, 서버 쪽 (가상 시계 방 셋 10분, 한 틱 99.9번째. 기획서 5-9, 5-12)", "node", ["botroomtick.mjs", "--minutes", "10"], ".", "live"],
+  ["느려진 느낌, 화면 쪽 (배포 빌드 크롬 한 창, 왕복 100ms, 누르고 화면까지와 장 사이. 기획서 5-9)", "node", ["screencmp.mjs"], ".", "live"],
   // 멀티 (docs/하네스.md 49장): 클라이언트와 서버가 같은 sim 을 부르고 같은 입력에 틱마다 같은 상태를 내는가
   ["같은 입력 같은 상태", "node", ["simsync.mjs"]],
   ["가짜 플레이어 10분 (틱, 다시 붙기 100번, 장난 셋 1분씩, 들고 나기 100번)", "node", ["netbots.mjs", "--long"]],
@@ -150,7 +163,7 @@ const JOBS = [
 // 폭탄전의 배포 빌드 크롬 검사는 실제 시계로 100ms, 1초, 녹음 간격을 잰다 (2026-11-10 4-10 에서 옮김: 4-2 ~ 4-9 에 더할 때 '같이' 에 두었다)
 // 피(bloodlive)는 0.1초 안의 화면 전송 장으로, 프레임 기록 읽기(frametrace)는 느린 1% 로 재므로 혼자 돈다 (2026-11-10 4-10 에서 옮김: '같이' 에서
 // 다른 검사와 겹친 편 마무리에서 화면 전송 장 사이가 233ms 까지 벌어져 피 하나를 0px 로 세었고, 두 프레임 셈의 느린 1% 가 5.3fps 갈렸다)
-const ALONE = new Set(["opslive.mjs", "quicklive.mjs", "wallhide.mjs", "wallhidelive.mjs", "botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "humanplay.mjs", "newcomer.mjs", "botpick.mjs", "seoulbots.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "seoulopen.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
+const ALONE = new Set(["bombsound.mjs", "botfollow.mjs", "corpselive.mjs", "teamcall.mjs", "botroomtick.mjs", "screencmp.mjs", "opsseoul.mjs", "opscost.mjs", "opslive.mjs", "quicklive.mjs", "wallhide.mjs", "wallhidelive.mjs", "botmap.mjs", "botsense.mjs", "botmind.mjs", "botteam.mjs", "botsolo.mjs", "botcheck.mjs", "botscene.mjs", "botlive.mjs", "netnades.mjs", "lagcomp.mjs", "lagcomplive.mjs", "humanplay.mjs", "newcomer.mjs", "botpick.mjs", "seoulbots.mjs", "netshots.mjs", "bloodlive.mjs", "frametrace.mjs", "bomblive.mjs", "droplive.mjs", "resultlive.mjs", "spectatelive.mjs", "picklive.mjs", "roundlive.mjs", "hudlook.mjs", "firstlive.mjs", "setlive.mjs", "seoulbomb.mjs", "seoulopen.mjs", "perf.mjs", "livefire.mjs", "playlive.mjs", "crosshair.mjs", "blast.mjs", "recoil.mjs", "firstuse.mjs", "scope.mjs", "speed.mjs", "soundtap.mjs", "soundworld.mjs", "soundscene.mjs", "autoplay.mjs", "mapwalk.mjs", "mapspace.mjs", "soundstep.mjs"]);
 const SERIAL = process.argv.includes("--serial");
 // 같이 돌리는 검사 하나가 소프트웨어 렌더러로 10코어 가운데 평균 5코어 쯤을 쓴다 (구멍 크기: 실제 57.7초에 CPU 289초).
 // 셋을 겹치면 CPU 가 넘쳐 서로 느려져 줄지 않았다 (2026-10-12 2863초, 차례로 2857초). 둘까지
