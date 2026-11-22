@@ -15,7 +15,7 @@
 //   cd harness && npm run finish -- --only perf        # 그 열쇠의 항목만 (나머지는 '건너뜀')
 //   cd harness && npm run finish -- --from netnades.mjs # 멈춘 편 마무리를 그 검사부터 잇는다 (돌리는 차례에서 앞의 것은 '건너뜀', 53장 (라))
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -201,12 +201,39 @@ onShutdown((sig) =>
   ]),
 );
 
-function runJob(k) {
+// 메모리 문턱 (2026-11-22 5-13 감독 지시): 검사를 띄우기 전마다 이 맥의 메모리 여유 몫을 보고, MEM_MIN 아래면 올라올 때까지 기다린다.
+// 까닭: 작업하는 컴퓨터에 다른 일이 있고, 5-13 첫 편 마무리가 '혼자' 묶음의 봇 판 (워커 여덟) 을 띄운 때 메모리가 모자라 통째로 멈췄다.
+// 여유 몫은 macOS 의 memory_pressure 가 내는 'System-wide memory free percentage' (비운 쪽과 곧 비울 수 있는 쪽을 함께 센 값). 읽지 못하면 기다리지 않는다
+const MEM_MIN = 30;
+function memFree() {
+  try {
+    return Number(execFileSync("memory_pressure", ["-Q"], { encoding: "utf8", timeout: 10_000 }).match(/free percentage:\s*(\d+)/)?.[1] ?? NaN);
+  } catch {
+    return NaN;
+  }
+}
+const memWaits = [];
+async function memGate(name) {
+  let free = memFree();
+  if (!(free < MEM_MIN)) return;
+  const t0 = Date.now();
+  console.log(`[메모리] 여유 ${free}% (문턱 ${MEM_MIN}%): ${name} 을 띄우기 전에 기다린다`);
+  while (free < MEM_MIN) {
+    await new Promise((r) => setTimeout(r, 30_000));
+    free = memFree();
+  }
+  const sec = Math.round((Date.now() - t0) / 1000);
+  memWaits.push({ name, sec, free });
+  console.log(`[메모리] 여유 ${free}%, ${sec}초 기다린 뒤 ${name} 을 띄운다`);
+}
+
+async function runJob(k) {
   const [name, cmd, args, cwd = ".", key, env = {}] = JOBS[k];
   if ((key && skip.has(key)) || (only && !only.has(key))) {
     rows[k] = [name, "건너뜀", "-", only ? "--only" : "--skip", "-"];
-    return Promise.resolve();
+    return;
   }
+  await memGate(name);
   return new Promise((ok) => {
     const t0 = Date.now();
     const p = spawn(cmd, args, { cwd: join(import.meta.dirname, cwd), env: { ...process.env, ...env } });
@@ -277,5 +304,6 @@ await pool(alone, 1);
 const total = Math.round((Date.now() - t00) / 1000);
 console.log("\n" + table(["검사", "결과", "걸린 시간", "출력", "돌린 방식"], rows));
 console.log(`모두 ${total}초 (${SERIAL ? "차례로" : `나눠서, 같이 돌리는 묶음은 동시에 ${JOBS_AT_ONCE}개까지`}). 출력: ${out}`);
-writeFileSync(join(out, "결과.json"), JSON.stringify({ mode: SERIAL ? "serial" : "split", jobsAtOnce: JOBS_AT_ONCE, totalSeconds: total, rows }, null, 2));
+if (memWaits.length) console.log(`메모리 문턱으로 기다린 번 ${memWaits.length} (${memWaits.reduce((a, w) => a + w.sec, 0)}초)`);
+writeFileSync(join(out, "결과.json"), JSON.stringify({ mode: SERIAL ? "serial" : "split", jobsAtOnce: JOBS_AT_ONCE, totalSeconds: total, memMin: MEM_MIN, memWaits, rows }, null, 2));
 exitWith(failed ? 1 : 0, "실패한 검사가 있다 (위 표)");

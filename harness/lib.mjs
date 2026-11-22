@@ -322,11 +322,18 @@ export async function launch() {
     return p;
   };
   const page = await browser.newPage({ viewport: VIEWPORT });
+  // 사진 모음처럼 하네스가 setContent 로 만든 페이지는 아이콘 줄이 없어 크롬이 개발 서버의 /favicon.ico 를 찾다 404 를 콘솔 오류로 낸다
+  // (2026-11-22 5-13 편 마무리: 사진 검사 여섯이 이것 하나로 떨어졌다. 게임 페이지는 index.html 의 빈 아이콘이라 묻지 않는다). 빈 답을 준다
+  await page.route("**/favicon.ico", (r) => r.fulfill({ status: 204, body: "" }));
   const consoleErrors = [];
   page.on("console", (m) => {
     if (m.type() === "error") consoleErrors.push(`${m.text()} ${m.location().url ?? ""}`.trim());
   });
   page.on("pageerror", (e) => consoleErrors.push(`pageerror: ${e.message}`));
+  // 끝날 때 모인 콘솔 오류 글을 찍는다 (2026-11-22 5-13: 결과 파일을 쓴 뒤에 생긴 오류는 '콘솔 오류 1개' 로만 보여 까닭을 볼 수 없었다)
+  process.once("exit", () => {
+    for (const e of consoleErrors) process.stderr.write(`[콘솔 오류] ${e.slice(0, 300)}\n`);
+  });
   return { browser, page, consoleErrors };
 }
 

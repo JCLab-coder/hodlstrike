@@ -190,5 +190,11 @@ try {
   server.stop();
 }
 console.log(`콘솔 오류 ${consoleErrors.length}개`);
+// 오류 글도 찍고 결과 파일에 다시 적는다 (2026-11-22 5-13: 결과 파일을 쓴 뒤 사진 모음 단계에서 생긴 오류 하나가 기록에 빠져 까닭을 볼 수 없었다)
+for (const e of consoleErrors) console.log(`  ${e.slice(0, 300)}`);
+try {
+  const f = join(out, "결과.json");
+  writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), consoleErrors }, null, 2));
+} catch {}
 console.log(`결과: ${out}`);
 exitWith(consoleErrors.length ? 1 : 0, "콘솔 오류가 있다");

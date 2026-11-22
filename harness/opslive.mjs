@@ -18,7 +18,7 @@
 //   cd harness && node opslive.mjs --minutes 2 --bad live   # 일부러 틀린 판
 //   cd harness && node opslive.mjs --before <판 폴더>     # 고치기 전 판의 메뉴 사진만 (그 폴더의 client 와 server 로)
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import { CLIENT, exitWith, launchLive, makeOutDir, pointerLockStandIn, ROOT, table, VIEWPORT } from "./lib.mjs";
@@ -118,7 +118,7 @@ try {
   }
   const menu = (page) =>
     page.evaluate(() =>
-      [...document.querySelectorAll("#roster li")].map((li) => ({ who: li.querySelector(".who")?.textContent ?? li.textContent, kick: !!li.querySelector(".roster-kick"), report: !!li.querySelector(".roster-report"), visible: li.checkVisibility() })),
+      [...document.querySelectorAll("#roster li")].map((li) => ({ who: li.querySelector(".who")?.textContent ?? li.textContent, kick: !!li.querySelector(".roster-kick"), report: !!li.querySelector(".roster-report"), bot: li.dataset.bot === "1", visible: li.checkVisibility() })),
     );
   const menuA = await menu(A);
   const menuB = await menu(B);
@@ -128,10 +128,14 @@ try {
   const rowOf = (m, name) => m.find((r) => r.who.startsWith(name));
   const bInA = rowOf(menuA, "벼리");
   const aInB = rowOf(menuB, "가람");
-  const botsA = menuA.filter((r) => r.who.includes("(봇)"));
+  // 봇 줄은 줄의 표시 (data-bot) 로 가른다 (2026-11-22 5-13: 이름 뒤 ' (봇)' 을 뺐다). 고치기 전 판 (--before) 은 표시가 없어 옛 글자로
+  const botsA = menuA.filter((r) => r.bot || r.who.includes("(봇)"));
+  // 봇 이름에 '봇' 이 두 번 붙은 줄 (서버의 '봇 ' 머리 + 화면의 ' (봇)' 꼬리)
+  const twiceA = botsA.filter((r) => /^봇 .*\(봇\)/.test(r.who));
   row("A(방장) 메뉴의 벼리 줄에 '내보내기' 와 '신고' 가 보임", bInA ? `내보내기 ${bInA.kick ? "있음" : "없음"}, 신고 ${bInA.report ? "있음" : "없음"}` : "줄 없음", "둘 다 있음", bInA?.kick && bInA?.report && bInA.visible);
   row("B 메뉴의 가람 줄에 '신고' 만 (방장이 아니라 '내보내기' 없음)", aInB ? `내보내기 ${aInB.kick ? "있음" : "없음"}, 신고 ${aInB.report ? "있음" : "없음"}` : "줄 없음", "신고만", aInB && !aInB.kick && aInB.report);
   // 봇은 신고할 수 없다 (2026-11-22 5-13 감독 지시: 봇 줄의 '신고' 를 없앰. 그 전 금은 '내보내기 0, 신고 = 봇 수')
+  row("봇 이름에 '봇' 이 한 번만 (봇 줄 이름이 '봇 ' 으로 시작하고 ' (봇)' 꼬리 없음)", `봇 ${botsA.length}줄, 두 번 붙은 줄 ${twiceA.length}${botsA[0] ? ` (예: ${botsA[0].who.split(",")[0]})` : ""}`, "두 번 붙은 줄 0", botsA.length > 0 && twiceA.length === 0 && botsA.every((r) => r.who.startsWith("봇 ")));
   row("봇 줄에는 '내보내기' 도 '신고' 도 없음", `봇 ${botsA.length}줄, 내보내기 ${botsA.filter((r) => r.kick).length}, 신고 ${botsA.filter((r) => r.report).length}`, "내보내기 0, 신고 0", botsA.length > 0 && botsA.every((r) => !r.kick && !r.report));
 
   if (!BEFORE) {
@@ -346,7 +350,13 @@ try {
   }
   for (const [, c] of casts) await c.stop();
   await wait(500);
-  for (const [name, c] of casts) if (c.shots.length > 1) makeVideo(join(out, "장", { A화면: "A", B화면: "B", 상태화면: "O" }[name]), c.shots.map((s) => s.t), join(out, `${name}.webm`));
+  for (const [name, c] of casts) {
+    const dir = join(out, "장", { A화면: "A", B화면: "B", 상태화면: "O" }[name]);
+    if (c.shots.length > 1) makeVideo(dir, c.shots.map((s) => s.t), join(out, `${name}.webm`));
+    // 영상을 만든 낱장은 지운다 (docs/하네스.md 30장 '판마다 쓰지 않는 영상과 사진은 바로 지운다'. 2026-11-22 5-13: 10분 판의 낱장이 7.7GB 라
+    // 디스크 하한 10GB 아래로 내려 커밋 전 검사가 시작하지 못했다). 이 판의 출력 폴더 안만
+    if (existsSync(join(out, `${name}.webm`)) && dir.startsWith(out)) rmSync(dir, { recursive: true, force: true });
+  }
   await sheet(browser, photos, labels, join(out, "운영장면.png"), 3, 420);
   record.photos = photos.map((f) => relative(out, f));
 } catch (e) {

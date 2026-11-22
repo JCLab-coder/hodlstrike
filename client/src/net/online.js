@@ -162,7 +162,8 @@ let hitCount = 0;
   // 서버 없이 혼자 도는 일이 많아 열지 않는다 (사람이 쓰는 배포 빌드에는 늘 서버가 있다)
   // 방장의 봇 칸: 봇과 함께인 방의 방장에게만
   // 방 사람 목록 (Esc 로 마우스를 풀면 뜨는 방 칸, 기획서 3-4, 5-10): 사람 줄마다 '신고', 방장에게는 사람 줄에 '내보내기'.
-  // 봇 줄에는 어느 단추도 없다 (봇은 신고할 수 없다, 2026-11-22 5-13)
+  // 봇 줄에는 어느 단추도 없다 (봇은 신고할 수 없다, 2026-11-22 5-13). 봇 이름은 서버가 이미 '봇 ' 을 앞에 붙이므로 (shared/bot/names.js 의
+  // BOT_PREFIX) 뒤에 ' (봇)' 을 또 붙이지 않는다 (2026-11-22 5-13: '봇 골목대장 (봇)' 처럼 두 번 보였다)
   function drawRoster() {
     const players = st.players ?? [];
     const amHost = st.host != null && st.host === st.me;
@@ -171,9 +172,10 @@ let hitCount = 0;
         const li = document.createElement("li");
         li.dataset.team = p.team;
         li.dataset.id = p.id;
+        if (p.bot) li.dataset.bot = "1";
         const label = document.createElement("span");
         label.className = "who";
-        label.textContent = `${p.name}${p.id === st.me ? " (나)" : ""}${p.bot ? " (봇)" : ""}, ${TEAM_NAME[p.team] ?? p.team}${p.connected || p.bot ? "" : " (끊김)"}`;
+        label.textContent = `${p.name}${p.id === st.me ? " (나)" : ""}, ${TEAM_NAME[p.team] ?? p.team}${p.connected || p.bot ? "" : " (끊김)"}`;
         li.append(label);
         if (p.id !== st.me) {
           if (amHost && !p.bot) li.append(rosterButton("내보내기", "kick", () => kickPlayer(p)));
@@ -207,7 +209,7 @@ let hitCount = 0;
   const report = { box: $("report-box"), who: $("report-who"), reason: $("report-reason"), send: $("report-send"), cancel: $("report-cancel"), game: $("report-game"), to: 0 };
   function openReport(p) {
     report.to = p ? p.id : 0;
-    report.who.textContent = p ? `${p.name}${p.bot ? " (봇)" : ""}` : "게임 문제";
+    report.who.textContent = p ? p.name : "게임 문제";
     report.box.hidden = false;
     report.reason.value = "";
     report.reason.focus();
