@@ -65,6 +65,12 @@ while (done < rounds) {
     J.settle((me) => me.steps, s.room.tick);
     trimSteps(s.bots, s.t);
     for (const me of s.bots) me.rounds.length = Math.min(me.rounds.length, 0);
+    // 이 판이 읽지 않는 받은 소식 칸은 비운다 (2026-11-22 5-13: snap 마다 봇 열이 snapRts 에, 입력마다 seqRt 에 한 칸씩 쌓여 1,000라운드 판이 메모리를 키웠다,
+    // docs/하네스.md 52.2 '메모리')
+    for (const me of s.bots) {
+      for (const k of ["snapRts", "welcomes", "hits", "judged", "blinds", "spawns"]) if (me[k]) me[k].length = 0;
+      me.seqRt?.clear(); // 보낸 입력 번호 → 방 시각 (bomblib.mjs). 짧은 장면 판만 읽는다. 틱마다 하나씩 쌓였다
+    }
   }
 }
 // 판을 멈춘 틱 둘레(마지막 6틱)의 소리는 snap 이 아직 나가기 전이라 견주지 않는다 (2026-11-12 5-3: Infinity 로 견줘 14개를 '크기 0' 으로 셌다)

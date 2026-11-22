@@ -177,6 +177,9 @@ while (R.length < rounds) {
       me.hits.length = 0;
       me.judged.length = 0;
       me.rounds.length = 0;
+      // 이 판이 읽지 않는 받은 소식 칸 (2026-11-22 5-13, botsensework.mjs 와 같은 까닭, docs/하네스.md 52.2 '메모리')
+      for (const k of ["snapRts", "welcomes", "blinds", "spawns"]) if (me[k]) me[k].length = 0;
+      me.seqRt?.clear();
     }
   }
 }

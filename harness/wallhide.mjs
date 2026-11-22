@@ -23,6 +23,9 @@ import { exitWith, makeOutDir, onShutdown, ROOT, table, TEST_SEAT } from "./lib.
 import { startRelayWorker } from "./relayworker.mjs";
 import { bodyPoints, mulberry, rayBlockedOf, readSightTables, seenFrom, wideEyes, windowOf } from "./wallhidelib.mjs";
 
+// 워커마다 힙 상한 (MB). 상한이 없으면 V8 이 쓰레기를 늦게 치우며 워커 여덟이 함께 힙을 키워, 이 맥 (16GB) 에서 다른 일과 함께 돌 때
+// 메모리가 모자랐다 (2026-11-23 5-13, docs/하네스.md 52.2 '메모리'). 셈과 결과에는 닿지 않는다
+const WORKER_HEAP_MB = 768;
 const args = process.argv.slice(2);
 const opt = (name, dflt) => (args.includes(name) ? args[args.indexOf(name) + 1] : dflt);
 const WRONG = opt("--wrong", null);
@@ -97,9 +100,9 @@ if (existsSync(join(SRC, "shared", "net", "sight.js"))) {
 
 // ------------------------------------------------------------ 1) 봇 대 봇 (가상 시계)
 
-function runWorker(data) {
+function runWorker(data, cap = true) {
   return new Promise((res, rej) => {
-    const w = new Worker(new URL("./wallhidework.mjs", import.meta.url), { workerData: data, resourceLimits: { maxOldGenerationSizeMb: 2048 } });
+    const w = new Worker(new URL("./wallhidework.mjs", import.meta.url), { workerData: data, ...(cap ? { resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB } } : {}) });
     w.on("message", res);
     w.on("error", rej);
     w.on("exit", (c) => c && rej(new Error(`워커가 ${c} 로 끝났다`)));
@@ -126,7 +129,7 @@ if (ONLY !== "peek") {
   const kb = Math.max(...res.map((r) => r.maxBytes)) / 1024;
   row("recv_kb", `${kb.toFixed(1)}KB (워커마다 앞 10라운드, 자리 열)`, within("recv_kb", kb));
   log(`막기 셈 시간 (워커 하나, ${PERF_TICKS}틱)`);
-  const perf = (await runWorker({ root: SRC, seed: 9900, P, perfOnly: PERF_TICKS })).perf;
+  const perf = (await runWorker({ root: SRC, seed: 9900, P, perfOnly: PERF_TICKS }, false)).perf; // 시간을 재는 워커는 힙 상한 없이 (쓰레기 치우기 때가 시간에 끼지 않게)
   record.perf = perf;
   row("sight_p99_ms", perf.measured ? `${perf.p99.toFixed(3)}ms (가운데값 ${perf.p50.toFixed(3)}, 가장 큰 ${perf.max.toFixed(2)}ms, 봇 열 모두 사람처럼, 방 한 틱 99번째 ${perf.tickP99.toFixed(2)}ms)` : `못 잼 (서버가 막기 셈 시간을 적지 않는다, 방 한 틱 99번째 ${perf.tickP99.toFixed(2)}ms)`, perf.measured > 0 && within("sight_p99_ms", perf.p99));
 }

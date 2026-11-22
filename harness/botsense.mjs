@@ -21,6 +21,7 @@ import { exitWith, launch, makeOutDir, ROOT, table } from "./lib.mjs";
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
 const arg = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
+const WORKER_HEAP_MB = 768; // 워커 하나의 힙 상한 (MB, 아래 봇 대 봇 워커)
 const SRC = resolve(arg("--root", ROOT));
 const LABEL = arg("--label", SRC === ROOT ? "지금" : relative(ROOT, SRC) || SRC);
 const ROUNDS = Number(arg("--rounds", 1000));
@@ -427,7 +428,9 @@ const results = await Promise.all(
     const rounds = Math.min(per, ROUNDS - per * w);
     if (rounds <= 0) return null;
     return new Promise((res, rej) => {
-      const wk = new Worker(new URL("./botsensework.mjs", import.meta.url), { workerData: { root: SRC, docsRoot: ROOT, rounds, seed: 9100 + w, trace: w === 0 } });
+      // 워커마다 힙 상한 (2026-11-22 5-13: 상한이 없으면 V8 이 쓰레기를 늦게 치우며 워커 여덟이 함께 힙을 키워, 1,000라운드 판이 이 맥 (16GB) 에서
+      // 13GB 남짓까지 가 메모리 부족으로 세워졌다. 셈과 결과에는 닿지 않는다. docs/하네스.md 52.2 '메모리')
+      const wk = new Worker(new URL("./botsensework.mjs", import.meta.url), { workerData: { root: SRC, docsRoot: ROOT, rounds, seed: 9100 + w, trace: w === 0 }, resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB } });
       wk.on("message", res);
       wk.on("error", rej);
       wk.on("exit", (c) => c && rej(new Error(`워커 ${w} 종료 코드 ${c}`)));

@@ -19,6 +19,9 @@ import { Worker } from "node:worker_threads";
 
 import { exitWith, ffmpegSync, launch, makeOutDir, ROOT, table } from "./lib.mjs";
 
+// 워커마다 힙 상한 (MB). 상한이 없으면 V8 이 쓰레기를 늦게 치우며 워커 여덟이 함께 힙을 키워, 이 맥 (16GB) 에서 다른 일과 함께 돌 때
+// 메모리가 모자랐다 (2026-11-23 5-13, docs/하네스.md 52.2 '메모리'). 셈과 결과에는 닿지 않는다
+const WORKER_HEAP_MB = 768;
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
 const arg = (n, d) => (args.includes(n) ? args[args.indexOf(n) + 1] : d);
@@ -71,7 +74,7 @@ function runBots(root, rounds, { traceRounds = 0 } = {}) {
       const n = Math.min(per, rounds - per * w);
       if (n <= 0) return null;
       return new Promise((res, rej) => {
-        const wk = new Worker(new URL("./botcheckwork.mjs", import.meta.url), { workerData: { root, rounds: n, seed: 9700 + w, traceRounds } });
+        const wk = new Worker(new URL("./botcheckwork.mjs", import.meta.url), { workerData: { root, rounds: n, seed: 9700 + w, traceRounds }, resourceLimits: { maxOldGenerationSizeMb: WORKER_HEAP_MB } });
         wk.on("message", res);
         wk.on("error", rej);
         wk.on("exit", (c) => c && rej(new Error(`워커 ${w} 종료 코드 ${c}`)));
