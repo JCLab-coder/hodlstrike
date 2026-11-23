@@ -254,6 +254,13 @@ export function think(b, obs) {
     return out;
   }
   const next = b.path[b.pi];
+  // 길에서 흘러 다음 점까지 곧게 갈 수 없게 되면 (담이 사이에 듦) 그 자리에서 길을 다시 찾는다 (15틱마다 본다). 2026-11-23 5-13 편 마무리:
+  // 담 사이 골목을 곧게 북쪽으로 가는 길에서, 훑어보며 여덟 방향 키로 걷다 동쪽으로 흘러 (44, 47) 의 안쪽 문으로 물탱크 집에 들어가, 다음 점을
+  // 향해 방 모서리를 2.4초 눌렀다 (아래 막힘 규칙은 3초라 끼임을 재는 창 2초에 먼저 잡혔다)
+  if (obs.tick % 15 === 0 && !straight(b.nav, here, next)) {
+    b.path = null;
+    return out;
+  }
   // 적을 찾는 목표는 길 쪽을 보되 좌우로 훑어본다
   const scan = b.goal.kind === "hunt" || knife ? deg(BRAIN.scanDeg) * Math.sin((obs.tick * 2 * Math.PI) / BRAIN.scanTicks) : 0;
   const want = { yaw: Math.atan2(-(next[0] - here[0]), next[1] - here[1]) + scan, pitch: 0 };
