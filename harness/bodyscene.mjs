@@ -26,9 +26,9 @@ const { PLAYER } = await imp("shared/config.js");
 const { bodyHeight } = await imp("shared/sim/player.js");
 const plan = JSON.parse((await import("node:fs")).readFileSync(join(SRC, "maps", "byeotgol.json"), "utf8"));
 const SUM = 2 * PLAYER.radius;
-// contactMin: 몸이 닿은 틱이 장면 수 넘게 (재는 법의 금. 처음에 1000 으로 적었으나 고치기 전 80번 판이 185틱, 한 번에 2.3틱이라 400번에서도
-// 1000 에 못 미칠 수 있어, 고친 판을 재기 전에 '장면 수 넘게' 로 바꿈, 2026-11-23)
-const GOLD = { overlapTicks: 0, eps: 1e-6, contactMin: TRIALS };
+// contactMin: 몸이 닿은 틱이 1000 넘게 (재는 법의 금, 처음 값 그대로. 고치기 전 판의 결과를 본 뒤 '장면 수 넘게' 로 낮췄다가 장 끝 검토로
+// 1000 으로 되돌림, 2026-11-23. 잰 값 3166, 1806 이라 1000 으로도 통과)
+const GOLD = { overlapTicks: 0, eps: 1e-6, contactMin: 1000 };
 
 let rs = (SEED * 2654435761) >>> 0;
 const rand = () => ((rs = (Math.imul(rs ^ (rs >>> 15), 2246822519) + 0x9e3779b9) >>> 0) / 4294967296);
