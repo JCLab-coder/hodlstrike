@@ -87,6 +87,9 @@ export function nearBodies(me, others) {
 }
 
 // 몸 [x, y, z, 높이] 들을 내 몸을 막는 원기둥으로 (크기 0 인 상자에 반지름 round, sim/player.js 의 stepPlayer 가 다른 상자처럼 민다)
+// 몸 자리는 mm 로 맞춘 값이라 (nearBodies 의 r3, 화면과 서버가 같은 값을 쓰게) 실제 자리에서 x, y 마다 0.5mm, 대각선으로 0.71mm 까지 어긋난다.
+// 그만큼 들어가 두 몸 중심 사이가 반지름 합보다 가까워질 수 있어 (2026-11-23 5-13, 가장 큰 0.67mm), 막는 원기둥을 BODY_SLACK 만큼 크게 한다
+export const BODY_SLACK = 0.001;
 export function bodyColliders(list = []) {
-  return list.map(([x, y, z, h]) => ({ cx: x, cy: y, hx: 0, hy: 0, yaw: 0, round: PLAYER.radius, zMin: z, zMax: z + h }));
+  return list.map(([x, y, z, h]) => ({ cx: x, cy: y, hx: 0, hy: 0, yaw: 0, round: PLAYER.radius + BODY_SLACK, zMin: z, zMax: z + h }));
 }

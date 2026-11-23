@@ -28,12 +28,12 @@ export const f2 = (v) => (typeof v === "number" ? v.toFixed(2) : String(v));
 //    곧바로 치운다.
 //  - 브라우저와 개발 서버: 연 것을 모아 두고, 끝나는 길(정상, 실패, 예외, SIGINT, SIGTERM)마다 닫는다. 'exit' 에서는 그래도 남은
 //    크롬(이 프로세스의 임시 폴더를 프로필로 쓰는 것)을 끈다.
-//  - 출력: 검사마다 최근 CLEAN.keep 판과 harness-output/기준.txt 에 적은 폴더만 남기고 나머지는 검사를 시작할 때 지운다.
+//  - 출력 (2026-11-23 5-13 감독 결정: 3판 → 2판, 디스크 하한에 두 번 걸림, docs/하네스.md 30장): 검사마다 최근 CLEAN.keep 판과 harness-output/기준.txt 에 적은 폴더만 남기고 나머지는 검사를 시작할 때 지운다.
 //    영상을 만든 낱장 그림은 끝날 때 지운다 (registerFrames).
 //  - 디스크: 시작할 때 남은 공간이 CLEAN.minFreeBytes 아래면 까닭을 말하고 시작하지 않는다 (종료 코드 2).
 //  - 끝: 어느 길로 끝나든 '[끝] 종료 코드, 까닭' 을 찍고, 출력 폴더의 결과.json 에 run(출력 크기, 시작 때 남은 공간, 종료 코드,
 //    까닭)을 적는다.
-export const CLEAN = { keep: 3, minFreeBytes: Number(process.env.HARNESS_MIN_FREE_GB ?? 10) * 1e9 }; // HARNESS_MIN_FREE_GB: 거절하는 길을 시험할 때만. 처음 30, 2026-11-21 20, 2026-11-22 10 (docs/하네스.md 30장)
+export const CLEAN = { keep: 2, minFreeBytes: Number(process.env.HARNESS_MIN_FREE_GB ?? 10) * 1e9 }; // HARNESS_MIN_FREE_GB: 거절하는 길을 시험할 때만. 처음 30, 2026-11-21 20, 2026-11-22 10 (docs/하네스.md 30장)
 const OUT_ROOT = join(ROOT, "harness-output");
 const REAL_TMP = process.env.HODLSTRIKE_REAL_TMP || tmpdir();
 const TMP_ROOT = join(REAL_TMP, "hodlstrike-harness");
